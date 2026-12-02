@@ -144,6 +144,42 @@ describe("matchesFilters", () => {
   });
 });
 
+describe("matchesFilters — source and OpenSky", () => {
+  const receiver = makeTrack();
+  const opensky = makeTrack({ track_id: "osky:A1B2C3", source: "opensky", altitude: 5000 });
+
+  it("All passes both sources", () => {
+    expect(matchesFilters(receiver, { ...DEFAULT_FILTERS, source: "all" })).toBe(true);
+    expect(matchesFilters(opensky, { ...DEFAULT_FILTERS, source: "all" })).toBe(true);
+  });
+
+  it("Receiver keeps only the receiver's tracks, OpenSky only OpenSky's", () => {
+    expect(matchesFilters(receiver, { ...DEFAULT_FILTERS, source: "receiver" })).toBe(true);
+    expect(matchesFilters(opensky, { ...DEFAULT_FILTERS, source: "receiver" })).toBe(false);
+    expect(matchesFilters(receiver, { ...DEFAULT_FILTERS, source: "opensky" })).toBe(false);
+    expect(matchesFilters(opensky, { ...DEFAULT_FILTERS, source: "opensky" })).toBe(true);
+  });
+
+  it("applies the other filters to OpenSky tracks by default", () => {
+    expect(matchesFilters(opensky, { ...DEFAULT_FILTERS, altitudeMin: 10000 })).toBe(false);
+  });
+
+  it("lets every OpenSky track through the other filters when asked", () => {
+    const f = { ...DEFAULT_FILTERS, altitudeMin: 10000, includeOpenSkyInFilter: false };
+    expect(matchesFilters(opensky, f)).toBe(true);
+    expect(matchesFilters(receiver, { ...f, altitudeMin: 40000 })).toBe(false);
+    // The source filter still applies: it is what the checkbox is not about.
+    expect(matchesFilters(opensky, { ...f, source: "receiver" })).toBe(false);
+  });
+
+  it("treats filters saved before the source existed as All", () => {
+    const legacy = { ...DEFAULT_FILTERS } as Filters;
+    delete legacy.source;
+    delete legacy.includeOpenSkyInFilter;
+    expect(matchesFilters(opensky, legacy)).toBe(true);
+  });
+});
+
 describe("countMatching", () => {
   it("counts the tracks passing the filters", () => {
     const tracks = [makeTrack({ callsign: "AIR1" }), makeTrack({ callsign: "BAW2" }), makeTrack({ callsign: "AIR3" })];

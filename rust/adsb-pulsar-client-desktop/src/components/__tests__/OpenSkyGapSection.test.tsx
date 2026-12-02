@@ -28,6 +28,30 @@ describe("OpenSkyGapSection", () => {
     expect(screen.getByText("Last OpenSky position 12 s ago")).toBeInTheDocument();
   });
 
+  it("pins the aircraft from a pin button, and says the limits are lifted", async () => {
+    const onTogglePin = vi.fn();
+    const { rerender } = render(<OpenSkyGapSection {...props({ onTogglePin })} />);
+    const pin = screen.getByRole("button", { name: "Pin" });
+    expect(pin).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(pin);
+    expect(onTogglePin).toHaveBeenCalled();
+    rerender(<OpenSkyGapSection {...props({ onTogglePin, followed: true, pinned: true, status: "pending" })} />);
+    expect(screen.getByRole("button", { name: "Unpin" })).toHaveAttribute("aria-pressed", "true");
+    expect(
+      screen.getByText("Pinned: asked for once the receiver loses it, with no time or distance limit"),
+    ).toBeInTheDocument();
+  });
+
+  it("says when following will pin, because the aircraft came from a pinned area", () => {
+    render(<OpenSkyGapSection {...props({ followPinnedBy: "A1", onTogglePin: vi.fn() })} />);
+    expect(screen.getByRole("button", { name: "Follow on OpenSky (📌 area A1)" })).toBeInTheDocument();
+  });
+
+  it("has no pin button when pinning is not offered", () => {
+    render(<OpenSkyGapSection {...props()} />);
+    expect(screen.queryByRole("button", { name: "Pin" })).not.toBeInTheDocument();
+  });
+
   it("says when the aircraft is being followed but not placed yet", () => {
     render(<OpenSkyGapSection {...props({ followed: true, watched: true })} />);
     expect(screen.getByText("Following through OpenSky…")).toBeInTheDocument();

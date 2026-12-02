@@ -125,6 +125,45 @@ impl StorageHandle {
         Ok(rows)
     }
 
+    /// Every aircraft's stored states with a position time in `[start_ms,
+    /// end_ms]` (epoch ms), grouped by icao24 and oldest first within each:
+    /// what track history loads. At most `limit` rows.
+    pub fn query_opensky_states_range_sync(
+        &self,
+        start_ms: i64,
+        end_ms: i64,
+        limit: u32,
+    ) -> Result<Vec<OpenSkyStateRow>, StorageError> {
+        let storage = self.opensky_lock()?;
+        let mut stmt = storage.conn.prepare(&format!(
+            "SELECT {STATE_COLUMNS} FROM opensky_states \
+             WHERE time_position_s * 1000 BETWEEN ? AND ? \
+             ORDER BY icao24, time_position_s LIMIT ?"
+        ))?;
+        let rows = stmt
+            .query_map(
+                duckdb::params![start_ms, end_ms, limit as i64],
+                state_from_row,
+            )?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Lists states in a range (async via spawn_blocking).
+    pub async fn query_opensky_states_range(
+        &self,
+        start_ms: i64,
+        end_ms: i64,
+        limit: u32,
+    ) -> Result<Vec<OpenSkyStateRow>, StorageError> {
+        let handle = self.clone();
+        tokio::task::spawn_blocking(move || {
+            handle.query_opensky_states_range_sync(start_ms, end_ms, limit)
+        })
+        .await
+        .map_err(|e| StorageError::Query(format!("Task join error: {e}")))?
+    }
+
     /// Stores a fetched flight, replacing the stored one with the same start
     /// only when this one is more complete: a later end, or the same end
     /// fetched later. Returns whether anything was written.
@@ -190,6 +229,36 @@ impl StorageHandle {
             )
             .optional()?;
         Ok(found)
+    }
+
+    /// Counts stored states whose position time falls in `[start_ms, end_ms]`
+    /// (epoch ms, either bound optional), like `get_raw_message_count_sync`.
+    pub fn get_opensky_state_count_sync(
+        &self,
+        start_ms: Option<i64>,
+        end_ms: Option<i64>,
+    ) -> Result<u64, StorageError> {
+        let storage = self.opensky_lock()?;
+        let count: i64 = storage.conn.query_row(
+            "SELECT COUNT(*) FROM opensky_states \
+             WHERE (?::BIGINT IS NULL OR time_position_s * 1000 >= ?) \
+               AND (?::BIGINT IS NULL OR time_position_s * 1000 <= ?)",
+            duckdb::params![start_ms, start_ms, end_ms, end_ms],
+            |row| row.get(0),
+        )?;
+        Ok(count as u64)
+    }
+
+    /// Counts stored states in a range (async via spawn_blocking).
+    pub async fn get_opensky_state_count(
+        &self,
+        start_ms: Option<i64>,
+        end_ms: Option<i64>,
+    ) -> Result<u64, StorageError> {
+        let handle = self.clone();
+        tokio::task::spawn_blocking(move || handle.get_opensky_state_count_sync(start_ms, end_ms))
+            .await
+            .map_err(|e| StorageError::Query(format!("Task join error: {e}")))?
     }
 
     /// Stores states (async via spawn_blocking).
@@ -264,6 +333,103 @@ mod tests {
             waypoint_count: 2,
             path_json: format!("[{{\"time\":{start}}},{{\"time\":{end}}}]"),
         }
+    }
+
+    #[test]
+    fn lists_every_aircraft_s_states_in_a_range_grouped_and_in_time_order() {
+        let s = storage();
+        s.insert_opensky_states_sync(&[
+            state("3c6444", 300),
+            state("39de4f", 150),
+            state("3c6444", 100),
+            state("3c6444", 900),
+        ])
+        .unwrap();
+        let rows = s
+            .query_opensky_states_range_sync(50_000, 400_000, 10)
+            .unwrap();
+        let got: Vec<(&str, i64)> = rows
+            .iter()
+            .map(|r| (r.icao24.as_str(), r.time_position_s))
+            .collect();
+        assert_eq!(got, vec![("39de4f", 150), ("3c6444", 100), ("3c6444", 300)]);
+    }
+
+    #[test]
+    fn the_range_query_honours_its_limit() {
+        let s = storage();
+        s.insert_opensky_states_sync(&[state("3c6444", 100), state("3c6444", 200)])
+            .unwrap();
+        assert_eq!(
+            s.query_opensky_states_range_sync(0, 1_000_000, 1)
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn stats_count_opensky_states_and_tracks() {
+        let s = storage();
+        let empty = s.get_stats_sync().unwrap();
+        assert_eq!(
+            (empty.opensky_state_count, empty.opensky_track_count),
+            (0, 0)
+        );
+
+        s.insert_opensky_states_sync(&[state("3c6444", 100), state("39de4f", 100)])
+            .unwrap();
+        s.upsert_opensky_track_sync(&track(0, 900, 5_000)).unwrap();
+
+        let stats = s.get_stats_sync().unwrap();
+        assert_eq!(stats.opensky_state_count, 2);
+        assert_eq!(stats.opensky_track_count, 1);
+        // They are not the receiver's: its own counts are untouched.
+        assert_eq!(stats.row_count, 0);
+        assert_eq!(stats.raw_message_count, 0);
+    }
+
+    #[test]
+    fn counts_opensky_states_in_a_range_of_epoch_ms() {
+        let s = storage();
+        s.insert_opensky_states_sync(&[
+            state("3c6444", 100),
+            state("3c6444", 200),
+            state("3c6444", 300),
+        ])
+        .unwrap();
+        assert_eq!(s.get_opensky_state_count_sync(None, None).unwrap(), 3);
+        assert_eq!(
+            s.get_opensky_state_count_sync(Some(150_000), Some(300_000))
+                .unwrap(),
+            2
+        );
+        assert_eq!(
+            s.get_opensky_state_count_sync(Some(301_000), None).unwrap(),
+            0
+        );
+    }
+
+    #[test]
+    fn histograms_opensky_states_by_their_position_time() {
+        use crate::types::{TimeDistributionMetric, TimeDistributionQuery};
+        let s = storage();
+        s.insert_opensky_states_sync(&[
+            state("3c6444", 10),
+            state("39de4f", 20),
+            state("3c6444", 70),
+        ])
+        .unwrap();
+        let buckets = s
+            .get_time_distribution_sync(TimeDistributionQuery {
+                start_ms: 0,
+                end_ms: 120_000,
+                num_buckets: 2,
+                metric: TimeDistributionMetric::OpenskyStates,
+            })
+            .unwrap();
+        let got: Vec<(i64, u64)> = buckets.iter().map(|b| (b.bucket_ms, b.count)).collect();
+        assert_eq!(got, vec![(0, 2), (60_000, 1)]);
     }
 
     #[test]

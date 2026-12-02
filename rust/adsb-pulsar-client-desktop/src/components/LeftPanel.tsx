@@ -26,7 +26,10 @@ interface LeftPanelProps {
   totalCount?: number;
   showHistory: boolean;
   onToggleHistory: () => void;
+  includeOpenSkyHistory?: boolean;
+  onToggleIncludeOpenSkyHistory?: () => void;
   historyCount: number;
+  historyWindowCount?: number;
   showDensity: boolean;
   onToggleDensity: () => void;
   densityMetric: DensityMetric;

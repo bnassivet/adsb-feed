@@ -10,6 +10,7 @@ import {
 } from "@/lib/opensky-backoff";
 import {
   computeWatch,
+  serviceAreas,
   hexKey,
   lastLocalPositionMs,
   WATCH_RENEW_MS,
@@ -31,6 +32,8 @@ export interface OpenSkyWatchInputs {
   active: boolean;
   /** The aircraft followed (useOpenSkyFollow), not the selection. */
   followed: Iterable<string>;
+  /** The followed aircraft pinned past the default limits (useOpenSkyFollow). */
+  pinned?: Iterable<string>;
   live: AircraftTrack[];
   external: Map<string, ExternalTrack>;
   receiver: { lat: number; lng: number } | null;
@@ -100,6 +103,7 @@ export function useOpenSkyWatch(inputs: OpenSkyWatchInputs): OpenSkyWatchState {
   const [seenPoll, setSeenPoll] = useState<OpenSkyPoll | null>(null);
 
   const followedSig = [...inputs.followed].join(",");
+  const pinnedSig = [...(inputs.pinned ?? [])].join(",");
   const liveMap = useMemo(
     () => new Map(live.map((t) => [hexKey(t.hex_ident), t])),
     [live],
@@ -138,6 +142,7 @@ export function useOpenSkyWatch(inputs: OpenSkyWatchInputs): OpenSkyWatchState {
       active
         ? computeWatch({
             followed: followedSig ? followedSig.split(",") : [],
+            pinned: pinnedSig ? pinnedSig.split(",") : [],
             live: liveMap,
             external,
             receiver,
@@ -146,7 +151,7 @@ export function useOpenSkyWatch(inputs: OpenSkyWatchInputs): OpenSkyWatchState {
             heldBack: held,
           })
         : [],
-    [active, followedSig, liveMap, external, receiver, mode, now, held],
+    [active, followedSig, pinnedSig, liveMap, external, receiver, mode, now, held],
   );
   const signature = watchSignature(watched, areas);
   const empty = watched.length === 0 && areas.length === 0;
@@ -173,7 +178,7 @@ export function useOpenSkyWatch(inputs: OpenSkyWatchInputs): OpenSkyWatchState {
     if (!online) return;
     holdsLease.current = true;
     const { watched: w, areas: a } = latest.current;
-    setOpenSkyWatch(w, a)
+    setOpenSkyWatch(w, serviceAreas(a))
       .then((ok) => {
         setAccepted(ok);
         setError(null);

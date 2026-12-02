@@ -802,3 +802,16 @@ describe("track context menu", () => {
     expect(onSelect).not.toHaveBeenCalled();
   });
 });
+
+describe("AircraftTable — OpenSky history rows", () => {
+  it("marks a history row that came from OpenSky", () => {
+    render(
+      <AircraftTable {...defaultSortProps}
+        tracks={[]}
+        historyTracks={[makeTrack("3C6444", { track_id: "osky:3C6444_0", source: "opensky" }), makeTrack("HIST01")]}
+      />,
+    );
+    expect(screen.getByTestId("row-hist-osky:3C6444_0")).toHaveTextContent("OSKY");
+    expect(screen.getByTestId("row-hist-HIST01")).not.toHaveTextContent("OSKY");
+  });
+});

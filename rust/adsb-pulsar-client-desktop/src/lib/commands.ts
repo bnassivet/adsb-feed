@@ -10,6 +10,7 @@ import type {
   DetectionRangeQuery,
   LocationChange,
   LocationPeriod,
+  OpenSkyStateRow,
   ReceiverSummary,
   DetectionRangeSector,
   RejectedPositionPage,
@@ -286,6 +287,26 @@ export async function getRawMessageCount(
   endMs?: number | null
 ): Promise<number> {
   return invoke("get_raw_message_count", {
+    startMs: startMs ?? null,
+    endMs: endMs ?? null,
+  });
+}
+
+/** Every aircraft's stored OpenSky states in a window (epoch ms), grouped by icao24, oldest first. */
+export async function queryOpenSkyHistory(
+  startMs: number,
+  endMs: number,
+  limit?: number | null
+): Promise<OpenSkyStateRow[]> {
+  return invoke("query_opensky_history", { startMs, endMs, limit: limit ?? null });
+}
+
+/** Stored OpenSky state vectors whose position time is in the range (epoch ms). */
+export async function getOpenSkyStateCount(
+  startMs?: number | null,
+  endMs?: number | null
+): Promise<number> {
+  return invoke("get_opensky_state_count", {
     startMs: startMs ?? null,
     endMs: endMs ?? null,
   });

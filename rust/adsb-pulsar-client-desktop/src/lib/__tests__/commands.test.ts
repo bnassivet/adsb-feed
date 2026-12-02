@@ -9,6 +9,8 @@ import {
   getAircraftSummary,
   getTimeDistribution,
   getStorageStats,
+  getOpenSkyStateCount,
+  queryOpenSkyHistory,
   getDetectionRange,
   getRejectedPositions,
   getRecordingState,
@@ -221,6 +223,33 @@ describe("Historical query commands", () => {
       expect(result.db_size_bytes).toBe(1128000);
       expect(result.oldest_timestamp_ms).toBe(1705315800000);
       expect(result.newest_timestamp_ms).toBe(1705316100000);
+    });
+  });
+
+  describe("queryOpenSkyHistory", () => {
+    it("sends the window and returns the stored rows", async () => {
+      let sent: unknown;
+      const row = { icao24: "3c6444", time_position_s: 100, fetched_ms: 100_500, data_time_s: 100, callsign: "DLH9LF", latitude: 47, longitude: -2, altitude_ft: 35000, ground_speed_kt: 450, track_deg: 270, vertical_rate_fpm: null, on_ground: false, matched: "icao24" };
+      mockInvokeResponse("query_opensky_history", (args: unknown) => {
+        sent = args;
+        return [row];
+      });
+      expect(await queryOpenSkyHistory(1_000, 2_000)).toEqual([row]);
+      expect(sent).toEqual({ startMs: 1_000, endMs: 2_000, limit: null });
+    });
+  });
+
+  describe("getOpenSkyStateCount", () => {
+    it("sends the range in epoch ms, nulls when open", async () => {
+      let sent: unknown;
+      mockInvokeResponse("get_opensky_state_count", (args: unknown) => {
+        sent = args;
+        return 42;
+      });
+      expect(await getOpenSkyStateCount(1_000, 2_000)).toBe(42);
+      expect(sent).toEqual({ startMs: 1_000, endMs: 2_000 });
+      await getOpenSkyStateCount();
+      expect(sent).toEqual({ startMs: null, endMs: null });
     });
   });
 

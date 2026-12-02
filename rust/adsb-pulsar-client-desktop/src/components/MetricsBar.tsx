@@ -3,6 +3,8 @@ import type { MetricsWithRates } from "@/hooks/useMetrics";
 import type { ShareStatus, StorageAvailability } from "@/lib/types";
 import { formatBytes } from "@/lib/format";
 import { creditLevel, type OpenSkyStatus } from "@/lib/opensky";
+import { rateWindowMs } from "@/lib/opensky-rate";
+import type { OpenSkyMessageRate } from "@/hooks/useOpenSky";
 
 interface Props {
   metrics: MetricsWithRates;
@@ -24,6 +26,8 @@ interface Props {
   onStopSharing?: () => void;
   /** The OpenSky service's status: its 24 h credit count. Absent hides it. */
   openSky?: OpenSkyStatus | null;
+  /** Distinct OpenSky reports received. Shown only beside a reporting service. */
+  openSkyRate?: OpenSkyMessageRate | null;
 }
 
 const CREDIT_CLASS = { ok: "text-slate-200", warn: "text-amber-400", high: "text-red-400" };
@@ -71,7 +75,7 @@ export function MetricsBar({
   metrics, recordPositions, recordRaw, onToggleRecordPositions, onToggleRecordRaw,
   storageStatus, onReleaseStorage, onReclaimStorage, onSwapDatabase, isSwapping, onExportDatabase, isExporting,
   onImportDatabase, isImporting,
-  shareStatus, onStartSharing, onStopSharing, openSky,
+  shareStatus, onStartSharing, onStopSharing, openSky, openSkyRate,
 }: Props) {
   return (
     <div className="flex items-center gap-6 px-4 py-2 bg-slate-900 border-t border-slate-700 text-xs text-slate-400">
@@ -93,6 +97,15 @@ export function MetricsBar({
           {metrics.pos_per_sec.toFixed(1)}
         </span>
       </span>
+      {openSky && openSkyRate && (
+        <span
+          data-testid="opensky-msg-rate"
+          title={`OpenSky reports per second, averaged over ${Math.round(rateWindowMs(openSky.interval_seconds) / 1000)} s\n${openSkyRate.total.toLocaleString("en-US")} distinct reports since start (a poll repeating a report counts once)`}
+        >
+          <span className="text-slate-500">osky/s:</span>{" "}
+          <span className="text-violet-300 font-mono">{openSkyRate.perSec.toFixed(2)}</span>
+        </span>
+      )}
       <span>
         <span className="text-slate-500">sent:</span>{" "}
         <span className="text-slate-200 font-mono">

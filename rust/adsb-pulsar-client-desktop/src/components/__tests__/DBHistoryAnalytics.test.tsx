@@ -37,6 +37,25 @@ describe("DBHistoryAnalytics — Summary stats", () => {
     tzName: "UTC",
   };
 
+  it("shows an OpenSky tile only when the range holds OpenSky states", () => {
+    const { rerender } = render(<DBHistoryAnalytics {...defaultProps} openSkyStateCount={0} />);
+    expect(screen.queryByTestId("dbhist-summary-opensky")).toBeNull();
+    rerender(<DBHistoryAnalytics {...defaultProps} openSkyStateCount={2048} />);
+    expect(screen.getByTestId("dbhist-summary-opensky")).toHaveTextContent("2,048");
+  });
+
+  it("offers OpenSky states as a histogram metric", () => {
+    render(
+      <DBHistoryAnalytics
+        {...defaultProps}
+        timeBuckets={[{ bucket_ms: 1_705_315_800_000, count: 3 }]}
+        timeMetric="positions"
+        onTimeMetricChange={() => {}}
+      />,
+    );
+    expect(screen.getByTestId("dbhist-metric-opensky_states")).toHaveTextContent("OpenSky");
+  });
+
   it("displays raw messages count when provided", () => {
     render(<DBHistoryAnalytics {...defaultProps} rawMessageCount={1234} />);
     const details = screen.getByTestId("dbhist-analytics");

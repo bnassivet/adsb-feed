@@ -320,10 +320,9 @@ describe("include imported in density", () => {
 });
 
 describe("history time range slider", () => {
-  it("hides time slider when showHistory is false", () => {
-    renderFilters({ showHistory: false, historySliderRange: 24 });
-    // The slider would show "0h ago" or "now" labels — neither should appear in the history section
-    expect(screen.queryByText("now")).not.toBeInTheDocument();
+  it("shows time slider even when showHistory is false, so the window can be set beforehand", () => {
+    renderFilters({ showHistory: false, historySliderRange: 24, historySliderMin: 6, historySliderMax: 18 });
+    expect(screen.getByText("18h ago – 6h ago")).toBeInTheDocument();
   });
 
   it("shows time slider when showHistory is true", () => {
@@ -336,6 +335,21 @@ describe("history time range slider", () => {
     // sliderMin=6, sliderMax=18 → "18h ago – 6h ago"
     renderFilters({ showHistory: true, historySliderRange: 24, historySliderMin: 6, historySliderMax: 18 });
     expect(screen.getByText("18h ago – 6h ago")).toBeInTheDocument();
+  });
+
+  it("counts history tracks in the selected window against the total", () => {
+    renderFilters({ historyCount: 120, historyWindowCount: 45, historySliderMin: 6, historySliderMax: 18 });
+    expect(screen.getByText("(45/120 past)")).toBeInTheDocument();
+  });
+
+  it("counts the window even when history is not shown", () => {
+    renderFilters({ showHistory: false, historyCount: 120, historyWindowCount: 45 });
+    expect(screen.getByText("(45/120 past)")).toBeInTheDocument();
+  });
+
+  it("falls back to the total when no window count is given", () => {
+    renderFilters({ historyCount: 10 });
+    expect(screen.getByText("(10/10 past)")).toBeInTheDocument();
   });
 
   it("hides slider when historySliderRange is 0", () => {
@@ -572,5 +586,49 @@ describe("events of interest toggle", () => {
       renderFilters({ filters: { ...DEFAULT_FILTERS, callsign: "AFR" } });
       expect(screen.getByRole("button", { name: /clear filters/i })).toBeEnabled();
     });
+  });
+});
+
+describe("OpenSky in track history", () => {
+  it("is offered under Show history and reports its toggle", async () => {
+    const onToggle = vi.fn();
+    renderFilters({ includeOpenSkyHistory: false, onToggleIncludeOpenSkyHistory: onToggle });
+    const box = screen.getByRole("checkbox", { name: /include opensky/i });
+    expect(box).not.toBeChecked();
+    await userEvent.setup().click(box);
+    expect(onToggle).toHaveBeenCalledOnce();
+  });
+
+  it("is absent without a handler", () => {
+    renderFilters();
+    expect(screen.queryByRole("checkbox", { name: /include opensky/i })).toBeNull();
+  });
+});
+
+describe("source filter and OpenSky", () => {
+  it("offers All / Receiver / OpenSky and reports the choice", async () => {
+    const onChange = vi.fn();
+    renderFilters({ onChange });
+    const group = screen.getByRole("group", { name: /source/i });
+    expect(screen.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
+    expect(group).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: "OpenSky" }));
+    expect(onChange).toHaveBeenCalledWith({ ...DEFAULT_FILTERS, source: "opensky" });
+  });
+
+  it("shows a legacy filter without a source as All", () => {
+    const legacy = { ...DEFAULT_FILTERS };
+    delete legacy.source;
+    renderFilters({ filters: legacy });
+    expect(screen.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("toggles applying the filters to OpenSky tracks", async () => {
+    const onChange = vi.fn();
+    renderFilters({ onChange });
+    const box = screen.getByRole("checkbox", { name: /apply filters to opensky/i });
+    expect(box).toBeChecked();
+    await userEvent.setup().click(box);
+    expect(onChange).toHaveBeenCalledWith({ ...DEFAULT_FILTERS, includeOpenSkyInFilter: false });
   });
 });

@@ -1600,6 +1600,17 @@ impl StorageHandle {
             })
             .unwrap_or(0);
 
+        // Tolerant for the same reason as the weather count: a daemon older
+        // than OpenSky recording has neither table.
+        let opensky_state_count: i64 = storage
+            .conn
+            .query_row("SELECT COUNT(*) FROM opensky_states", [], |row| row.get(0))
+            .unwrap_or(0);
+        let opensky_track_count: i64 = storage
+            .conn
+            .query_row("SELECT COUNT(*) FROM opensky_tracks", [], |row| row.get(0))
+            .unwrap_or(0);
+
         // DuckDB database_size() returns a human-readable string for file-backed DBs.
         // For in-memory DBs it returns '0 bytes'. We approximate with row count * avg row size.
         let positions_size = (row_count as u64).saturating_mul(128);
@@ -1618,6 +1629,8 @@ impl StorageHandle {
             status_event_count: status_event_count as u64,
             event_of_interest_count: eoi_count as u64,
             weather_snapshot_count: weather_count as u64,
+            opensky_state_count: opensky_state_count as u64,
+            opensky_track_count: opensky_track_count as u64,
         })
     }
 
@@ -1876,6 +1889,13 @@ impl StorageHandle {
                 "SELECT (timestamp_ms // ?) * ? AS bucket_ms, COUNT(*) AS count
                  FROM raw_messages
                  WHERE timestamp_ms BETWEEN ? AND ?
+                 GROUP BY bucket_ms
+                 ORDER BY bucket_ms"
+            }
+            TimeDistributionMetric::OpenskyStates => {
+                "SELECT ((time_position_s * 1000) // ?) * ? AS bucket_ms, COUNT(*) AS count
+                 FROM opensky_states
+                 WHERE time_position_s * 1000 BETWEEN ? AND ?
                  GROUP BY bucket_ms
                  ORDER BY bucket_ms"
             }

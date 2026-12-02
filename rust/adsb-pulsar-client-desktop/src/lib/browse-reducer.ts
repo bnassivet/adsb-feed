@@ -17,6 +17,8 @@ export interface BrowseState {
   detectionSectors: DetectionRangeSector[];
   heatmapCells: HourlyHeatmapCell[];
   rawMessageCount: number;
+  /** OpenSky state vectors stored over the browsed range. */
+  openSkyStateCount: number;
   messageTypeBuckets: MessageTypeBucket[];
   selectedFlights: Set<string>;
 }
@@ -31,6 +33,8 @@ export type BrowseAction =
       detectionSectors: DetectionRangeSector[];
       heatmapCells: HourlyHeatmapCell[];
       rawMessageCount: number;
+      /** Optional like messageTypeBuckets; absent → 0. */
+      openSkyStateCount?: number;
       /** Optional so callers predating the type breakdown still type-check; absent → []. */
       messageTypeBuckets?: MessageTypeBucket[];
     }
@@ -49,6 +53,7 @@ export const initialBrowseState: BrowseState = {
   detectionSectors: [],
   heatmapCells: [],
   rawMessageCount: 0,
+  openSkyStateCount: 0,
   messageTypeBuckets: [],
   selectedFlights: new Set(),
 };
@@ -72,6 +77,7 @@ export function browseReducer(
         detectionSectors: action.detectionSectors,
         heatmapCells: action.heatmapCells,
         rawMessageCount: action.rawMessageCount,
+        openSkyStateCount: action.openSkyStateCount ?? 0,
         messageTypeBuckets: action.messageTypeBuckets ?? [],
         selectedFlights: new Set(),
       };

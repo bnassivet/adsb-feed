@@ -93,6 +93,14 @@ export interface OpenSkyArea {
   south: number;
   east: number;
   west: number;
+  /** Desktop only, never sent to the service: an aircraft followed while this
+   *  area names it starts pinned (computeWatch `pinned`). */
+  pin?: boolean;
+}
+
+/** The areas as the service takes them: geometry and id, no desktop-only field. */
+export function serviceAreas(areas: OpenSkyArea[]): OpenSkyArea[] {
+  return areas.map(({ id, north, south, east, west }) => ({ id, north, south, east, west }));
 }
 
 export interface WatchAccepted {
@@ -203,6 +211,9 @@ export interface WatchInputs {
   /** The aircraft the user follows (live hexes or osky: keys): never the
    *  selection, so credits are spent only on request. */
   followed: Iterable<string>;
+  /** The followed aircraft the user pinned: kept past {@link LOSS_CAP_MS} and
+   *  {@link DISTANCE_CAP_NM}. A pin on an aircraft not followed does nothing. */
+  pinned?: Iterable<string>;
   /** Live tracks by uppercase hex. */
   live: Map<string, AircraftTrack>;
   /** OpenSky tracks held, by uppercase hex. */
@@ -223,12 +234,14 @@ export interface WatchInputs {
  * - once {@link LOSS_CAP_MS} has passed since its last local position;
  * - once OpenSky places it beyond {@link DISTANCE_CAP_NM} of the receiver.
  * - while the no-data backoff holds it back (`heldBack`).
+ * A pinned aircraft is exempt from the two caps, not from the rest.
  * An aircraft the receiver never placed has no loss time, so only the distance
  * cap and the no-data backoff end its watch.
  */
 export function computeWatch(inputs: WatchInputs): string[] {
   const { live, external, receiver, mode, now } = inputs;
   const out = new Set<string>();
+  const pinned = new Set([...(inputs.pinned ?? [])].map(selectionHex));
   for (const key of inputs.followed) {
     const hex = selectionHex(key);
     if (!isIcao24(hex)) continue;
@@ -236,9 +249,10 @@ export function computeWatch(inputs: WatchInputs): string[] {
     const local = live.get(hex);
     const lastLocal = lastLocalPositionMs(local);
     if (mode === "gaps" && lastLocal !== null && now - lastLocal < GAP_THRESHOLD_MS) continue;
-    if (lastLocal !== null && now - lastLocal > LOSS_CAP_MS) continue;
+    const capped = !pinned.has(hex);
+    if (capped && lastLocal !== null && now - lastLocal > LOSS_CAP_MS) continue;
     const ext = external.get(hex);
-    if (receiver && ext?.latitude != null && ext.longitude != null) {
+    if (capped && receiver && ext?.latitude != null && ext.longitude != null) {
       const d = haversineDistanceNm(receiver.lat, receiver.lng, ext.latitude, ext.longitude);
       if (d > DISTANCE_CAP_NM) continue;
     }
@@ -275,9 +289,29 @@ export interface ExternalTrack extends AircraftTrack {
   origin_country: string | null;
 }
 
+/**
+ * The pinned area OpenSky last named this aircraft for, or null: following it
+ * then starts pinned. The first pinned area in `areas` order wins.
+ */
+export function pinningArea(track: ExternalTrack | undefined, areas: OpenSkyArea[]): string | null {
+  if (!track) return null;
+  const named = new Set(track.matched.flatMap((m) => (m.kind === "area" ? [m.id] : [])));
+  return areas.find((a) => a.pin && named.has(a.id))?.id ?? null;
+}
+
 /** Whether a poll named the aircraft because it is followed, not for an area. */
 function isFollowedMatch(matched: OpenSkyMatch[]): boolean {
   return matched.some((m) => m.kind === "aircraft");
+}
+
+/**
+ * When OpenSky last heard an aircraft, in epoch ms: the identity of one report.
+ * A poll repeats an aircraft's last report until OpenSky hears it again, so
+ * counting reports means counting distinct values of this, per icao24 -- the
+ * same rule the recorder applies when it stores `opensky_states`.
+ */
+export function reportContactMs(state: OpenSkyState, message: StatesMessage): number {
+  return (state.last_contact ?? state.time_position ?? message.data_time) * 1000;
 }
 
 /**
@@ -301,13 +335,15 @@ export function mergeStates(
     const prev = next.get(hex);
     const positions = prev ? [...(prev.positions as [number, number, number | null][])] : [];
     const times = prev ? [...prev.times] : [];
-    const contactMs = (state.last_contact ?? state.time_position ?? message.data_time) * 1000;
+    const contactMs = reportContactMs(state, message);
     const placed = state.latitude != null && state.longitude != null;
     const posTime = placed ? (state.time_position ?? state.last_contact ?? message.data_time) * 1000 : null;
     // A position OpenSky no longer updates is not drawn, and must not come
     // back with every poll after pruneExternal dropped it.
     const fresh = posTime !== null && now - posTime <= POSITION_MAX_AGE_MS;
     if (!fresh && !isFollowedMatch(matched)) continue;
+    // Msg#: one per distinct report, not one per poll that repeats it.
+    const newReport = !prev || contactMs > prev.last_seen;
     if (fresh) {
       const lastTime = times.length > 0 ? times[times.length - 1] : -Infinity;
       if (posTime > lastTime) {
@@ -340,7 +376,7 @@ export function mergeStates(
       times,
       first_seen: prev?.first_seen ?? now,
       last_seen: contactMs,
-      message_count: 0,
+      message_count: (prev?.message_count ?? 0) + (newReport ? 1 : 0),
       matched,
       last_update_ms: now,
       position_ms,
@@ -551,6 +587,38 @@ export interface OpenSkyMapData {
   }[];
   /** OpenSky's version of Analysis-mode flights (opensky-history.ts). */
   history: HistoryMapItem[];
+}
+
+/** How an area is drawn: a pinned one must read as different at a glance. */
+export interface AreaSymbology {
+  pathOptions: { color: string; weight: number; dashArray?: string; fillOpacity: number };
+  /** A marker at the area's north-west corner, or null. */
+  badge: { at: [number, number]; text: string } | null;
+  label: string;
+  /** A second tooltip line, or null. */
+  detail: string | null;
+}
+
+/**
+ * A plain area is dashed and faint: it only says where OpenSky is polled. A
+ * pinned one is solid, heavier and carries a 📌 at its north-west corner,
+ * because following from it costs credits for longer (pinningArea).
+ */
+export function areaSymbology(area: OpenSkyArea, color: string): AreaSymbology {
+  if (!area.pin) {
+    return {
+      pathOptions: { color, weight: 1.5, dashArray: "6 4", fillOpacity: 0.04 },
+      badge: null,
+      label: `OpenSky area ${area.id}`,
+      detail: null,
+    };
+  }
+  return {
+    pathOptions: { color, weight: 2.5, fillOpacity: 0.1 },
+    badge: { at: [area.north, area.west], text: "📌" },
+    label: `OpenSky area ${area.id} · 📌 pinned`,
+    detail: "Aircraft followed from it start pinned: followed beyond 5 min / 250 NM",
+  };
 }
 
 export const EMPTY_OPENSKY_MAP: OpenSkyMapData = { tracks: [], areas: [], connectors: [], backfills: [], history: [] };

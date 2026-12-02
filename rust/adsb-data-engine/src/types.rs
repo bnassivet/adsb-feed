@@ -66,6 +66,13 @@ pub struct StorageStats {
     /// Stored weather snapshots. No size estimate accompanies it: the existing
     /// ones are heuristics, and a seventh invented number helps nobody.
     pub weather_snapshot_count: u64,
+    /// Stored OpenSky state vectors (`opensky_states`): what OpenSky reported,
+    /// never part of `row_count`. Defaulted so an older daemon's stats still parse.
+    #[serde(default)]
+    pub opensky_state_count: u64,
+    /// Stored OpenSky flights fetched from `/tracks` (`opensky_tracks`).
+    #[serde(default)]
+    pub opensky_track_count: u64,
 }
 
 /// A single raw SBS-1 message stored for audit/replay purposes.
@@ -239,6 +246,8 @@ pub enum TimeDistributionMetric {
     RawMessages,
     /// Count of distinct flights (from flights table, bucketed by first_seen_ms).
     Flights,
+    /// Count of stored OpenSky state vectors, bucketed by their position time.
+    OpenskyStates,
 }
 
 /// Query parameters for time distribution (histogram).

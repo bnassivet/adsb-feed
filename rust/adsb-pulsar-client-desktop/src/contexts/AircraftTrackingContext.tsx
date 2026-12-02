@@ -2,8 +2,9 @@
 import { createContext, useContext, useCallback, useRef, useState, useMemo, useEffect, ReactNode } from "react";
 import { useTauriEvent } from "@/hooks/useTauriEvent";
 import { useLocalStorage } from "@/hooks/useLocalStorage";
-import { queryBbox } from "@/lib/commands";
+import { queryBbox, queryOpenSkyHistory } from "@/lib/commands";
 import { recordsToFlightTracks } from "@/lib/history-convert";
+import { openSkyRowsToHistoryTracks, withOpenSkyHistory, withoutOpenSkyHistory } from "@/lib/opensky-history-tracks";
 import type { AircraftPosition, AircraftTrack } from "@/lib/types";
 
 const TRACK_TTL_MS = 5 * 60 * 1000; // 5 minutes
@@ -11,6 +12,8 @@ const MAX_POSITIONS = 100_000; // Max position history per track
 const CLEANUP_INTERVAL_MS = 15_000; // TTL cleanup every 15 seconds
 
 export const TRACK_HISTORY_HOURS_KEY = "adsb-track-history-hours";
+/** Whether track history also loads recorded OpenSky states (off by default). */
+export const INCLUDE_OPENSKY_HISTORY_KEY = "adsb-history-include-opensky";
 export const DEFAULT_TRACK_HISTORY_HOURS = 24;
 
 /** Returns the unique key for a track: track_id if set, otherwise hex_ident. */
@@ -39,6 +42,9 @@ interface AircraftTrackingContextValue {
   clearAnalysis: () => void;
   trackHistoryHours: number;
   setTrackHistoryHours: SetValue<number>;
+  /** Track history includes OpenSky's recorded states, as separate `osky:` tracks. */
+  includeOpenSkyHistory: boolean;
+  setIncludeOpenSkyHistory: SetValue<boolean>;
 }
 
 const AircraftTrackingContext = createContext<AircraftTrackingContextValue | null>(null);
@@ -102,6 +108,10 @@ export function AircraftTrackingProvider({ children }: { children: ReactNode }) 
   const [trackHistoryHours, setTrackHistoryHours] = useLocalStorage<number>(
     TRACK_HISTORY_HOURS_KEY,
     DEFAULT_TRACK_HISTORY_HOURS,
+  );
+  const [includeOpenSkyHistory, setIncludeOpenSkyHistory] = useLocalStorage<boolean>(
+    INCLUDE_OPENSKY_HISTORY_KEY,
+    false,
   );
 
   const importTracks = useCallback((tracks: AircraftTrack[]) => {
@@ -260,6 +270,32 @@ export function AircraftTrackingProvider({ children }: { children: ReactNode }) 
       });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // OpenSky's recorded states join the history window when asked for, as
+  // tracks of their own; switched off, they leave it. Reloaded when the
+  // window changes. The TTL sweep above ages them out like any history track.
+  useEffect(() => {
+    const map = historyRef.current;
+    if (!includeOpenSkyHistory) {
+      if (withoutOpenSkyHistory(map)) setLiveVersion((c) => c + 1);
+      return;
+    }
+    let cancelled = false;
+    const now = Date.now();
+    queryOpenSkyHistory(now - trackHistoryHours * 60 * 60 * 1000, now)
+      .then((rows) => {
+        if (cancelled || !Array.isArray(rows)) return;
+        withoutOpenSkyHistory(map);
+        withOpenSkyHistory(map, openSkyRowsToHistoryTracks(rows));
+        setLiveVersion((c) => c + 1);
+      })
+      .catch(() => {
+        // Storage unavailable, or a server without OpenSky recording: no-op.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [includeOpenSkyHistory, trackHistoryHours]);
+
   useTauriEvent<AircraftPosition[]>("adsb:message", handleBatch);
 
   // Composite version for backward compat — bumps on either live or static change
@@ -291,8 +327,10 @@ export function AircraftTrackingProvider({ children }: { children: ReactNode }) 
       clearAnalysis,
       trackHistoryHours,
       setTrackHistoryHours,
+      includeOpenSkyHistory,
+      setIncludeOpenSkyHistory,
     }),
-    [version, liveVersion, staticVersion, importTracks, clearImported, loadDbHistoryTracks, clearDbHistory, addAnalysisTracks, removeAnalysisTrack, clearAnalysis, trackHistoryHours, setTrackHistoryHours],
+    [version, liveVersion, staticVersion, importTracks, clearImported, loadDbHistoryTracks, clearDbHistory, addAnalysisTracks, removeAnalysisTrack, clearAnalysis, trackHistoryHours, setTrackHistoryHours, includeOpenSkyHistory, setIncludeOpenSkyHistory],
   );
 
   return (

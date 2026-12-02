@@ -95,6 +95,18 @@ describe("OpenSkyControls", () => {
     expect(screen.getByText("Draw area")).toBeDisabled();
   });
 
+  it("pins an area, so aircraft followed from it start pinned", async () => {
+    const onToggleAreaPin = vi.fn();
+    const area = { id: "a1", north: 48, south: 46, east: 0, west: -3 };
+    const { rerender } = render(<OpenSkyControls {...props({ onToggleAreaPin, areas: [area] })} />);
+    const pin = screen.getByLabelText("Pin aircraft followed from area a1");
+    expect(pin).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(pin);
+    expect(onToggleAreaPin).toHaveBeenCalledWith("a1");
+    rerender(<OpenSkyControls {...props({ onToggleAreaPin, areas: [{ ...area, pin: true }] })} />);
+    expect(screen.getByLabelText("Pin aircraft followed from area a1")).toHaveAttribute("aria-pressed", "true");
+  });
+
   it("pauses polling through the service and shows it pending", async () => {
     const onServiceToggle = vi.fn();
     const { rerender } = render(<OpenSkyControls {...props({ onServiceToggle })} />);

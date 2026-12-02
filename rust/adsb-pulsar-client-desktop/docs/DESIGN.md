@@ -5791,11 +5791,34 @@ line selects it, every click on a recently lost flight started polling. An
 aircraft known nowhere any more (neither the receiver's tracks nor OpenSky's)
 is unfollowed.
 
+**Pinning** (📌, beside Follow in the details panel and in the context menu)
+lifts the two follow limits for one aircraft: it stays asked for past 5 min
+after the receiver lost it and past 250 NM, for as long as OpenSky has data on
+it. Everything else still applies -- the gap rule in *Gaps* mode, the no-data
+backoff and its give-up, the 20-aircraft cap. Pinning follows the aircraft if it
+was not; *Stop following* also unpins it; unpinning leaves it followed within
+the default limits. `useOpenSkyFollow.pinned` is a subset of `followed` (a pin
+never outlives its follow), passed to `computeWatch` as `pinned`. Session
+state, like following. It costs credits for as long as it lasts, which is why
+it is per aircraft and explicit rather than a setting.
+
+An **area** can be pinned too (📌 on its line under *Areas*). It pins nothing by
+itself and costs nothing: an aircraft *followed* while a poll names it for a
+pinned area starts pinned (`pinningArea`), and Follow then reads *Follow on
+OpenSky (📌 area A1)* so the cost is visible before the click. Pinning or
+unpinning the area later changes no aircraft already followed. The flag is
+desktop-only, kept with the areas in localStorage; `serviceAreas` strips it
+from the watch request, whose `Area` is geometry and id.
+On the map (`areaSymbology`, drawn by `OpenSkyLayer`) a plain area is dashed
+and faint; a pinned one is solid, heavier, a little more filled, with a 📌 on
+its north-west corner and a tooltip saying what the pin does -- following from
+it costs credits for longer, so it has to be told apart without hovering.
+
 | Rule | Value |
 |---|---|
 | A followed aircraft enters the gap after | 20 s without a local **position** (`last_position_ms`, not `last_seen`, which any message moves) |
 | ...in **Always** mode | at once, while followed |
-| Followed until | 5 min after the last local position, **or** 250 NM from the receiver, whichever first |
+| Followed until | 5 min after the last local position, **or** 250 NM from the receiver, whichever first; a **pinned** aircraft has neither limit |
 | Never asked | simulated aircraft (`SIM-…`, renamed hexes): only six hex digits pass |
 | Per client | 20 aircraft, 4 areas, areas up to 100 sq° |
 
@@ -5938,7 +5961,7 @@ the table's own eyes.
 **The track context menu.** A right-click on an aircraft, a track line, an
 OpenSky line or dot, or a table row opens `TrackContextMenu` with every OpenSky
 action for that track (`openSkyMenuItems`, `src/lib/opensky-menu.ts`): Follow /
-Stop following, Fill gaps then Hide/Show and Discard, Fetch flight then
+Stop following, Pin / Unpin, Fill gaps then Hide/Show and Discard, Fetch flight then
 Hide/Show and Discard, and *Turn on OpenSky* while the layer is off. It is built
 from the same objects the details panel's OpenSky lines take
 (`openSkyGapFor` / `openSkyHistoryFor` in `page.tsx`), so both offer the same
@@ -6035,6 +6058,52 @@ credits, and the gap-fill positions can be analysed later.
 - **Exposure.** OpenSky's data is for personal, non-commercial use. A Quack token
   holder can read these tables, the same as every other table. The Pulsar leg
   never carries them.
+
+### Message stats
+
+OpenSky is counted beside the feed, never mixed into it. **One OpenSky message
+is one distinct report**: a state whose `last_contact` is new for that icao24
+(`reportContactMs`, `src/lib/opensky.ts`). A poll repeats an aircraft's last
+report until OpenSky hears it again, so counting polls would only measure the
+poll interval. The recorder applies the same rule when it stores
+`opensky_states` (unique on `icao24, time_position_s`).
+
+| Where | What |
+|-------|------|
+| Aircraft table, Msg# | Distinct reports per OpenSky track (`mergeStates`) |
+| Metrics bar, `osky/s` | Distinct reports per second over a sliding window of max(60 s, 2 poll intervals) (`src/lib/opensky-rate.ts`). Polls are 20-60 s apart, so a 1 s rate would read 0 between them. Counted in `useOpenSky` apart from the held tracks, so the layer switch does not reset it; a 5 s timer lets it decay to 0 when polls stop |
+| DB History, DB Stats | `opensky_state_count` / `opensky_track_count` from `StorageStats`, shown only when > 0. Counted tolerantly (0 if the table is missing), like the weather count, because remote mode may face an older daemon |
+| DB History, summary | OpenSky tile: `get_opensky_state_count(start_ms, end_ms)` over the browsed range, by position time |
+| DB History, histogram | `opensky_states` metric of `get_time_distribution`, bucketed by `time_position_s * 1000` |
+| `/metrics` (data server) | `adsb_recorder_opensky_states_rows`, `adsb_recorder_opensky_tracks_rows` |
+
+The SBS message-type charts (pie, stacked bars) stay SBS-only: OpenSky has no
+transmission type.
+
+### OpenSky in track history and the filters
+
+**History.** "Include OpenSky positions" (Filters → under *Show history*, key
+`adsb-history-include-opensky`, off by default) makes `AircraftTrackingContext`
+load the recorded `opensky_states` over the history window
+(`query_opensky_history` → `query_opensky_states_range_sync`, grouped by icao24,
+oldest first) into the history map. They become **OpenSky tracks of their own**,
+split into flights like the receiver's (`openSkyRowsToHistoryTracks`), keyed
+`osky:<HEX>_<n>`, `source: "opensky"`, and never merged into the receiver's
+track for the same aircraft. Turning it off removes them; changing the window
+reloads them. They are drawn with the history style, and their table rows carry
+the OSKY badge. Live OpenSky tracks are not moved into history as they age out,
+because the database already holds them.
+
+**Filters.** `Filters.source` (`all` | `receiver` | `opensky`) is checked first in
+`matchesFilters`. "Receiver" means any track without `source` (simulated
+aircraft included). It acts on live, history and OpenSky tracks; imported and DB
+History tracks are outside it. `includeOpenSkyInFilter` ("Apply filters to
+OpenSky", on by default) lets OpenSky tracks skip callsign, altitude and speed,
+but never the source filter. Both fields are optional, so filters saved before
+they existed read as All / on. `clearFilters` resets `source` (a filter) and keeps
+`includeOpenSkyInFilter` (a preference). The live OpenSky list goes through
+`matchesFilters` for display only: what is watched and polled is still computed
+from the unfiltered `openSky.external`.
 
 ### Control API
 

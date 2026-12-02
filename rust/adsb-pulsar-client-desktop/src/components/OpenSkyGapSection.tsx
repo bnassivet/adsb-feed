@@ -10,6 +10,12 @@ export interface OpenSkyDetails {
   /** Whether the user follows it: only a followed aircraft is ever asked for. */
   followed: boolean;
   onToggleFollow: () => void;
+  /** Whether it is pinned: followed past the default 5 min / 250 NM limits. */
+  pinned?: boolean;
+  /** The pinned area OpenSky names it for (pinningArea): following then pins it. */
+  followPinnedBy?: string | null;
+  /** Pins or unpins it (pinning follows it too). Absent, no pin is offered. */
+  onTogglePin?: () => void;
   /** Why it cannot be followed (simulated, service unreachable), or null. */
   followUnavailable?: string | null;
   backfill: BackfillState | null;
@@ -40,13 +46,14 @@ function statusLine(p: {
   status: OpenSkyFollowStatus | undefined;
   lastOpenSkyMs: number | null;
   followed: boolean;
+  pinned: boolean;
   watched: boolean;
   lastContactMs: number | null;
   lastPollMs: number | null;
   retryAtMs: number | null;
   nowMs: number;
 }): string {
-  const { status, lastOpenSkyMs, followed, watched, lastContactMs, lastPollMs, retryAtMs, nowMs } = p;
+  const { status, lastOpenSkyMs, followed, pinned, watched, lastContactMs, lastPollMs, retryAtMs, nowMs } = p;
   const kind: OpenSkyFollowStatus =
     status ??
     (lastOpenSkyMs !== null ? "placed" : !followed ? "not-followed" : watched ? "waiting-answer" : "pending");
@@ -58,6 +65,7 @@ function statusLine(p: {
     case "not-followed":
       return "Not followed: select Follow to ask OpenSky for it";
     case "pending":
+      if (pinned) return "Pinned: asked for once the receiver loses it, with no time or distance limit";
       return "Followed: asked for once the receiver loses it (within 5 min / 250 NM)";
     case "waiting-answer":
       return status ? "Asked OpenSky, waiting for its next poll…" : "Following through OpenSky…";
@@ -82,6 +90,9 @@ export function OpenSkyGapSection({
   watched,
   followed,
   onToggleFollow,
+  pinned = false,
+  onTogglePin,
+  followPinnedBy = null,
   followUnavailable = null,
   backfill,
   disabledReason,
@@ -100,7 +111,7 @@ export function OpenSkyGapSection({
     <div className="border-t border-slate-800 pt-2 mt-2 text-xs" data-testid="opensky-gap-section">
       <div className="text-[10px] text-slate-500 uppercase mb-1">OpenSky</div>
       <p className="text-slate-400">
-        {statusLine({ status, lastOpenSkyMs, followed, watched, lastContactMs, lastPollMs, retryAtMs, nowMs })}
+        {statusLine({ status, lastOpenSkyMs, followed, pinned, watched, lastContactMs, lastPollMs, retryAtMs, nowMs })}
       </p>
       <div className="flex flex-wrap items-center gap-2 mt-1">
         <button
@@ -115,8 +126,30 @@ export function OpenSkyGapSection({
           }
           className="px-2 py-0.5 rounded border border-violet-600 text-violet-200 hover:bg-violet-900/40 disabled:opacity-40"
         >
-          {followed ? "Stop following" : "Follow on OpenSky"}
+          {followed ? "Stop following" : followPinnedBy ? `Follow on OpenSky (📌 area ${followPinnedBy})` : "Follow on OpenSky"}
         </button>
+        {onTogglePin && (
+          <button
+            type="button"
+            onClick={onTogglePin}
+            aria-label={pinned ? "Unpin" : "Pin"}
+            aria-pressed={pinned}
+            disabled={!pinned && followUnavailable !== null}
+            title={
+              followUnavailable ??
+              (pinned
+                ? "Unpin: keep following within the default 5 min / 250 NM"
+                : "Pin: follow beyond 5 min after the receiver loses it and beyond 250 NM (spends credits for as long as OpenSky has it)")
+            }
+            className={`px-1.5 py-0.5 rounded border disabled:opacity-40 ${
+              pinned
+                ? "border-violet-400 bg-violet-800/60 text-violet-100"
+                : "border-violet-600 text-violet-200 hover:bg-violet-900/40 grayscale"
+            }`}
+          >
+            📌
+          </button>
+        )}
         <button
           type="button"
           onClick={onBackfill}

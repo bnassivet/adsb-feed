@@ -18,13 +18,23 @@ import {
   type OpenSkyServiceView,
   type StatesMessage,
 } from "@/lib/opensky";
+import { countNewReports, openSkyRate, rateWindowMs, type RateSample } from "@/lib/opensky-rate";
 
 /** How long an enable/disable waits for the service to report it. */
 export const CONFIRM_TIMEOUT_MS = 10_000;
 /** How often aircraft that polls stopped mentioning are dropped. */
 export const PRUNE_EVERY_MS = 10_000;
 
+/** How often the message rate is recomputed between polls, so it decays when they stop. */
+export const RATE_REFRESH_MS = 5_000;
+
 export type BackfillState = BackfillEntry;
+
+/** Distinct OpenSky reports: per second over the rate window, and since start. */
+export interface OpenSkyMessageRate {
+  perSec: number;
+  total: number;
+}
 
 export interface OpenSkyPoll {
   fetchedMs: number;
@@ -40,6 +50,8 @@ export interface OpenSkyState {
   lastPoll: OpenSkyPoll | null;
   /** OpenSky aircraft held, by uppercase hex. Never part of the live store. */
   external: Map<string, ExternalTrack>;
+  /** Distinct reports received, whatever the layer switch: the metrics bar's rate. */
+  messageRate: OpenSkyMessageRate;
   /** Track backfills asked for, by uppercase hex. */
   backfill: Map<string, BackfillState>;
   requestBackfill: (hex: string) => void;
@@ -70,6 +82,12 @@ export function useOpenSky(active: boolean): OpenSkyState {
   const [lastPoll, setLastPoll] = useState<OpenSkyPoll | null>(null);
   const [requested, setRequested] = useState<boolean | null>(null);
   const [serviceError, setServiceError] = useState<string | null>(null);
+  const [messageRate, setMessageRate] = useState<OpenSkyMessageRate>({ perSec: 0, total: 0 });
+  // Counted apart from the held tracks, which the layer switch clears.
+  const lastContactRef = useRef<Map<string, number>>(new Map());
+  const samplesRef = useRef<RateSample[]>([]);
+  const totalRef = useRef(0);
+  const intervalRef = useRef<number | null>(null);
 
   // Render-phase adjustment: switching the layer off drops what it held.
   if (!active && (external.size > 0 || backfill.size > 0)) {
@@ -107,8 +125,18 @@ export function useOpenSky(active: boolean): OpenSkyState {
   }, [active]);
 
   useTauriEvent<StatesMessage>("adsb:opensky", (message) => {
-    if (!activeRef.current) return;
     const now = Date.now();
+    const { count, next } = countNewReports(lastContactRef.current, message);
+    lastContactRef.current = next;
+    totalRef.current += count;
+    const { perSec, inWindow } = openSkyRate(
+      [...samplesRef.current, { ms: now, count }],
+      now,
+      rateWindowMs(intervalRef.current),
+    );
+    samplesRef.current = inWindow;
+    setMessageRate({ perSec, total: totalRef.current });
+    if (!activeRef.current) return;
     setHeld((current) => ({ ...current, external: mergeStates(current.external, message, now) }));
     setLastPoll({
       fetchedMs: message.fetched_ms,
@@ -118,6 +146,18 @@ export function useOpenSky(active: boolean): OpenSkyState {
   useTauriEvent<OpenSkyServiceView>("adsb:opensky-service", setService);
 
   const interval = service.status?.interval_seconds ?? null;
+  useEffect(() => {
+    intervalRef.current = interval;
+  }, [interval]);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const { perSec, inWindow } = openSkyRate(samplesRef.current, Date.now(), rateWindowMs(intervalRef.current));
+      samplesRef.current = inWindow;
+      setMessageRate((current) => (current.perSec === perSec ? current : { ...current, perSec }));
+    }, RATE_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, []);
   useEffect(() => {
     if (!active) return;
     const timer = setInterval(() => {
@@ -186,6 +226,7 @@ export function useOpenSky(active: boolean): OpenSkyState {
     service,
     lastPoll,
     external,
+    messageRate,
     backfill,
     requestBackfill,
     clearBackfill,
