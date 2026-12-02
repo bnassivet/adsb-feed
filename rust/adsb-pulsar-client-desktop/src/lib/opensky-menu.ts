@@ -33,11 +33,24 @@ export function openSkyMenuItems(actions: {
   if (gap) {
     const followBlocked = !gap.followed && (gap.followUnavailable ?? null) !== null;
     items.push({
-      label: gap.followed ? "Stop following" : "Follow on OpenSky",
+      label: gap.followed
+        ? "Stop following"
+        : gap.followPinnedBy
+          ? `Follow on OpenSky (📌 area ${gap.followPinnedBy})`
+          : "Follow on OpenSky",
       onSelect: gap.onToggleFollow,
       disabled: followBlocked || undefined,
       title: followBlocked ? (gap.followUnavailable ?? undefined) : undefined,
     });
+    if (gap.onTogglePin) {
+      const pinBlocked = !gap.pinned && (gap.followUnavailable ?? null) !== null;
+      items.push({
+        label: gap.pinned ? "📌 Unpin" : "📌 Pin: follow beyond 5 min / 250 NM",
+        onSelect: gap.onTogglePin,
+        disabled: pinBlocked || undefined,
+        title: pinBlocked ? (gap.followUnavailable ?? undefined) : undefined,
+      });
+    }
     if (gap.backfill?.kind === "done") {
       items.push(
         { label: gap.hidden ? "Show OpenSky track" : "Hide OpenSky track", onSelect: gap.onToggleHidden },

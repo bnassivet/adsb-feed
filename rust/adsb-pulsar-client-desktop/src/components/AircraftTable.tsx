@@ -279,10 +279,10 @@ export function AircraftTable({ tracks, historyTracks = [], dbHistoryTracks = []
         }${onSelectTrack ? " cursor-pointer" : ""}`}
       >
         <td className="px-3 py-1.5 font-mono font-semibold">
-          {isOpenSky && (
+          {(isOpenSky || t.source === "opensky") && (
             <span
               className="inline-block mr-1.5 px-1 py-0.5 text-[9px] font-bold rounded bg-violet-600/30 text-violet-300 leading-none"
-              title="From the OpenSky Network: shown, not recorded"
+              title={isOpenSky ? "From the OpenSky Network: shown, not recorded" : "From the OpenSky Network: its recorded states, not the receiver's"}
             >
               OSKY
             </span>

@@ -94,6 +94,10 @@ export interface AircraftTrack {
   /** Optional unique track identifier. Used as Map key instead of hex_ident when set.
    *  Set to flight_id when loaded from DB history flight segmentation. */
   track_id?: string;
+  /** Where the track came from when it is not the receiver: OpenSky's live
+   *  tracks and OpenSky history. Absent means the receiver (or a file, a
+   *  simulation): the source filter treats it as "receiver". */
+  source?: "opensky";
 }
 
 /** Canonical key for an AircraftTrack — track_id when set (DB history flights), hex_ident otherwise. */
@@ -208,7 +212,16 @@ export interface Filters {
   speedMax: number;
   /** When true, the callsign/hex filter is also applied to imported tracks. */
   includeImportedInFilter: boolean;
+  /** Which source's tracks pass: the receiver's, OpenSky's (live and history), or both.
+   *  Absent (filters predating it) means "all". */
+  source?: TrackSource;
+  /** When false, OpenSky tracks skip the callsign/altitude/speed filters (the source
+   *  filter still applies). Absent means true. */
+  includeOpenSkyInFilter?: boolean;
 }
+
+/** The source filter's choices. Imported and DB History tracks are outside it. */
+export type TrackSource = "all" | "receiver" | "opensky";
 
 /** Quick-select time range for DB History queries. */
 export type TimeRangePreset = "24h" | "48h" | "1w" | "2w" | "1m" | "3m" | "custom";
@@ -276,6 +289,25 @@ export interface PositionRecord {
   squawk: string | null;
   is_on_ground: boolean | null;
   timestamp_ms: number;
+}
+
+/** One stored OpenSky state vector (mirrors Rust OpenSkyStateRow). */
+export interface OpenSkyStateRow {
+  /** Lowercase hex, as OpenSky sends it. */
+  icao24: string;
+  /** When the position was measured, epoch seconds. */
+  time_position_s: number;
+  fetched_ms: number;
+  data_time_s: number;
+  callsign: string | null;
+  latitude: number;
+  longitude: number;
+  altitude_ft: number | null;
+  ground_speed_kt: number | null;
+  track_deg: number | null;
+  vertical_rate_fpm: number | null;
+  on_ground: boolean | null;
+  matched: string;
 }
 
 /** Bounding box + time window query parameters. */
@@ -415,7 +447,7 @@ export interface MessageTypeBucket {
 }
 
 /** Which metric to count in each histogram bucket. */
-export type TimeDistributionMetric = "positions" | "aircraft" | "raw_messages" | "flights";
+export type TimeDistributionMetric = "positions" | "aircraft" | "raw_messages" | "flights" | "opensky_states";
 
 /** Query parameters for time distribution (histogram). */
 export interface TimeDistributionQuery {
@@ -623,6 +655,10 @@ export interface StorageStats {
   flight_count: number;
   flight_size_bytes: number;
   status_event_count: number;
+  /** Stored OpenSky state vectors: OpenSky's reports, never part of row_count. Absent from older servers. */
+  opensky_state_count?: number;
+  /** Stored OpenSky flights fetched from /tracks. */
+  opensky_track_count?: number;
 }
 
 /** A single raw SBS-1 message stored for audit/replay (mirrors Rust RawSbsRecord). */
@@ -831,6 +867,8 @@ export const DEFAULT_FILTERS: Filters = {
   speedMin: 0,
   speedMax: 600,
   includeImportedInFilter: false,
+  source: "all",
+  includeOpenSkyInFilter: true,
 };
 
 /**
@@ -843,6 +881,7 @@ export function clearFilters(f: Filters): Filters {
     callsignRegex: f.callsignRegex,
     savedFilterId: null,
     includeImportedInFilter: f.includeImportedInFilter,
+    includeOpenSkyInFilter: f.includeOpenSkyInFilter ?? true,
   };
 }
 
@@ -854,7 +893,8 @@ export function hasActiveFilters(f: Filters): boolean {
     f.altitudeMin !== DEFAULT_FILTERS.altitudeMin ||
     f.altitudeMax !== DEFAULT_FILTERS.altitudeMax ||
     f.speedMin !== DEFAULT_FILTERS.speedMin ||
-    f.speedMax !== DEFAULT_FILTERS.speedMax
+    f.speedMax !== DEFAULT_FILTERS.speedMax ||
+    (f.source ?? "all") !== "all"
   );
 }
 

@@ -64,8 +64,11 @@ describe("browseReducer", () => {
         detectionSectors: [],
         heatmapCells: [],
         rawMessageCount: 99,
+        openSkyStateCount: 12,
         messageTypeBuckets: [{ bucket_ms: 0, transmission_type: 3, count: 99 }],
       });
+
+      expect(next.openSkyStateCount).toBe(12);
 
       expect(next.messageTypeBuckets).toEqual([{ bucket_ms: 0, transmission_type: 3, count: 99 }]);
       expect(next.loading).toBe(false);
@@ -188,6 +191,7 @@ describe("browseReducer", () => {
       expect(initialBrowseState.flightSummaries).toEqual([]);
       expect(initialBrowseState.selectedFlights.size).toBe(0);
       expect(initialBrowseState.rawMessageCount).toBe(0);
+      expect(initialBrowseState.openSkyStateCount).toBe(0);
     });
   });
 });

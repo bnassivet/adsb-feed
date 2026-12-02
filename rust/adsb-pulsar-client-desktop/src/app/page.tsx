@@ -23,6 +23,7 @@ import {
   hexKey,
   isIcao24,
   openSkyFollowStatus,
+  pinningArea,
   openSkyMapData,
   openSkyTraceKey,
   openSkyTraceOwners,
@@ -74,7 +75,7 @@ import { useFlightInfo } from "@/hooks/useFlightInfo";
 import { flightPath, isSimulatedTrack } from "@/lib/flight-info";
 import { whatIsHere } from "@/lib/commands";
 import type { WhatIsHereResult } from "@/lib/terrain";
-import { countMatching, useAircraftTracks } from "@/hooks/useAircraftTracks";
+import { countMatching, matchesFilters, useAircraftTracks } from "@/hooks/useAircraftTracks";
 import { useSimulatedTracks } from "@/hooks/useSimulatedTracks";
 import { useAgentSimulatedTracks } from "@/hooks/useAgentSimulatedTracks";
 import type { SimulateRequest } from "@/lib/simulate-api";
@@ -430,8 +431,12 @@ export default function Dashboard() {
     tracks, history, imported, dbHistory, analysis, allLive, allAnalysis,
     importTracks, clearImported, loadDbHistoryTracks, clearDbHistory,
     addAnalysisTracks, removeAnalysisTrack, clearAnalysis,
-    trackHistoryHours,
+    trackHistoryHours, includeOpenSkyHistory, setIncludeOpenSkyHistory,
   } = useAircraftTracks(matchingFilters);
+  const handleToggleIncludeOpenSkyHistory = useCallback(
+    () => setIncludeOpenSkyHistory((v) => !v),
+    [setIncludeOpenSkyHistory],
+  );
   // History time range slider — session-only state (resets each session)
   const [historySliderMin, setHistorySliderMin] = useState(0);
   const [historySliderMax, setHistorySliderMax] = useState<number | null>(null);
@@ -914,10 +919,16 @@ export default function Dashboard() {
     }
   }, []);
 
-  const visibleHistory = useMemo(() => {
-    if (!showHistory) return [];
-    return filterHistoryByTimeRange(history, trackHistoryHours, historySliderMin, effectiveSliderMax, Date.now());
-  }, [showHistory, history, trackHistoryHours, historySliderMin, effectiveSliderMax]);
+  // The window is computed whether or not history is drawn: the Display Layers count
+  // ("n/total past") reflects the slider even with the layer off.
+  const historyInWindow = useMemo(
+    () => filterHistoryByTimeRange(history, trackHistoryHours, historySliderMin, effectiveSliderMax, Date.now()),
+    [history, trackHistoryHours, historySliderMin, effectiveSliderMax],
+  );
+  const visibleHistory = useMemo(
+    () => (showHistory ? historyInWindow : []),
+    [showHistory, historyInWindow],
+  );
   const EMPTY_TRACKS: AircraftTrack[] = useMemo(() => [], []);
   const visibleImported = useMemo(
     () => (showImported ? imported : EMPTY_TRACKS),
@@ -994,6 +1005,7 @@ export default function Dashboard() {
   const openSkyWatch = useOpenSkyWatch({
     active: openSkyActive,
     followed: openSkyFollow.followed,
+    pinned: openSkyFollow.pinned,
     live: localTracks,
     external: openSky.external,
     receiver: openSkyReceiver,
@@ -1002,12 +1014,20 @@ export default function Dashboard() {
     online: openSky.service.availability !== "offline",
     lastPoll: openSky.lastPoll,
   });
+  // Filtered like every other track (source filter, and the rest unless
+  // "Apply filters to OpenSky" is off). Display only: what is watched and
+  // polled is computed from openSky.external, never from this list.
   const openSkyTracks = useMemo(
     () =>
       openSkyActive
-        ? filterBySection("opensky", visibleExternal(openSky.external, localByHex, openSkyMode, openSkyWatch.now))
+        ? filterBySection(
+            "opensky",
+            visibleExternal(openSky.external, localByHex, openSkyMode, openSkyWatch.now).filter((t) =>
+              matchesFilters(t, matchingFilters),
+            ),
+          )
         : EMPTY_TRACKS,
-    [openSkyActive, filterBySection, openSky.external, localByHex, openSkyMode, openSkyWatch.now, EMPTY_TRACKS],
+    [openSkyActive, filterBySection, openSky.external, localByHex, openSkyMode, openSkyWatch.now, EMPTY_TRACKS, matchingFilters],
   );
   // OpenSky's version of recorded flights -- Analysis, or History / DB History
   // in Live mode -- fetched from the details panel. Held while the track is in
@@ -1221,6 +1241,7 @@ export default function Dashboard() {
     const watched = openSkyWatch.watched.includes(hex.toLowerCase());
     const followed = openSkyFollow.isFollowed(hex);
     const noData = openSkyWatch.noData.get(hex);
+    const followPinnedBy = followed ? null : pinningArea(external, openSkyAreas);
     return {
       lastOpenSkyMs: external?.position_ms ?? null,
       lastContactMs: external?.last_seen ?? null,
@@ -1229,7 +1250,10 @@ export default function Dashboard() {
       status: openSkyFollowStatus({ followed, watched, external, noData, now: openSkyWatch.now }),
       watched,
       followed,
-      onToggleFollow: () => openSkyFollow.toggle(hex),
+      onToggleFollow: () => openSkyFollow.toggle(hex, { pin: followPinnedBy !== null }),
+      followPinnedBy,
+      pinned: openSkyFollow.isPinned(hex),
+      onTogglePin: () => openSkyFollow.togglePin(hex),
       followUnavailable: simulated
         ? "Simulated aircraft: nothing is sent to OpenSky"
         : !openSkyReachable
@@ -1665,6 +1689,10 @@ export default function Dashboard() {
     setMapPickPurpose("event");
   }, []);
 
+  const handleToggleOpenSkyAreaPin = useCallback((id: string) => {
+    setOpenSkyAreas((prev: OpenSkyArea[]) => prev.map((a) => (a.id === id ? { ...a, pin: !a.pin } : a)));
+  }, [setOpenSkyAreas]);
+
   const handleRemoveOpenSkyArea = useCallback((id: string) => {
     setOpenSkyAreas((prev: OpenSkyArea[]) => prev.filter((a) => a.id !== id));
   }, [setOpenSkyAreas]);
@@ -1913,7 +1941,10 @@ export default function Dashboard() {
           totalCount={isLive ? liveTotalCount : analysisTotalCount}
           showHistory={showHistory}
           onToggleHistory={handleToggleHistory}
+          includeOpenSkyHistory={includeOpenSkyHistory}
+          onToggleIncludeOpenSkyHistory={handleToggleIncludeOpenSkyHistory}
           historyCount={history.length}
+          historyWindowCount={historyInWindow.length}
           showDensity={showDensity}
           onToggleDensity={handleToggleDensity}
           densityMetric={densityMetric}
@@ -1984,6 +2015,7 @@ export default function Dashboard() {
             areas: openSkyAreas,
             onDrawArea: handleDrawOpenSkyArea,
             onRemoveArea: handleRemoveOpenSkyArea,
+            onToggleAreaPin: handleToggleOpenSkyAreaPin,
             watched: openSkyWatch.watched,
             shownCount: openSkyTracks.length,
             service: openSky.service,
@@ -2304,6 +2336,7 @@ export default function Dashboard() {
         onImportDatabase={handleImportDatabase}
         isImporting={isImporting}
         openSky={openSky.service.status}
+        openSkyRate={openSky.messageRate}
       />
 
       {/* DB History panel — floating mode (portal-like, fixed position) */}

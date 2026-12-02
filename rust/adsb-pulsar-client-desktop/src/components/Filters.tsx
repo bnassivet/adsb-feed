@@ -1,6 +1,6 @@
 "use client";
 import { clearFilters, hasActiveFilters } from "@/lib/types";
-import type { Filters, DensityMetric, DensityTooltipMode, AltitudeColorMode, EventFilterMode } from "@/lib/types";
+import type { Filters, DensityMetric, DensityTooltipMode, AltitudeColorMode, EventFilterMode, TrackSource } from "@/lib/types";
 import { RangeSlider } from "@/components/RangeSlider";
 import { WeatherControls, type WeatherControlsProps } from "@/components/WeatherControls";
 import { OpenSkyControls, type OpenSkyControlsProps } from "@/components/OpenSkyControls";
@@ -29,7 +29,12 @@ interface Props {
   totalCount?: number;
   showHistory: boolean;
   onToggleHistory: () => void;
+  /** Track history also loads OpenSky's recorded states. No checkbox without the handler. */
+  includeOpenSkyHistory?: boolean;
+  onToggleIncludeOpenSkyHistory?: () => void;
   historyCount: number;
+  /** History tracks inside the time-window slider; defaults to `historyCount`. */
+  historyWindowCount?: number;
   showDensity: boolean;
   onToggleDensity: () => void;
   densityMetric: DensityMetric;
@@ -122,7 +127,13 @@ function Section({ title, defaultOpen, nested, children }: { title: string; defa
   );
 }
 
-export function FiltersPanel({ filters, onChange, trackCount, totalCount, showHistory, onToggleHistory, historyCount, showDensity, onToggleDensity, densityMetric, onDensityMetricChange, densityAltitudeMin, densityAltitudeMax, onDensityAltitudeChange, densityTooltipMode, onDensityTooltipModeChange, liveColorMode, onLiveColorModeChange, historyColorMode, onHistoryColorModeChange, importedCount, showImported, onToggleImported, onClearImported, includeImportedInDensity, onToggleIncludeImportedInDensity, showReceiver, onToggleReceiver, hasReceiverLocation, showPositions, onTogglePositions, showLabels, onToggleLabels, historySliderMin, historySliderMax, historySliderRange, onHistoryTimeChange, showEvents, onToggleEvents, eventsCount, eventFilterMode, onEventFilterModeChange, eventUpcomingDays, onEventUpcomingDaysChange, eventTimeRangeStart, eventTimeRangeEnd, onEventTimeRangeChange, weather, openSky, airspaces, metar, radar, sea, relief, savedFilters }: Props) {
+const SOURCE_OPTIONS: { value: TrackSource; label: string; title: string }[] = [
+  { value: "all", label: "All", title: "The receiver's tracks and OpenSky's" },
+  { value: "receiver", label: "Receiver", title: "Only what the receiver heard (and simulated aircraft)" },
+  { value: "opensky", label: "OpenSky", title: "Only OpenSky tracks and positions, live and history" },
+];
+
+export function FiltersPanel({ filters, onChange, trackCount, totalCount, showHistory, onToggleHistory, includeOpenSkyHistory, onToggleIncludeOpenSkyHistory, historyCount, historyWindowCount, showDensity, onToggleDensity, densityMetric, onDensityMetricChange, densityAltitudeMin, densityAltitudeMax, onDensityAltitudeChange, densityTooltipMode, onDensityTooltipModeChange, liveColorMode, onLiveColorModeChange, historyColorMode, onHistoryColorModeChange, importedCount, showImported, onToggleImported, onClearImported, includeImportedInDensity, onToggleIncludeImportedInDensity, showReceiver, onToggleReceiver, hasReceiverLocation, showPositions, onTogglePositions, showLabels, onToggleLabels, historySliderMin, historySliderMax, historySliderRange, onHistoryTimeChange, showEvents, onToggleEvents, eventsCount, eventFilterMode, onEventFilterModeChange, eventUpcomingDays, onEventUpcomingDaysChange, eventTimeRangeStart, eventTimeRangeEnd, onEventTimeRangeChange, weather, openSky, airspaces, metar, radar, sea, relief, savedFilters }: Props) {
   const callsignError = filters.callsignRegex
     ? compileCallsignQuery(filters.callsign, true).error
     : null;
@@ -208,6 +219,44 @@ export function FiltersPanel({ filters, onChange, trackCount, totalCount, showHi
           formatLabel={(v) => `${v} kts`}
         />
 
+        <div className="flex items-center gap-2 text-xs text-slate-500">
+          <span id="filter-source-label">Source</span>
+          <div role="group" aria-labelledby="filter-source-label" className="flex gap-0.5">
+            {SOURCE_OPTIONS.map((o) => {
+              const active = (filters.source ?? "all") === o.value;
+              return (
+                <button
+                  key={o.value}
+                  type="button"
+                  aria-pressed={active}
+                  title={o.title}
+                  onClick={() => onChange({ ...filters, source: o.value })}
+                  className={`px-1.5 py-0.5 rounded transition-colors ${
+                    active ? "bg-slate-700 text-slate-200" : "text-slate-500 hover:text-slate-300"
+                  }`}
+                >
+                  {o.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <label
+          className="flex items-center gap-2 text-xs text-slate-500 cursor-pointer select-none"
+          title="Off: every OpenSky track is shown whatever the callsign, altitude and speed filters say (the source filter still applies)"
+        >
+          <input
+            type="checkbox"
+            checked={filters.includeOpenSkyInFilter ?? true}
+            onChange={() =>
+              onChange({ ...filters, includeOpenSkyInFilter: !(filters.includeOpenSkyInFilter ?? true) })
+            }
+            className="accent-violet-500"
+          />
+          Apply filters to OpenSky
+        </label>
+
         {importedCount > 0 && (
           <label className="flex items-center gap-2 text-xs text-slate-500 cursor-pointer select-none">
             <input
@@ -290,11 +339,27 @@ export function FiltersPanel({ filters, onChange, trackCount, totalCount, showHi
             />
             <span>
               Show history{" "}
-              <span className="text-slate-500 font-mono">({historyCount} past)</span>
+              <span className="text-slate-500 font-mono">({historyWindowCount ?? historyCount}/{historyCount} past)</span>
             </span>
           </label>
-          {showHistory && historySliderRange > 0 && (
-            <div className="ml-5 mt-1">
+          {onToggleIncludeOpenSkyHistory && (
+            <label
+              className="ml-5 mt-1 flex items-center gap-2 text-xs text-slate-400 cursor-pointer select-none"
+              title="Load OpenSky's recorded states over the history window, as OpenSky tracks of their own"
+            >
+              <input
+                type="checkbox"
+                checked={includeOpenSkyHistory ?? false}
+                onChange={onToggleIncludeOpenSkyHistory}
+                className="accent-violet-500"
+              />
+              <span>Include OpenSky positions</span>
+            </label>
+          )}
+          {/* Shown whether or not history is drawn: the window also feeds the agent's
+              context, and setting it beforehand avoids a full-range flash on enable. */}
+          {historySliderRange > 0 && (
+            <div className={`ml-5 mt-1${showHistory ? "" : " opacity-60"}`}>
               <RangeSlider
                 min={0}
                 max={historySliderRange}

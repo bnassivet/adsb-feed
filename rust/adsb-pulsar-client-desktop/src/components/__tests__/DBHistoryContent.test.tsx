@@ -131,6 +131,52 @@ describe("DBHistoryContent", () => {
     expect(screen.getByTestId("dbhist-flight-size")).toBeInTheDocument();
   });
 
+  it("shows OpenSky states and tracks in the stats when any are stored", async () => {
+    mockInvokeResponse("get_storage_stats", { ...sampleStats, opensky_state_count: 3210, opensky_track_count: 7 });
+    render(<DBHistoryContent {...baseProps} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("dbhist-opensky-states")).toHaveTextContent("3,210");
+    });
+    expect(screen.getByTestId("dbhist-opensky-tracks")).toHaveTextContent("7");
+  });
+
+  it("hides the OpenSky rows when none are stored", async () => {
+    mockInvokeResponse("get_storage_stats", sampleStats);
+    render(<DBHistoryContent {...baseProps} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("dbhist-row-count")).toBeInTheDocument();
+    });
+    expect(screen.queryByTestId("dbhist-opensky-states")).toBeNull();
+    expect(screen.queryByTestId("dbhist-opensky-tracks")).toBeNull();
+  });
+
+  it("counts OpenSky states over the browsed range", async () => {
+    mockInvokeResponse("get_storage_stats", sampleStats);
+    mockBrowseResponses();
+    let sent: { startMs: number; endMs: number } | undefined;
+    mockInvokeResponse("get_opensky_state_count", (args: unknown) => {
+      sent = args as { startMs: number; endMs: number };
+      return 456;
+    });
+    const user = userEvent.setup();
+    render(<DBHistoryContent {...baseProps} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("dbhist-preset-48h")).toBeInTheDocument();
+    });
+    await user.click(screen.getByTestId("dbhist-preset-48h"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("dbhist-summary-opensky")).toHaveTextContent("456");
+    });
+    expect(sent!.endMs - sent!.startMs).toBe(48 * 60 * 60 * 1000);
+    // Later tests read the first get_time_distribution call; leave none behind.
+    const { invoke } = await import("@tauri-apps/api/core");
+    (invoke as ReturnType<typeof vi.fn>).mockClear();
+  });
+
   it("shows 'History unavailable' when storage returns error string", async () => {
     mockInvokeResponse("get_storage_stats", "Storage not available");
     render(<DBHistoryContent {...baseProps} />);

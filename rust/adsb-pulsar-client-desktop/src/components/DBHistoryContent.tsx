@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { RADAR_BAND_WIDTH_NM } from "@/lib/detection-radar";
-import { getStorageStats, getAircraftSummary, getFlightSummaryArrow, getTrajectoryBatchArrow, getAllTrajectoriesArrow, getTimeDistribution, getDetectionRange, getHourlyHeatmap, getRawMessageCount, getMessageTypeDistribution } from "@/lib/commands";
+import { getStorageStats, getAircraftSummary, getFlightSummaryArrow, getTrajectoryBatchArrow, getAllTrajectoriesArrow, getTimeDistribution, getDetectionRange, getHourlyHeatmap, getRawMessageCount, getMessageTypeDistribution, getOpenSkyStateCount } from "@/lib/commands";
 import { arrowToTracks, arrowToFlightSummaries } from "@/lib/arrow-utils";
 import type { AircraftSummary, AircraftTrack, DetectionRangeSector, FlightSummary, HourlyHeatmapCell, MessageTypeBucket, StorageStats, TimeDistributionBucket, TimeDistributionMetric, TimeGranularity, TimeRangePreset, RejectedPosition } from "@/lib/types";
 import { useDisplayTz, type DisplayTzMode } from "@/hooks/useDisplayTz";
@@ -80,7 +80,7 @@ export function DBHistoryContent({
   const [refreshing, setRefreshing] = useState(false);
 
   const [browse, dispatch] = useReducer(browseReducer, initialBrowseState);
-  const { browsing, loading, batchLoading, summaries, flightSummaries, timeBuckets, detectionSectors, heatmapCells, rawMessageCount, messageTypeBuckets, selectedFlights } = browse;
+  const { browsing, loading, batchLoading, summaries, flightSummaries, timeBuckets, detectionSectors, heatmapCells, rawMessageCount, openSkyStateCount, messageTypeBuckets, selectedFlights } = browse;
 
   // Virtualizer for flight list
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -126,6 +126,7 @@ export function DBHistoryContent({
       Promise<HourlyHeatmapCell[] | string>,
       Promise<number | string>,
       Promise<MessageTypeBucket[]>,
+      Promise<number>,
     ] = [
       getAircraftSummary(start, end),
       getFlightSummaryArrow({ start_ms: start, end_ms: end })
@@ -148,9 +149,13 @@ export function DBHistoryContent({
       getMessageTypeDistribution({ start_ms: start, end_ms: end, num_buckets: numBuckets })
         .then((r) => (Array.isArray(r) ? r : []))
         .catch(() => []),
+      // Optional too: a server without OpenSky recording answers 0 or fails.
+      getOpenSkyStateCount(start, end)
+        .then((n) => (typeof n === "number" ? n : 0))
+        .catch(() => 0),
     ];
 
-    const [summaryResults, flightResults, timeResults, rangeResults, heatmapResults, rawCountResult, typeResults] = await Promise.all(promises);
+    const [summaryResults, flightResults, timeResults, rangeResults, heatmapResults, rawCountResult, typeResults, openSkyCount] = await Promise.all(promises);
 
     const sums = typeof summaryResults === "string" ? [] : (summaryResults as AircraftSummary[]);
     const flights = typeof flightResults === "string" ? [] : (flightResults as FlightSummary[]);
@@ -167,6 +172,7 @@ export function DBHistoryContent({
       detectionSectors: sectors,
       heatmapCells: heatmap,
       rawMessageCount: rawCount,
+      openSkyStateCount: openSkyCount,
       messageTypeBuckets: typeResults,
     });
     onSummariesLoaded?.(sums);
@@ -375,6 +381,18 @@ export function DBHistoryContent({
             <span>Raw size</span>
             <span className="text-slate-300">{formatBytes(stats.raw_db_size_bytes)}</span>
           </div>
+          {(stats.opensky_state_count ?? 0) > 0 && (
+            <div className="flex justify-between" data-testid="dbhist-opensky-states" title="OpenSky state vectors recorded beside, never into, the receiver's positions">
+              <span>OpenSky states</span>
+              <span className="text-violet-300">{(stats.opensky_state_count ?? 0).toLocaleString()}</span>
+            </div>
+          )}
+          {(stats.opensky_track_count ?? 0) > 0 && (
+            <div className="flex justify-between" data-testid="dbhist-opensky-tracks" title="Flights fetched from OpenSky /tracks">
+              <span>OpenSky tracks</span>
+              <span className="text-violet-300">{(stats.opensky_track_count ?? 0).toLocaleString()}</span>
+            </div>
+          )}
           <div className="flex justify-between" data-testid="dbhist-db-size">
             <span>Total size</span>
             <span className="text-slate-300">{formatBytes(stats.db_size_bytes)}</span>
@@ -618,6 +636,7 @@ export function DBHistoryContent({
               startMs={startMs}
               endMs={endMs}
               rawMessageCount={rawMessageCount}
+              openSkyStateCount={openSkyStateCount}
               timeMetric={timeMetric}
               onTimeMetricChange={handleTimeMetricChange}
               flightSummaries={flightSummaries}

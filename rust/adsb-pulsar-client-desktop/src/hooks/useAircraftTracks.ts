@@ -6,6 +6,12 @@ import { DEFAULT_FILTERS } from "@/lib/types";
 import { compileCallsignQuery } from "@/lib/callsign-match";
 
 export function matchesFilters(t: AircraftTrack, filters: Filters): boolean {
+  const fromOpenSky = t.source === "opensky";
+  const source = filters.source ?? "all";
+  if (source === "receiver" && fromOpenSky) return false;
+  if (source === "opensky" && !fromOpenSky) return false;
+  // "Apply filters to OpenSky" off: OpenSky tracks pass whatever the rest says.
+  if (fromOpenSky && filters.includeOpenSkyInFilter === false) return true;
   if (filters.savedFilterId) {
     // A combined saved filter replaces the query (resolved by `resolveFilters`).
     if (filters.combinedMatcher && !filters.combinedMatcher(t.callsign, t.hex_ident)) return false;
@@ -60,6 +66,8 @@ export function useAircraftTracks(filters: Filters) {
     removeAnalysisTrack,
     clearAnalysis,
     trackHistoryHours,
+    includeOpenSkyHistory,
+    setIncludeOpenSkyHistory,
   } = useAircraftTrackingContext();
 
   // Live tracks & history recompute on every feed batch (~500ms)
@@ -118,6 +126,6 @@ export function useAircraftTracks(filters: Filters) {
     tracks, history, imported, dbHistory, analysis, allLive, allAnalysis,
     importTracks, clearImported, loadDbHistoryTracks, clearDbHistory,
     addAnalysisTracks, removeAnalysisTrack, clearAnalysis,
-    trackHistoryHours,
+    trackHistoryHours, includeOpenSkyHistory, setIncludeOpenSkyHistory,
   };
 }

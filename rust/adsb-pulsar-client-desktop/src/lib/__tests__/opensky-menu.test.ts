@@ -51,6 +51,28 @@ describe("openSkyMenuItems", () => {
     expect(labels(openSkyMenuItems({ gap: gap({ followed: true }), history: null }))[0]).toBe("Stop following");
   });
 
+  it("offers pinning beside following, when the panel can pin", () => {
+    const g = gap({ followed: true, onTogglePin: vi.fn() });
+    const items = openSkyMenuItems({ gap: g, history: null });
+    expect(labels(items).slice(0, 2)).toEqual(["Stop following", "📌 Pin: follow beyond 5 min / 250 NM"]);
+    items[1].onSelect();
+    expect(g.onTogglePin).toHaveBeenCalled();
+    const pinned = openSkyMenuItems({ gap: gap({ followed: true, pinned: true, onTogglePin: vi.fn() }), history: null });
+    expect(labels(pinned)[1]).toBe("📌 Unpin");
+    const blocked = openSkyMenuItems({
+      gap: gap({ followUnavailable: "OpenSky service not reachable", onTogglePin: vi.fn() }),
+      history: null,
+    });
+    expect(blocked[1]).toMatchObject({ disabled: true, title: "OpenSky service not reachable" });
+  });
+
+  it("says when following will pin, because the aircraft came from a pinned area", () => {
+    const items = openSkyMenuItems({ gap: gap({ followPinnedBy: "A1", onTogglePin: vi.fn() }), history: null });
+    expect(labels(items)[0]).toBe("Follow on OpenSky (📌 area A1)");
+    const following = openSkyMenuItems({ gap: gap({ followed: true, followPinnedBy: "A1" }), history: null });
+    expect(labels(following)[0]).toBe("Stop following");
+  });
+
   it("offers hiding, showing and discarding a backfill once it is drawn", () => {
     const done = { kind: "done" as const, track: TRACK };
     expect(labels(openSkyMenuItems({ gap: gap({ backfill: done }), history: null }))).toEqual([

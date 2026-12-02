@@ -67,6 +67,8 @@ interface Props {
   endMs?: number;
   /** Total raw messages in the queried time range. */
   rawMessageCount?: number;
+  /** OpenSky state vectors stored over the range; a tile appears when > 0. */
+  openSkyStateCount?: number;
   /** Current metric for the time distribution chart. */
   timeMetric?: TimeDistributionMetric;
   /** Called when user selects a different time distribution metric. */
@@ -142,7 +144,7 @@ const GRANULARITIES: { value: TimeGranularity; label: string }[] = [
   { value: "month", label: "Month" },
 ];
 
-export function DBHistoryAnalytics({ summaries, timeBuckets, tzName, zoneName, detectionSectors, rangeMs, onZoom, granularity, onGranularityChange, heatmapCells, startMs, endMs, rawMessageCount, timeMetric, onTimeMetricChange, flightSummaries, messageTypeBuckets }: Props) {
+export function DBHistoryAnalytics({ summaries, timeBuckets, tzName, zoneName, detectionSectors, rangeMs, onZoom, granularity, onGranularityChange, heatmapCells, startMs, endMs, rawMessageCount, timeMetric, onTimeMetricChange, flightSummaries, messageTypeBuckets, openSkyStateCount }: Props) {
   const summary = useMemo(() => computeDbHistorySummary(summaries, rawMessageCount ?? 0, flightSummaries ?? []), [summaries, rawMessageCount, flightSummaries]);
   const [altMode, setAltMode] = useState<AltitudeMode>("aircraft");
   const altFadeId = useSvgId("alt-fade");
@@ -203,6 +205,12 @@ export function DBHistoryAnalytics({ summaries, timeBuckets, tzName, zoneName, d
             <div className="text-[10px] text-slate-500 uppercase">Raw Msgs</div>
             <div className="text-cyan-300 font-mono font-semibold">{summary.totalRawMessages.toLocaleString()}</div>
           </div>
+          {(openSkyStateCount ?? 0) > 0 && (
+            <div className="flex-1 bg-slate-800/50 rounded px-2 py-1.5" title="OpenSky state vectors stored over this range" data-testid="dbhist-summary-opensky">
+              <div className="text-[10px] text-slate-500 uppercase">OpenSky</div>
+              <div className="text-violet-300 font-mono font-semibold">{(openSkyStateCount ?? 0).toLocaleString()}</div>
+            </div>
+          )}
           <div className="flex-1 bg-slate-800/50 rounded px-2 py-1.5">
             <div className="text-[10px] text-slate-500 uppercase">Avg Duration</div>
             <div className="text-cyan-300 font-mono font-semibold">{formatDuration(summary.avgFlightDurationMs)}</div>
@@ -303,6 +311,7 @@ const TIME_METRICS: { value: TimeDistributionMetric; label: string }[] = [
   { value: "flights", label: "Flights" },
   { value: "positions", label: "Messages" },
   { value: "raw_messages", label: "Raw Msgs" },
+  { value: "opensky_states", label: "OpenSky" },
 ];
 
 interface TimeChartProps {

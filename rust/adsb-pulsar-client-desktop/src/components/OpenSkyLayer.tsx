@@ -5,7 +5,7 @@ import L from "leaflet";
 import { aircraftIconHtml } from "@/lib/aircraft-icon";
 import { cachedAltitudeToColor, type MapTheme } from "@/lib/colors";
 import { openSkyWaypointTooltipHtml } from "@/lib/dot-tooltip";
-import { externalTrackPoints, type OpenSkyMapData, type OpenSkyPoint } from "@/lib/opensky";
+import { areaSymbology, externalTrackPoints, type OpenSkyMapData, type OpenSkyPoint } from "@/lib/opensky";
 import { selectingPath, type TrackMenuOpener } from "@/lib/selectable-path";
 import { trackKey } from "@/lib/types";
 
@@ -19,6 +19,16 @@ interface Props {
   onTrackContextMenu?: TrackMenuOpener;
   theme: MapTheme;
   nowMs: number;
+}
+
+/** The pin drawn on a pinned area's corner, centred on it. */
+function areaBadgeIcon(text: string): L.DivIcon {
+  return L.divIcon({
+    html: `<span style="font-size:14px;line-height:1;filter:drop-shadow(0 0 2px rgba(0,0,0,.8))">${text}</span>`,
+    className: "",
+    iconSize: [16, 16],
+    iconAnchor: [8, 8],
+  });
 }
 
 function hollowIcon(heading: number, color: string, selected: boolean): L.DivIcon {
@@ -91,19 +101,24 @@ export function OpenSkyLayer({ data, selectedHexIdents, onSelectTrack, onTrackCo
 
   return (
     <>
-      {data.areas.map((a) => (
-        <Rectangle
-          key={`osky-area-${a.id}`}
-          bounds={[[a.south, a.west], [a.north, a.east]]}
-          pathOptions={{ color: OPENSKY_COLOR, weight: 1.5, dashArray: "6 4", fillOpacity: 0.04 }}
-        >
-          <Tooltip sticky>
-            <div style={{ fontSize: 11 }}>
-              <div style={{ fontWeight: 600, color: OPENSKY_COLOR }}>OpenSky area {a.id}</div>
-            </div>
-          </Tooltip>
-        </Rectangle>
-      ))}
+      {data.areas.map((a) => {
+        const sym = areaSymbology(a, OPENSKY_COLOR);
+        return (
+          <div key={`osky-area-${a.id}`}>
+            <Rectangle bounds={[[a.south, a.west], [a.north, a.east]]} pathOptions={sym.pathOptions}>
+              <Tooltip sticky>
+                <div style={{ fontSize: 11 }}>
+                  <div style={{ fontWeight: 600, color: OPENSKY_COLOR }}>{sym.label}</div>
+                  {sym.detail && <div style={{ color: "#94a3b8" }}>{sym.detail}</div>}
+                </div>
+              </Tooltip>
+            </Rectangle>
+            {sym.badge && (
+              <Marker position={sym.badge.at} icon={areaBadgeIcon(sym.badge.text)} interactive={false} keyboard={false} />
+            )}
+          </div>
+        );
+      })}
 
       {data.backfills.map((b) => {
         const selected = selectedHexIdents.has(b.selectKey);

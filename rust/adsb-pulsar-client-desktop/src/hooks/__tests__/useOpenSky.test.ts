@@ -67,6 +67,25 @@ describe("useOpenSky", () => {
     expect(result.current.external.get("3C6444")?.track_id).toBe("osky:3C6444");
   });
 
+  it("counts distinct OpenSky reports for the metrics bar", async () => {
+    const { result } = renderHook(() => useOpenSky(true));
+    expect(result.current.messageRate).toEqual({ perSec: 0, total: 0 });
+    await waitFor(() => expect(calls.map(([c]) => c)).toContain("get_opensky_states"));
+    const now = Date.now();
+    act(() => emitMockEvent("adsb:opensky", poll("3c6444", now)));
+    act(() => emitMockEvent("adsb:opensky", poll("3c6444", now))); // the same report again
+    act(() => emitMockEvent("adsb:opensky", poll("39de4f", now)));
+    expect(result.current.messageRate.total).toBe(2);
+    expect(result.current.messageRate.perSec).toBeCloseTo(2 / 60);
+  });
+
+  it("counts reports with the layer off: the rate is the service's, not the layer's", async () => {
+    const { result } = renderHook(() => useOpenSky(false));
+    act(() => emitMockEvent("adsb:opensky", poll("3c6444")));
+    expect(result.current.external.size).toBe(0);
+    expect(result.current.messageRate.total).toBe(1);
+  });
+
   it("remembers the last poll and whom it named, even a poll that named nobody", async () => {
     const { result } = renderHook(() => useOpenSky(true));
     expect(result.current.lastPoll).toBeNull();

@@ -430,4 +430,17 @@ describe("MetricsBar — OpenSky credits", () => {
     rerender(<MetricsBar metrics={makeMetrics()} openSky={status(10, { state: "rate_limited" })} />);
     expect(screen.getByTestId("opensky-credits-value")).toHaveClass("text-red-400");
   });
+
+  it("shows the OpenSky message rate beside the feed's rates", () => {
+    render(<MetricsBar metrics={makeMetrics()} openSky={status(10)} openSkyRate={{ perSec: 0.35, total: 1234 }} />);
+    const rate = screen.getByTestId("opensky-msg-rate");
+    expect(rate).toHaveTextContent("osky/s: 0.35");
+    expect(rate.title).toContain("1,234 distinct reports");
+    expect(rate.title).toContain("60 s");
+  });
+
+  it("hides the rate while no OpenSky service has reported", () => {
+    render(<MetricsBar metrics={makeMetrics()} openSkyRate={{ perSec: 1, total: 1 }} />);
+    expect(screen.queryByTestId("opensky-msg-rate")).toBeNull();
+  });
 });

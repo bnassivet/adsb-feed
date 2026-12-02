@@ -161,6 +161,16 @@ pub fn render(version: &str, source_id: &str, cached: Option<&CachedStats>) -> S
         "Stored weather snapshots, one per model hour.",
         count(stats.weather_snapshot_count),
     );
+    exporter.int_gauge(
+        "adsb_recorder_opensky_states_rows",
+        "Stored OpenSky state vectors, one per distinct report.",
+        count(stats.opensky_state_count),
+    );
+    exporter.int_gauge(
+        "adsb_recorder_opensky_tracks_rows",
+        "Stored OpenSky flights fetched from /tracks.",
+        count(stats.opensky_track_count),
+    );
 
     exporter.timestamp_seconds(
         "adsb_recorder_oldest_record_timestamp_seconds",
@@ -213,6 +223,8 @@ mod tests {
             status_event_count: 7,
             event_of_interest_count: 2,
             weather_snapshot_count: 24,
+            opensky_state_count: 310,
+            opensky_track_count: 5,
         }
     }
 
@@ -285,6 +297,14 @@ mod tests {
         assert_eq!(
             value_of(&body, "adsb_recorder_events_of_interest_rows"),
             Some(2.0)
+        );
+        assert_eq!(
+            value_of(&body, "adsb_recorder_opensky_states_rows"),
+            Some(310.0)
+        );
+        assert_eq!(
+            value_of(&body, "adsb_recorder_opensky_tracks_rows"),
+            Some(5.0)
         );
     }
 

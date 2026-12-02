@@ -24,6 +24,9 @@ import {
   visibleExternal,
   drawableExternal,
   openSkyFollowStatus,
+  pinningArea,
+  areaSymbology,
+  serviceAreas,
   watchSignature,
   type ExternalTrack,
   type OpenSkyState,
@@ -130,6 +133,27 @@ describe("computeWatch", () => {
     const near = mergeStates(new Map(), poll([state("3c6444")]), NOW);
     expect(watch(["3C6444"], [live("3C6444", NOW - 60_000)], "gaps", near)).toEqual(["3c6444"]);
     expect(DISTANCE_CAP_NM).toBe(250);
+  });
+
+  it("keeps asking for a pinned aircraft past the loss and distance caps", () => {
+    const far = mergeStates(new Map(), poll([state("3c6444", { latitude: 52, longitude: 3 })]), NOW);
+    const pinned = (liveTracks: AircraftTrack[], ext = new Map<string, ExternalTrack>()) =>
+      computeWatch({
+        followed: ["3C6444"],
+        pinned: ["3C6444"],
+        live: new Map(liveTracks.map((t) => [t.hex_ident, t])),
+        external: ext,
+        receiver: RECEIVER,
+        mode: "gaps",
+        now: NOW,
+      });
+    expect(pinned([live("3C6444", NOW - LOSS_CAP_MS - 60_000)])).toEqual(["3c6444"]);
+    expect(pinned([live("3C6444", NOW - 60_000)], far)).toEqual(["3c6444"]);
+    // Pinning does not ask for what the receiver still has, nor what is not followed.
+    expect(pinned([live("3C6444", NOW - 1_000)])).toEqual([]);
+    expect(
+      computeWatch({ followed: [], pinned: ["3C6444"], live: new Map(), external: new Map(), receiver: RECEIVER, mode: "gaps", now: NOW }),
+    ).toEqual([]);
   });
 
   it("follows an aircraft picked from an OpenSky area, which has no local loss time", () => {
@@ -484,3 +508,78 @@ describe("mergeStates — a frozen position is not taken back in", () => {
     expect(mergeStates(new Map(), poll([recent]), NOW).size).toBe(1);
   });
 });
+
+describe("mergeStates — Msg# counts distinct OpenSky reports", () => {
+  it("counts the first report", () => {
+    const t = mergeStates(new Map(), poll([state("3c6444")]), NOW).get("3C6444")!;
+    expect(t.message_count).toBe(1);
+  });
+
+  it("does not count a poll that repeats the same report", () => {
+    let m = mergeStates(new Map(), poll([state("3c6444")]), NOW);
+    m = mergeStates(m, poll([state("3c6444")], NOW + 10_000), NOW + 10_000);
+    expect(m.get("3C6444")!.message_count).toBe(1);
+  });
+
+  it("counts a newer report", () => {
+    let m = mergeStates(new Map(), poll([state("3c6444")]), NOW);
+    m = mergeStates(m, poll([state("3c6444", { last_contact: NOW / 1000 + 5 })], NOW + 10_000), NOW + 10_000);
+    expect(m.get("3C6444")!.message_count).toBe(2);
+  });
+
+  it("counts a new report for a followed aircraft OpenSky cannot place", () => {
+    const blind = (s: number) =>
+      state("3c6444", { time_position: null, latitude: null, longitude: null, last_contact: NOW / 1000 + s });
+    let m = mergeStates(new Map(), poll([blind(0)]), NOW);
+    m = mergeStates(m, poll([blind(8)], NOW + 10_000), NOW + 10_000);
+    expect(m.get("3C6444")!.message_count).toBe(2);
+  });
+});
+
+describe("area pins", () => {
+  const A1 = { id: "A1", north: 48, south: 46, east: 0, west: -3, pin: true };
+  const A2 = { id: "A2", north: 50, south: 49, east: 2, west: 1 };
+  const named = (ids: string[]) => {
+    const msg = poll([state("3c6444")]);
+    msg.states[0].matched = ids.map((id) => ({ kind: "area" as const, id }));
+    return mergeStates(new Map(), msg, NOW).get("3C6444");
+  };
+
+  it("names the pinned area an aircraft was found in, if any", () => {
+    expect(pinningArea(named(["A1"]), [A1, A2])).toBe("A1");
+    expect(pinningArea(named(["A2", "A1"]), [A1, A2])).toBe("A1");
+    expect(pinningArea(named(["A2"]), [A1, A2])).toBeNull();
+    expect(pinningArea(undefined, [A1, A2])).toBeNull();
+    // Followed by name only: no area to take a default from.
+    expect(pinningArea(mergeStates(new Map(), poll([state("3c6444")]), NOW).get("3C6444"), [A1])).toBeNull();
+  });
+
+  it("sends the service its geometry only, never the desktop's pin", () => {
+    expect(serviceAreas([A1, A2])).toEqual([
+      { id: "A1", north: 48, south: 46, east: 0, west: -3 },
+      { id: "A2", north: 50, south: 49, east: 2, west: 1 },
+    ]);
+  });
+});
+
+describe("areaSymbology", () => {
+  const box = { id: "A1", north: 48, south: 46, east: 0, west: -3 };
+
+  it("draws a plain area dashed and faint", () => {
+    const sym = areaSymbology(box, "#a78bfa");
+    expect(sym.pathOptions).toEqual({ color: "#a78bfa", weight: 1.5, dashArray: "6 4", fillOpacity: 0.04 });
+    expect(sym.badge).toBeNull();
+    expect(sym.label).toBe("OpenSky area A1");
+  });
+
+  it("draws a pinned area solid, heavier, with a pin at its north-west corner", () => {
+    const sym = areaSymbology({ ...box, pin: true }, "#a78bfa");
+    expect(sym.pathOptions.dashArray).toBeUndefined();
+    expect(sym.pathOptions.weight).toBeGreaterThan(1.5);
+    expect(sym.pathOptions.fillOpacity).toBeGreaterThan(0.04);
+    expect(sym.badge).toEqual({ at: [48, -3], text: "📌" });
+    expect(sym.label).toBe("OpenSky area A1 · 📌 pinned");
+    expect(sym.detail).toMatch(/followed from it start pinned/);
+  });
+});
+

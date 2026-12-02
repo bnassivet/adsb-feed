@@ -19,6 +19,8 @@ export interface OpenSkyControlsProps {
   /** Starts drawing an area on the map; the pick lands in `areas`. */
   onDrawArea: () => void;
   onRemoveArea: (id: string) => void;
+  /** Pins or unpins an area: aircraft followed from a pinned area start pinned. */
+  onToggleAreaPin?: (id: string) => void;
   /** Aircraft currently asked for (lowercase icao24). */
   watched: string[];
   /** OpenSky aircraft currently drawn. */
@@ -73,6 +75,7 @@ export function OpenSkyControls(props: OpenSkyControlsProps) {
     mode,
     onModeChange,
     areas,
+    onToggleAreaPin,
     onDrawArea,
     onRemoveArea,
     watched,
@@ -185,6 +188,23 @@ export function OpenSkyControls(props: OpenSkyControlsProps) {
                       {a.id} · {sq.toFixed(1)} sq° ·{" "}
                       {tooLarge ? "too large, refused" : `${cost} credit${cost === 1 ? "" : "s"}/poll`}
                     </span>
+                    <span className="flex items-center">
+                    {onToggleAreaPin && (
+                      <button
+                        type="button"
+                        aria-label={`Pin aircraft followed from area ${a.id}`}
+                        aria-pressed={a.pin === true}
+                        onClick={() => onToggleAreaPin(a.id)}
+                        title={
+                          a.pin
+                            ? "Pinned: aircraft followed from this area are followed beyond 5 min / 250 NM"
+                            : "Pin: aircraft followed from this area start pinned (followed beyond 5 min / 250 NM)"
+                        }
+                        className={`px-1 rounded ${a.pin ? "bg-violet-800/60" : "grayscale opacity-60 hover:opacity-100"}`}
+                      >
+                        📌
+                      </button>
+                    )}
                     <button
                       type="button"
                       aria-label={`Remove area ${a.id}`}
@@ -193,6 +213,7 @@ export function OpenSkyControls(props: OpenSkyControlsProps) {
                     >
                       ×
                     </button>
+                    </span>
                   </li>
                 );
               })}

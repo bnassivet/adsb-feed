@@ -719,6 +719,42 @@ pub async fn get_raw_message_count(
         .map_err(|e| e.to_string())
 }
 
+/// Count stored OpenSky state vectors in an optional time range (epoch ms).
+#[tauri::command]
+pub async fn get_opensky_state_count(
+    start_ms: Option<i64>,
+    end_ms: Option<i64>,
+    state: State<'_, AppState>,
+) -> Result<u64, String> {
+    let guard = state.storage.read().await;
+    let storage = guard
+        .as_ref()
+        .ok_or_else(|| "Storage not available".to_string())?;
+    storage
+        .get_opensky_state_count(start_ms, end_ms)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Every aircraft's stored OpenSky states in a time range (epoch ms): what
+/// track history loads when it includes OpenSky.
+#[tauri::command]
+pub async fn query_opensky_history(
+    start_ms: i64,
+    end_ms: i64,
+    limit: Option<u32>,
+    state: State<'_, AppState>,
+) -> Result<Vec<adsb_data_engine::OpenSkyStateRow>, String> {
+    let guard = state.storage.read().await;
+    let storage = guard
+        .as_ref()
+        .ok_or_else(|| "Storage not available".to_string())?;
+    storage
+        .query_opensky_states_range(start_ms, end_ms, limit.unwrap_or(500_000))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Query raw SBS messages by hex_ident and time range.
 #[tauri::command]
 pub async fn get_raw_messages(
