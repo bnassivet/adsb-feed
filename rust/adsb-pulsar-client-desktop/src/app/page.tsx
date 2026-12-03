@@ -112,7 +112,6 @@ import { startFeed, stopFeed, getConfig, getStack, getStorageStatus, releaseStor
 import { exportTracksToFile, importTracksFromFile } from "@/lib/file-io";
 import { listen } from "@tauri-apps/api/event";
 import { ask, message, save, open } from "@tauri-apps/plugin-dialog";
-import { sortTracks, type SortKey } from "@/lib/sort-tracks";
 import { filterHistoryByTimeRange, sliderToHistoryWindow } from "@/lib/history-time-filter";
 import { DEFAULT_FILTERS, trackKey } from "@/lib/types";
 import type { AircraftTrack, ActiveMode, Config, Filters, DensityMetric, DensityTooltipMode, AltitudeColorMode, TrackSection, StorageAvailability, ShareStatus, CreateEventOfInterest, UpdateEventOfInterest, EventOfInterest, EventFilterMode, MapPickResult, RejectedPosition } from "@/lib/types";
@@ -420,12 +419,6 @@ export default function Dashboard() {
   // Rejected positions drawn on the map, chosen in DB History. Held here so
   // they stay up when that panel or its section is closed.
   const [rejectedOnMap, setRejectedOnMap] = useState<RejectedPosition[]>([]);
-  const [sortKey, setSortKey] = useState<SortKey>("callsign");
-  const [sortAsc, setSortAsc] = useState(true);
-  const handleSort = useCallback((key: SortKey) => {
-    setSortAsc(prev => sortKey === key ? !prev : true);
-    setSortKey(key);
-  }, [sortKey]);
 
   const {
     tracks, history, imported, dbHistory, analysis, allLive, allAnalysis,
@@ -1100,18 +1093,6 @@ export default function Dashboard() {
     [showRangeLines, selectedHexIdents, allMapTracksMap, EMPTY_TRACKS],
   );
 
-  // Memoized sorted arrays — shared by AircraftTable and flatVisibleOrder
-  const sortedTableTracks = useMemo(() => sortTracks(tableTracks, sortKey, sortAsc), [tableTracks, sortKey, sortAsc]);
-  const sortedTableHistory = useMemo(() => sortTracks(tableHistory, sortKey, sortAsc), [tableHistory, sortKey, sortAsc]);
-  const sortedTableDbHistory = useMemo(() => sortTracks(tableDbHistory, sortKey, sortAsc), [tableDbHistory, sortKey, sortAsc]);
-  const sortedTableImported = useMemo(() => sortTracks(tableImported, sortKey, sortAsc), [tableImported, sortKey, sortAsc]);
-  const sortedTableOpenSky = useMemo(() => sortTracks(openSkyTracks, sortKey, sortAsc), [openSkyTracks, sortKey, sortAsc]);
-
-  // Flat visible order for shift-range selection — mirrors table section order
-  const flatVisibleOrder = useMemo(
-    () => [...sortedTableTracks, ...sortedTableHistory, ...sortedTableDbHistory, ...sortedTableImported, ...sortedTableOpenSky].map(t => trackKey(t)),
-    [sortedTableTracks, sortedTableHistory, sortedTableDbHistory, sortedTableImported, sortedTableOpenSky],
-  );
 
   // Multi-select handler: plain click = single, ctrl/cmd = toggle, shift = range
   const handleSelectTrack = useCallback((hexIdent: string | null, event?: SelectEvent) => {
@@ -1136,13 +1117,15 @@ export default function Dashboard() {
       });
       setLastSelectedHexIdent(hexIdent);
     } else if (event?.shiftKey && lastSelectedHexIdent) {
-      // Range selection
-      const anchorIdx = flatVisibleOrder.indexOf(lastSelectedHexIdent);
-      const targetIdx = flatVisibleOrder.indexOf(hexIdent);
+      // Range selection over the rows the table shows, in its order (sorted, and after
+      // its own search and filters), which it sends with the click.
+      const order = event.order ?? [];
+      const anchorIdx = order.indexOf(lastSelectedHexIdent);
+      const targetIdx = order.indexOf(hexIdent);
       if (anchorIdx !== -1 && targetIdx !== -1) {
         const start = Math.min(anchorIdx, targetIdx);
         const end = Math.max(anchorIdx, targetIdx);
-        setSelectedHexIdents(new Set(flatVisibleOrder.slice(start, end + 1)));
+        setSelectedHexIdents(new Set(order.slice(start, end + 1)));
       } else {
         setSelectedHexIdents(new Set([hexIdent]));
         setLastSelectedHexIdent(hexIdent);
@@ -1153,7 +1136,7 @@ export default function Dashboard() {
       setSelectedHexIdents(new Set([hexIdent]));
       setLastSelectedHexIdent(hexIdent);
     }
-  }, [lastSelectedHexIdent, flatVisibleOrder]);
+  }, [lastSelectedHexIdent]);
 
   // Auto-deselect when selected tracks disappear from current mode. Uses the React "adjust state
   // during render" pattern (guarded so it only fires when something actually disappeared) instead
@@ -2293,14 +2276,11 @@ export default function Dashboard() {
             style={{ height: tableHeight }}
           >
             <AircraftTable
-              tracks={sortedTableTracks}
-              historyTracks={sortedTableHistory}
-              importedTracks={sortedTableImported}
-              dbHistoryTracks={sortedTableDbHistory}
-              openSkyTracks={sortedTableOpenSky}
-              sortKey={sortKey}
-              sortAsc={sortAsc}
-              onSort={handleSort}
+              tracks={tableTracks}
+              historyTracks={tableHistory}
+              importedTracks={tableImported}
+              dbHistoryTracks={tableDbHistory}
+              openSkyTracks={openSkyTracks}
               selectedHexIdents={selectedHexIdents}
               lastSelectedHexIdent={lastSelectedHexIdent}
               onSelectTrack={handleSelectTrack}

@@ -898,6 +898,49 @@ swap(storage, id, &next)?;   // DELETE + INSERT in one transaction
 
 ---
 
+### Pattern 16: Memoized Rows over Data Mutated in Place
+
+**Use when**: a list renders objects that a provider mutates in place (live tracks:
+`mergePositionInto`) and hands over as a new array on every refresh.
+
+```tsx
+// DataGrid: rows compare a version, not the object (which is always "the same")
+<GridRow item={t} version={getRowVersion(t)} columns={columns} onRowClick={stableClick} … />
+const trackVersion = (t: AircraftTrack) => `${t.last_seen}|${t.message_count}|${t.callsign ?? ""}`;
+
+// Ages tick on their own clock, so a row need not re-render to stay current
+<TimeAgo ms={t.last_seen} />   // useSyncExternalStore over one shared 1 s interval
+```
+
+**Why**:
+
+- `React.memo` on the object never re-renders a mutated row; on the array it re-renders
+  them all. A version string re-renders exactly the rows that changed.
+- Everything else a row receives must be stable across refreshes: the column
+  definitions (`useMemo` on what the cells close over, never on the data), and the
+  handlers (read the latest callbacks through a ref set in a layout effect).
+- Data a cell needs that does change on every refresh (the section's key list for the
+  multi-select eye) goes through **context**: only that cell re-renders, not its row.
+
+**Pitfall**: a ref read while building the columns trips `react-hooks/refs` (an error
+here). Use context, as `SectionKeysContext` does.
+
+---
+
+### Pattern 17: Headless Table for Columns, Own Pipeline for Rows
+
+**Use when**: TanStack Table's features (sort and filter state, visibility, resizing,
+headers) are wanted, but the data changes several times a second.
+
+TanStack's row models build a `Row` per item with every feature API as an own
+property, and the sorted model copies each: ~4 µs per row per refresh (21 ms at 5k).
+Give the table `data: []` with `manualSorting`/`manualFiltering`, keep its state, and
+run search, filters and sort as a pure function over the plain rows
+(`lib/data-grid/pipeline.ts`: 3 ms at 5k). Measure before choosing; see
+`docs/TABLE_BENCH.md`.
+
+---
+
 ## Performance Guidelines
 
 ### Do's ✅

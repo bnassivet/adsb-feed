@@ -1036,3 +1036,78 @@ describe("DBHistoryContent — display time zone", () => {
   });
 });
 
+describe("DBHistoryContent flight list grid", () => {
+  const flights: FlightSummary[] = [
+    { ...sampleFlight, flight_id: "A1B2C3_0", position_count: 42, last_seen_ms: 1705316100000 },
+    { ...sampleFlight, hex_ident: "D4E5F6", flight_id: "D4E5F6_0", callsign: "OTHER99", position_count: 10, last_seen_ms: 1705316200000 },
+    { ...sampleFlight, hex_ident: "778899", flight_id: "778899_0", callsign: null, position_count: 99, last_seen_ms: 1705316000000 },
+  ];
+
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  async function renderList(props: Partial<typeof baseProps> = {}) {
+    mockInvokeResponse("get_storage_stats", sampleStats);
+    mockBrowseResponses([sampleSummary], flights);
+    const user = userEvent.setup();
+    render(<DBHistoryContent {...baseProps} {...props} />);
+    await waitFor(() => expect(screen.getByTestId("dbhist-preset-24h")).toBeInTheDocument());
+    await user.click(screen.getByTestId("dbhist-preset-24h"));
+    await waitFor(() => expect(screen.getByTestId("dbhist-load-A1B2C3_0")).toBeInTheDocument());
+    return user;
+  }
+
+  /** Flight ids in display order. */
+  const shownFlights = () =>
+    screen.queryAllByTestId(/^dbhist-load-(?!to-)/).map(r => r.getAttribute("data-testid")!.slice("dbhist-load-".length));
+
+  it("shows the flights as a grid, newest last-seen first, like the server", async () => {
+    await renderList();
+    expect(screen.getByRole("columnheader", { name: /Callsign/ })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: /Pts/ })).toBeInTheDocument();
+    expect(shownFlights()).toEqual(["D4E5F6_0", "A1B2C3_0", "778899_0"]);
+  });
+
+  it("sorts by any column", async () => {
+    const user = await renderList();
+    await user.click(screen.getByRole("columnheader", { name: /Pts/ }));
+    expect(shownFlights()).toEqual(["D4E5F6_0", "A1B2C3_0", "778899_0"]); // 10, 42, 99 points
+    await user.click(screen.getByRole("columnheader", { name: /Pts/ }));
+    expect(shownFlights()).toEqual(["778899_0", "A1B2C3_0", "D4E5F6_0"]);
+  });
+
+  it("narrows the list with the search box, falling back to the hex for flights without a callsign", async () => {
+    const user = await renderList();
+    await user.type(screen.getByRole("searchbox", { name: "Search rows" }), "other");
+    expect(shownFlights()).toEqual(["D4E5F6_0"]);
+    await user.clear(screen.getByRole("searchbox", { name: "Search rows" }));
+    await user.type(screen.getByRole("searchbox", { name: "Search rows" }), "7788");
+    expect(shownFlights()).toEqual(["778899_0"]);
+  });
+
+  it("selects with the checkbox without loading the trajectory", async () => {
+    const onLoadTracks = vi.fn();
+    const user = await renderList({ onLoadTracks });
+    await user.click(screen.getByTestId("dbhist-check-A1B2C3_0"));
+    expect(screen.getByTestId("dbhist-check-A1B2C3_0")).toBeChecked();
+    expect(screen.getByTestId("dbhist-load-A1B2C3_0")).toHaveAttribute("aria-selected", "true");
+    expect(onLoadTracks).not.toHaveBeenCalled();
+  });
+
+  it("offers Select shown only while a search hides flights, and selects exactly those", async () => {
+    const user = await renderList();
+    expect(screen.queryByTestId("dbhist-select-shown")).not.toBeInTheDocument();
+    await user.click(screen.getByTestId("dbhist-check-A1B2C3_0"));
+    await user.type(screen.getByRole("searchbox", { name: "Search rows" }), "other");
+    const btn = screen.getByTestId("dbhist-select-shown");
+    expect(btn).toHaveTextContent("Select shown (1)");
+    await user.click(btn);
+    expect(screen.getByTestId("dbhist-check-D4E5F6_0")).toBeChecked();
+    // The hidden flight selected earlier is dropped: the selection is the shown rows.
+    await user.clear(screen.getByRole("searchbox", { name: "Search rows" }));
+    expect(screen.getByTestId("dbhist-check-A1B2C3_0")).not.toBeChecked();
+    expect(screen.getByTestId("dbhist-check-D4E5F6_0")).toBeChecked();
+  });
+});
+

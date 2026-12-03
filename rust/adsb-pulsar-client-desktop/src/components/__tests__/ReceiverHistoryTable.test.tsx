@@ -139,4 +139,28 @@ describe("ReceiverHistoryTable", () => {
     expect(screen.getByRole("button", { name: "Record move" })).toBeDisabled();
     expect(sent).toHaveLength(0);
   });
+
+  it("sorts by any column", async () => {
+    localStorage.clear();
+    const user = userEvent.setup();
+    render(<ReceiverHistoryTable sourceId="pi-a" />);
+    await screen.findAllByTestId("receiver-period");
+    await user.click(screen.getByRole("columnheader", { name: /Latitude/ }));
+    await user.click(screen.getByRole("columnheader", { name: /Latitude/ }));
+    const rows = screen.getAllByTestId("receiver-period");
+    expect(rows[0]).toHaveTextContent("47.200000");
+    expect(rows[1]).toHaveTextContent("46.700000");
+  });
+
+  it("narrows the periods with the search box, which looks at the source and note", async () => {
+    localStorage.clear();
+    const user = userEvent.setup();
+    render(<ReceiverHistoryTable sourceId="pi-a" />);
+    await screen.findAllByTestId("receiver-period");
+    await user.type(screen.getByRole("searchbox", { name: "Search rows" }), "roof");
+    const rows = screen.getAllByTestId("receiver-period");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toHaveTextContent("current");
+  });
 });
+

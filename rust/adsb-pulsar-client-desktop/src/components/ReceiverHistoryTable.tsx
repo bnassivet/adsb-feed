@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { applyReceiverChange, getReceiverLocations } from "@/lib/commands";
 import type { LocationChange, LocationPeriod, ReceiverPosition } from "@/lib/types";
+import { DataGrid, type GridGroup } from "./data-grid/DataGrid";
+import { buildPeriodColumns } from "./receiver-history/periodColumns";
 
 interface ReceiverHistoryTableProps {
   sourceId: string;
@@ -17,9 +19,11 @@ function parseNumber(text: string): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-function formatWhen(ms: number): string {
-  return new Date(ms).toLocaleString();
-}
+const periodKey = (p: LocationPeriod) => String(p.valid_from_ms);
+
+/** Toolbar + header + room for the filter row, then the rows, up to a cap. */
+const ROW_HEIGHT = 30;
+const gridHeight = (rows: number) => Math.min(320, 28 + 26 + 28 + rows * ROW_HEIGHT + 4);
 
 /**
  * One receiver's location history (SCD2): where it was, from when to when.
@@ -118,6 +122,19 @@ export function ReceiverHistoryTable({ sourceId, onChanged }: ReceiverHistoryTab
     if (ok) setEditing(null);
   };
 
+  const columns = buildPeriodColumns({
+    edit:
+      editing == null
+        ? null
+        : { validFromMs: editing, lat: fixLat, lon: fixLon, alt: fixAlt, setLat: setFixLat, setLon: setFixLon, setAlt: setFixAlt },
+    busy,
+    onCorrect: startCorrecting,
+    onRemove: (p) => void send({ kind: "remove", valid_from_ms: p.valid_from_ms }),
+    onSave: () => void saveCorrection(),
+    onCancel: () => setEditing(null),
+  });
+  const groups: GridGroup<LocationPeriod>[] = [{ id: "periods", label: "Periods", rows: periods ?? [] }];
+
   const input =
     "w-full rounded bg-slate-800 border border-slate-700 px-2 py-1 text-xs text-slate-200";
 
@@ -131,68 +148,18 @@ export function ReceiverHistoryTable({ sourceId, onChanged }: ReceiverHistoryTab
           configuration; you can also record a move below.
         </p>
       ) : (
-        <table className="w-full text-xs text-slate-300">
-          <thead className="text-slate-500">
-            <tr>
-              <th className="text-left font-normal">From</th>
-              <th className="text-left font-normal">Until</th>
-              <th className="text-right font-normal">Latitude</th>
-              <th className="text-right font-normal">Longitude</th>
-              <th className="text-right font-normal">Alt</th>
-              <th className="text-left font-normal pl-2">Source</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {periods.map((p) =>
-              editing === p.valid_from_ms ? (
-                <tr key={p.valid_from_ms} data-testid="receiver-period">
-                  <td>{formatWhen(p.valid_from_ms)}</td>
-                  <td>{p.valid_to_ms == null ? "current" : formatWhen(p.valid_to_ms)}</td>
-                  <td>
-                    <input aria-label="Corrected latitude" className={input} value={fixLat} onChange={(e) => setFixLat(e.target.value)} />
-                  </td>
-                  <td>
-                    <input aria-label="Corrected longitude" className={input} value={fixLon} onChange={(e) => setFixLon(e.target.value)} />
-                  </td>
-                  <td>
-                    <input aria-label="Corrected altitude" className={input} value={fixAlt} onChange={(e) => setFixAlt(e.target.value)} />
-                  </td>
-                  <td colSpan={2} className="pl-2 whitespace-nowrap">
-                    <button type="button" className="text-sky-400 mr-2" disabled={busy} onClick={() => void saveCorrection()}>
-                      Save correction
-                    </button>
-                    <button type="button" className="text-slate-400" onClick={() => setEditing(null)}>
-                      Cancel
-                    </button>
-                  </td>
-                </tr>
-              ) : (
-                <tr key={p.valid_from_ms} data-testid="receiver-period">
-                  <td>{formatWhen(p.valid_from_ms)}</td>
-                  <td>{p.valid_to_ms == null ? "current" : formatWhen(p.valid_to_ms)}</td>
-                  <td className="text-right tabular-nums">{p.position.latitude.toFixed(6)}</td>
-                  <td className="text-right tabular-nums">{p.position.longitude.toFixed(6)}</td>
-                  <td className="text-right tabular-nums">
-                    {p.position.altitude_ft != null ? `${p.position.altitude_ft} ft` : "–"}
-                  </td>
-                  <td className="pl-2 text-slate-400" title={p.note ?? undefined}>
-                    {p.origin}
-                    {p.note ? ` · ${p.note}` : ""}
-                  </td>
-                  <td className="text-right whitespace-nowrap">
-                    <button type="button" className="text-sky-400 mr-2" disabled={busy} onClick={() => startCorrecting(p)}>
-                      Correct
-                    </button>
-                    <button type="button" className="text-rose-400" disabled={busy} onClick={() => void send({ kind: "remove", valid_from_ms: p.valid_from_ms })}>
-                      Remove
-                    </button>
-                  </td>
-                </tr>
-              ),
-            )}
-          </tbody>
-        </table>
+        <div style={{ height: gridHeight(periods.length) }}>
+          <DataGrid<LocationPeriod>
+            columns={columns}
+            groups={groups}
+            getRowKey={periodKey}
+            showGroupHeaders={false}
+            rowHeight={ROW_HEIGHT}
+            rowTestId={() => "receiver-period"}
+            storageKey="adsb-receiver-history"
+            defaultSort={{ id: "from", desc: false }}
+          />
+        </div>
       )}
 
       <div className="grid grid-cols-5 gap-2 items-end">

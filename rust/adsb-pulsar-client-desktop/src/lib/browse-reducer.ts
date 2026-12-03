@@ -40,6 +40,8 @@ export type BrowseAction =
     }
   | { type: "TOGGLE_FLIGHT"; flightId: string }
   | { type: "TOGGLE_ALL" }
+  /** Selection becomes exactly these flights, or empty if it already was (a toggle). */
+  | { type: "SELECT_ONLY"; flightIds: readonly string[] }
   | { type: "CLEAR_SELECTION" }
   | { type: "SET_BATCH_LOADING"; loading: boolean };
 
@@ -99,6 +101,12 @@ export function browseReducer(
           state.flightSummaries.map((f) => f.flight_id),
         ),
       };
+    }
+
+    case "SELECT_ONLY": {
+      const next = new Set(action.flightIds);
+      const same = next.size === state.selectedFlights.size && action.flightIds.every((id) => state.selectedFlights.has(id));
+      return { ...state, selectedFlights: same ? new Set() : next };
     }
 
     case "CLEAR_SELECTION":

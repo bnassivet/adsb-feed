@@ -11,13 +11,15 @@
     "test:watch": "vitest",
     "tauri": "tauri",
     "bench": "node --no-warnings bench/run.mjs",
-    "bench:fixtures": "node --no-warnings bench/fixtures.mjs"
+    "bench:fixtures": "node --no-warnings bench/fixtures.mjs",
+    "bench:table": "node --no-warnings bench/table.mjs"
   },
   "dependencies": {
     "@copilotkit/react-core": "^1.85.0",
     "@copilotkit/react-ui": "^1.85.0",
     "@deck.gl/core": "9.4.1",
     "@deck.gl/layers": "9.4.1",
+    "@tanstack/react-table": "^8.21.3",
     "@tanstack/react-virtual": "^3.13.23",
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-dialog": "^2.6.0",

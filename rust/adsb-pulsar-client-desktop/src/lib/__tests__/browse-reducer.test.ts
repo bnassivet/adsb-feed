@@ -194,4 +194,19 @@ describe("browseReducer", () => {
       expect(initialBrowseState.openSkyStateCount).toBe(0);
     });
   });
+
+  describe("SELECT_ONLY", () => {
+    const base: BrowseState = { ...initialBrowseState, flightSummaries: [flight1, flight2] };
+
+    it("replaces the selection with exactly the given flights", () => {
+      const next = browseReducer({ ...base, selectedFlights: new Set(["A1B2C3_0"]) }, { type: "SELECT_ONLY", flightIds: ["D4E5F6_0"] });
+      expect([...next.selectedFlights]).toEqual(["D4E5F6_0"]);
+    });
+
+    it("clears the selection when it is already exactly those flights", () => {
+      const next = browseReducer({ ...base, selectedFlights: new Set(["D4E5F6_0"]) }, { type: "SELECT_ONLY", flightIds: ["D4E5F6_0"] });
+      expect(next.selectedFlights.size).toBe(0);
+    });
+  });
 });
+

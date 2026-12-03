@@ -1,4 +1,6 @@
-import type { AircraftTrack } from "./types";
+// Test-only reference: the page-level sort the track table relied on before DataGrid
+// (src/lib/sort-tracks.ts at 49043dd). Used by the perf tests to time the old path fairly.
+import type { AircraftTrack } from "@/lib/types";
 
 export type SortKey =
   | "callsign"

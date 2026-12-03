@@ -1,6 +1,5 @@
 "use client";
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
 import { RADAR_BAND_WIDTH_NM } from "@/lib/detection-radar";
 import { getStorageStats, getAircraftSummary, getFlightSummaryArrow, getTrajectoryBatchArrow, getAllTrajectoriesArrow, getTimeDistribution, getDetectionRange, getHourlyHeatmap, getRawMessageCount, getMessageTypeDistribution, getOpenSkyStateCount } from "@/lib/commands";
 import { arrowToTracks, arrowToFlightSummaries } from "@/lib/arrow-utils";
@@ -13,6 +12,8 @@ import { StatusTimeline } from "./StatusTimeline";
 import { RejectedPositions } from "./RejectedPositions";
 import { OpenSkyCreditsChart } from "./OpenSkyCreditsChart";
 import { browseReducer, initialBrowseState } from "@/lib/browse-reducer";
+import { DataGrid, type GridGroup } from "./data-grid/DataGrid";
+import { buildFlightColumns } from "./db-history/flightColumns";
 
 interface Props {
   onLoadTracks: (tracks: AircraftTrack[]) => void;
@@ -39,6 +40,8 @@ interface Props {
   rejectedShown?: RejectedPosition[];
   onRejectedShownChange?: (shown: RejectedPosition[]) => void;
 }
+
+const flightKey = (f: FlightSummary) => f.flight_id;
 
 /** Preset durations in ms. */
 const PRESET_DURATIONS: Record<Exclude<TimeRangePreset, "custom">, number> = {
@@ -82,14 +85,19 @@ export function DBHistoryContent({
   const [browse, dispatch] = useReducer(browseReducer, initialBrowseState);
   const { browsing, loading, batchLoading, summaries, flightSummaries, timeBuckets, detectionSectors, heatmapCells, rawMessageCount, openSkyStateCount, messageTypeBuckets, selectedFlights } = browse;
 
-  // Virtualizer for flight list
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const virtualizer = useVirtualizer({
-    count: flightSummaries.length,
-    getScrollElement: () => scrollRef.current,
-    estimateSize: () => 58, // ~58px per row (callsign + hex + time + altitude lines)
-    overscan: 10,
-  });
+  // Flight list: a DataGrid with one group. `dispatch` is stable, so the columns change
+  // only with the display time zone.
+  const flightColumns = useMemo(
+    () => buildFlightColumns({ formatTime, onToggleSelected: flightId => dispatch({ type: "TOGGLE_FLIGHT", flightId }) }),
+    [formatTime, dispatch],
+  );
+  const flightGroups = useMemo<GridGroup<FlightSummary>[]>(
+    () => [{ id: "flights", label: "Flights", rows: flightSummaries }],
+    [flightSummaries],
+  );
+  // Flights the grid's search and filters leave, for "Select shown".
+  const [shownFlightIds, setShownFlightIds] = useState<readonly string[]>([]);
+  const flightById = useMemo(() => new Map(flightSummaries.map(f => [f.flight_id, f])), [flightSummaries]);
 
   // Controlled time range state
   const now = Date.now();
@@ -176,7 +184,7 @@ export function DBHistoryContent({
       messageTypeBuckets: typeResults,
     });
     onSummariesLoaded?.(sums);
-  }, [granularity, timeMetric, onBrowse, onSummariesLoaded, receiverSourceId, receiverLat, receiverLon]);
+  }, [granularity, timeMetric, onBrowse, onSummariesLoaded, receiverSourceId, receiverLat, receiverLon, dispatch]);
 
   function handlePresetClick(p: TimeRangePreset) {
     setPreset(p);
@@ -245,10 +253,6 @@ export function DBHistoryContent({
     if (!(bytes instanceof ArrayBuffer) || bytes.byteLength === 0) return;
     const tracks = arrowToTracks(bytes, [flight]);
     if (tracks.length > 0) onLoadTracks(tracks);
-  }
-
-  function toggleSelection(flightId: string) {
-    dispatch({ type: "TOGGLE_FLIGHT", flightId });
   }
 
   function toggleSelectAll() {
@@ -540,6 +544,16 @@ export function DBHistoryContent({
                   />
                   {selectedFlights.size === flightSummaries.length ? "Deselect all" : "Select all"}
                 </label>
+                {shownFlightIds.length < flightSummaries.length && shownFlightIds.length > 0 && (
+                  <button
+                    onClick={() => dispatch({ type: "SELECT_ONLY", flightIds: shownFlightIds })}
+                    data-testid="dbhist-select-shown"
+                    className="px-1.5 py-0.5 text-[10px] rounded text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition"
+                    title="Select exactly the flights the search and filters leave (click again to clear)"
+                  >
+                    Select shown ({shownFlightIds.length})
+                  </button>
+                )}
                 {selectedFlights.size > 0 && (
                   <span className="text-[10px] text-slate-500">({selectedFlights.size})</span>
                 )}
@@ -567,55 +581,26 @@ export function DBHistoryContent({
                 </div>
               </div>
 
-              <div ref={scrollRef} className="mt-1 max-h-48 overflow-y-auto">
-                <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
-                  {virtualizer.getVirtualItems().map((virtualRow) => {
-                    const f = flightSummaries[virtualRow.index];
-                    return (
-                      <div
-                        key={f.flight_id}
-                        data-index={virtualRow.index}
-                        ref={virtualizer.measureElement}
-                        style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${virtualRow.start}px)` }}
-                        className="flex items-start gap-1.5 px-2 py-1.5 text-xs rounded hover:bg-cyan-900/30 transition border border-transparent hover:border-cyan-800/40"
-                      >
-                        <input
-                          type="checkbox"
-                          checked={selectedFlights.has(f.flight_id)}
-                          onChange={() => toggleSelection(f.flight_id)}
-                          data-testid={`dbhist-check-${f.flight_id}`}
-                          className="accent-cyan-500 mt-0.5 shrink-0"
-                        />
-                        <button
-                          onClick={() => handleLoadTrajectory(f)}
-                          data-testid={`dbhist-load-${f.flight_id}`}
-                          className="text-left flex-1 min-w-0"
-                          title={`Load trajectory for ${f.flight_id}`}
-                        >
-                          <div className="flex justify-between items-center">
-                            <span className="text-cyan-200 font-mono font-semibold">
-                              {f.callsign ?? f.hex_ident}
-                            </span>
-                            <span className="text-slate-500 text-[10px]">
-                              {f.position_count} pts
-                            </span>
-                          </div>
-                          <div className="text-[10px] text-slate-500 mt-0.5">
-                            {f.hex_ident}
-                            <span className="ml-2">
-                              {formatTime(f.first_seen_ms)} – {formatTime(f.last_seen_ms)}
-                            </span>
-                          </div>
-                          {f.min_altitude !== null && f.max_altitude !== null && (
-                            <div className="text-[10px] text-slate-500">
-                              {f.min_altitude.toLocaleString()}-{f.max_altitude.toLocaleString()} ft
-                            </div>
-                          )}
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
+              <div className="mt-1 h-64" data-testid="dbhist-flight-grid">
+                <DataGrid<FlightSummary>
+                  columns={flightColumns}
+                  groups={flightGroups}
+                  getRowKey={flightKey}
+                  showGroupHeaders={false}
+                  onVisibleKeysChange={setShownFlightIds}
+                  selectedKeys={selectedFlights}
+                  rowTestId={({ key }) => `dbhist-load-${key}`}
+                  rowClassName={(_, { selected }) =>
+                    `cursor-pointer hover:bg-cyan-900/30 ${selected ? "bg-cyan-900/20" : ""}`
+                  }
+                  onRowClick={key => {
+                    const f = flightById.get(key);
+                    if (f) handleLoadTrajectory(f);
+                  }}
+                  storageKey="adsb-dbhist-flights"
+                  defaultSort={{ id: "last", desc: true }}
+                  emptyMessage="No flights"
+                />
               </div>
             </details>
           )}
