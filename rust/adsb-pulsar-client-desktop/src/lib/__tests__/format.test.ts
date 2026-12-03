@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { timeAgo, timeAgoLong, formatEventTime, formatBytes, formatWithTz, toZonedInput, fromZonedInput } from "../format";
+import { timeAgo, timeAgoLong, formatEventTime, formatBytes, formatWithTz, toZonedInput, fromZonedInput, formatDuration } from "../format";
 
 describe("timeAgo", () => {
   afterEach(() => {
@@ -152,5 +152,14 @@ describe("toZonedInput / fromZonedInput (datetime-local fields in a chosen zone)
       expect(fromZonedInput(toZonedInput(T, zone), zone)).toBe(T);
     }
     expect(fromZonedInput("", "UTC")).toBeNull();
+  });
+});
+
+describe("formatDuration", () => {
+  it("shows seconds, minutes and hours with up to two units", () => {
+    expect(formatDuration(42_000)).toBe("42s");
+    expect(formatDuration(5 * 60_000 + 9_000)).toBe("5m 09s");
+    expect(formatDuration(3 * 3_600_000 + 7 * 60_000)).toBe("3h 07m");
+    expect(formatDuration(-5)).toBe("0s");
   });
 });

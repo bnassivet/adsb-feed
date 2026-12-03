@@ -38,6 +38,7 @@
 35. [Relief (hillshade)](#relief-hillshade)
 36. [What's here? and height above ground](#whats-here-and-height-above-ground)
 37. [Observability (Prometheus)](#observability-prometheus)
+38. [Track Table (DataGrid)](#track-table-datagrid)
 
 ---
 
@@ -865,7 +866,9 @@ accumulation even when users navigate to Settings or other pages.
 
 #### 4. **AircraftTable** (`src/components/AircraftTable.tsx`)
 
-**Purpose**: Tabular display of active, historical, imported, and DB History aircraft data
+**Purpose**: Tabular display of active, historical, imported, DB History and OpenSky aircraft data.
+Since 2026-12 it is a thin wrapper over the reusable `DataGrid`: sorting, search, column filters,
+column visibility and widths belong to the grid. See [Track Table (DataGrid)](#track-table-datagrid).
 
 **Props**:
 - `tracks: AircraftTrack[]`: Active aircraft tracks (or analysis tracks in Analysis mode)
@@ -880,9 +883,10 @@ accumulation even when users navigate to Settings or other pages.
 - `hiddenSections?: Map<TrackSection, Set<string>>`: Per-section hidden hex_idents (drives eye icon state + row dimming)
 - `onToggleGroupVisibility?: (section: TrackSection, hexIdents: string[]) => void`: Group visibility toggle — receives the section and the full list of hex_idents in that section
 - `liveSectionKey?: TrackSection`: Section key for live rows — `"live"` in Live mode, `"analysis"` in Analysis mode
+- No sort props: tracks arrive unsorted and the grid sorts them (the old `sortKey`/`sortAsc`/`onSort` and `src/lib/sort-tracks.ts` are gone). `SelectEvent.order` carries the rows shown, in display order, for shift-click ranges.
 
 **Responsibilities**:
-- Render scrollable table with fixed header
+- Render scrollable table with fixed header; a toolbar above it holds the search box, *Filters*, *Clear*, *Columns* and the row count
 - Display columns: Callsign, Hex, Alt, Spd, Hdg, V/S, Squawk, Lat, Lon, RxTS, Msg#
 - **RxTS**: Relative time since last received message (e.g., "3s ago") via `timeAgo(last_seen)`
 - **Msg#**: Total SBS-1 messages received for this aircraft (pre-throttle cumulative count)
@@ -893,7 +897,8 @@ accumulation even when users navigate to Settings or other pages.
 - Imported rows display with `opacity-60` and indigo text tint for visual identity
 - DB History rows display with `opacity-60` and cyan text tint
 - When `onRemoveTrack` is provided, render a × button at the end of each Live/Analysis row (used in Analysis mode to remove individual tracks)
-- Highlight selected rows and auto-scroll last-selected into view
+- Highlight selected rows and scroll the last-selected one into view **once per selection change** (never on a data refresh)
+- Sort on any column (header click; missing values last in both directions), search callsign/hex/squawk, filter per column (text contains, numeric min–max). These narrow the table only, never the map
 - **Per-track eye toggle**: When `onToggleMapVisibility` provided, render eye icon per row. Hidden tracks show closed-eye + `opacity-40` dimming
 - **Group eye toggle**: When `onToggleGroupVisibility` provided, render eye icon on section headers. Icon state is **derived**: all hex_idents in section hidden → eye-closed, otherwise → eye-open
 - **Selection-aware eye toggle**: Clicking eye on a multi-selected track toggles all selected tracks within that section. Single-selected or unselected tracks toggle individually
@@ -2781,7 +2786,7 @@ const { tracks, history } = useAircraftTracks(filters);
 10. **Version Counter in useMemo Deps**: Consumer hooks use `version` (not Map ref) in `useMemo` deps to correctly detect data changes
 11. **Deferred TTL Cleanup**: TTL expiry scans run on a 15s interval instead of every 500ms batch
 12. **useReducer State Batching**: DB History panel uses `useReducer` to batch 7 state updates into a single dispatch, reducing re-renders from 7 to 1 per browse operation
-13. **Virtual Flight List**: DB History flight list uses `@tanstack/react-virtual` (`useVirtualizer`) — only visible rows are rendered, enabling smooth scrolling through hundreds of flights
+13. **Virtual Flight List**: the DB History flight list is a `DataGrid` (see [Track Table (DataGrid)](#track-table-datagrid)) — only visible rows are rendered, and every column sorts, with search and column filters
 14. **Arrow IPC Query Pipeline**: DuckDB queries use Arrow IPC (`query_arrow()` → `StreamWriter` → `tableFromIPC`) instead of JSON serialization — ~4x smaller wire size, ~5x faster browser parsing. See [Arrow IPC Query Pipeline](#arrow-ipc-query-pipeline)
 15. **Memoization**: (Future) Use `React.memo()` for expensive components
 
@@ -3276,7 +3281,7 @@ const positions = arrowToPositionRecords(bboxBytes);
 Historical queries are surfaced through the **DB History Panel** — a first-class dockable/floating panel (see [DB History Panel](#db-history-panel)). The panel provides:
 - **Stats strip**: Row count, flight count, flight size, raw message count, raw size, total DB size, oldest/newest timestamps (via `getStorageStats`)
 - **Time range picker**: Uncontrolled `datetime-local` inputs (WKWebView-safe pattern)
-- **Flight list**: Browse results from `getFlightSummaryArrow` → `arrowToFlightSummaries()`, load trajectories via `getTrajectoryBatchArrow` → `arrowToTracks()`. The list is virtualized with `@tanstack/react-virtual` for smooth scrolling with hundreds of flights.
+- **Flight list**: Browse results from `getFlightSummaryArrow` → `arrowToFlightSummaries()`, load trajectories via `getTrajectoryBatchArrow` → `arrowToTracks()`. The list is a `DataGrid` (`components/db-history/flightColumns.tsx`): Callsign, Hex, First/Last seen, Dur, Pts, Min/Max alt, newest last-seen first by default.
 - **Analytics**: recharts-based time distribution bar chart + altitude histogram (via `getTimeDistribution`)
 - **Track management**: Loaded tracks go into the `dbHistory` category (cyan, independent from `imported`)
 
@@ -4063,7 +4068,9 @@ The flight list in `DBHistoryContent` supports multi-selection:
 - **"→ Live" button** — batch loads selected trajectories to Live overlay via `getTrajectoryBatchArrow` → `arrowToTracks` (replaces, as before)
 - **"→ Analysis" button** — batch loads selected trajectories additively to Analysis mode, then switches to Analysis tab
 - Batch loading sends all selected flights in a single `getTrajectoryBatchArrow` call — one IPC roundtrip for N flights
-- Single-click on flight name loads to Live overlay via the same Arrow batch path (single-element batch)
+- Single-click on a flight row loads to Live overlay via the same Arrow batch path (single-element batch); the checkbox only selects (`stopPropagation`)
+- **Select All selects every flight of the browse**, not only the rows the grid's search and filters leave, which keeps the single-query fast path (`getAllTrajectoriesArrow`) for that case
+- **Select shown (N)** appears while the search or filters hide flights: the selection becomes exactly the N shown flights (`SELECT_ONLY`; clicking again clears it). The grid reports them through `onVisibleKeysChange`
 
 ### Independent Filters
 
@@ -4806,7 +4813,8 @@ move still dates the new period from when the feed started with it.
   a receiver the database knows**: an embedded desktop stamps its rows with its
   storage id (`desktop`), not its configured one, and filtering by the latter
   would empty the radar.
-- Settings → **Location History** (`ReceiverHistoryTable`) lists the periods and
+- Settings → **Location History** (`ReceiverHistoryTable`, a `DataGrid`: sortable,
+  searchable, see [Track Table (DataGrid)](#track-table-datagrid)) lists the periods and
   records moves, corrections and removals through `apply_receiver_change`
   (origin `desktop`). For the same reason as the radar, it is offered only for
   a receiver the database knows; an embedded desktop with none is told the
@@ -7093,3 +7101,100 @@ behind an LRU keyed by model hour, pure mode selectors that never fall back to t
 snapshot, and `unsupported_source` narrowed to the live plane so a dump1090-socket session
 can still browse hours a daemon recorded. **The "live selections only" restriction on
 per-aircraft wind is lifted** — it becomes routing rather than suppression. Previous: **recording weather**: the recorder subscribes to the weather grid as an aux topic on the MQTT connection it already has and stores one row per model hour in a new observed `weather_snapshots` table (metadata lifted out of the payload, plus the payload verbatim), deduped by an anti-join on `(source_id, valid_time_ms)` because the retained message is re-delivered on every ConnAck, deliberately exempt from the retention window, and readable through `getWeatherSnapshots` / `getWeatherSnapshot`; remote views are now created one per table so a client newer than its daemon is not locked out of history entirely, and `preview_table` takes its time column as a parameter. Previous: the **Weather Layer**: `adsb-weather-server` (Open-Meteo winds aloft and MSL pressure on a receiver-centred grid, published as a retained MQTT message and republished per ConnAck), the desktop's aux-topic subscription on the live-feed connection, the rumqttc 10 KiB packet trap, u/v and ln(p) interpolation, wind barbs and per-aircraft wind. Previous: Added a **System Architecture (C4 Model)** view — three Mermaid diagrams drawn to C4 conventions (Level 1 Context, Level 2 Container, Level 3 Component), with C4 palette, element-type and technology annotations, and dashed edges for optional dependencies, plus a component inventory table and trust/process boundaries, refreshed the table of contents to match the document's 27 sections, added `tool_server.rs`/`tool_service.rs` to the backend directory tree and component diagram, documented the `adsb-simulation-agent` A2A service on `:8300`, and normalized `adsb-agent/` paths. Previous: simulation scenarios (scenario builder, descriptions, panel layout, trajectory visibility). Previous: AI Agent & AG-UI integration (CopilotKit chat panel, LangGraph ReAct agent on `:8000`, loopback Tauri tool server on `:8787`, server/client tool-plane split, ambient `useCopilotContext` readables, `useCopilotTools`, voice input via Voxtral / LFM2.5-Audio with auto-send). Previous: status event audit trail, Arrow IPC query pipeline, storage management (release/reclaim/export/swap/import), section-aware track visibility, analysis mode, config persistence, `adsb-data-engine` workspace crate, DB History panel.*
+
+
+---
+
+## Track Table (DataGrid)
+
+The Live/Analysis track table (`AircraftTable`) renders on a generic, reusable grid,
+`src/components/data-grid/DataGrid.tsx`. Plan and measurements:
+`docs/plans/2026-12-03-track-table-data-grid.md`, `docs/TABLE_BENCH.md`.
+
+### Why it was rewritten
+
+| Problem | Cause | Now |
+|---|---|---|
+| The view jumped back to the selected row twice a second | The auto-scroll effect depended on the row list, rebuilt on every 500 ms flush, and scrolled smoothly each time | Scroll once per change of `scrollToKey`, tracked in a ref |
+| Scrolling a large list drifted back (20k tracks: 3/3 runs, WebKit and Chromium) | Rows were measured (`measureElement`) against a 32 px estimate; every correction moved the scroll offset | Fixed-height rows; nothing is measured |
+| Fragile layout near the bottom | One nested `<table>` per virtual row, aligned by percentage `<colgroup>`s, under a sticky `<thead>` | One scroll container, CSS grid rows, a sticky header inside it, `scrollMargin`/`scrollPaddingStart` = header height |
+| Only 7 of 11 columns sortable, no search, no column filters | Hard-coded JSX columns, sort state in `page.tsx` | Column definitions (`GridColumn`), grid-owned sort and filters |
+
+### Layers
+
+```mermaid
+flowchart LR
+  Page[page.tsx sections, unsorted] --> AT[AircraftTable]
+  AT -->|groups, GridColumn list| DG[DataGrid]
+  DG --> TT[TanStack Table: column model only]
+  DG --> PL[applyPipeline: search, filters, sort]
+  PL --> FG[flattenGroups: headers and rows]
+  FG --> TV[TanStack Virtual: visible rows]
+  TV --> Row[GridRow memo]
+```
+
+- **TanStack Table is the column model, not the row engine.** It gets `data: []` with
+  `manualSorting`/`manualFiltering`, and supplies headers, sort and filter state,
+  column visibility, sizing and resizing. Its row models build a `Row` per track with
+  every feature API as an own property, and the sorted model copies each: ~4 µs per row
+  per flush, 21 ms at 5k tracks and 87 ms at 20k. `lib/data-grid/pipeline.ts` does the
+  same job on plain rows (3 ms at 5k, 9.6 ms at 20k in jsdom).
+- **Groups are the sections.** Sorting and filtering run over all rows, then
+  `flattenGroups` buckets them back by group in group order, so a sort never mixes
+  sections. A group with no rows is left out; a group its filters emptied keeps its
+  header with `(shown/total)`. Collapsed rows stay in the shift-click `order`, as before.
+- **Rows re-render only when their track changes.** Live tracks are mutated in place by
+  `mergePositionInto`, so `React.memo` on the object would show stale data; `GridRow`
+  compares `getRowVersion` (`last_seen|message_count|callsign`) instead. The columns
+  must therefore be stable across flushes: the per-section key list the multi-select eye
+  needs reaches its cell through `SectionKeysContext`, not through the columns.
+  The RxTS and history ages (`TimeAgo`) tick from one shared one-second clock
+  (`useSyncExternalStore`) without re-rendering their rows.
+- **Row handlers read the latest callbacks through a ref** set in a layout effect, so
+  they stay stable for the memoized rows.
+
+### Persistence (`localStorage`)
+
+| Key | Holds |
+|---|---|
+| `adsb-track-table-sort` | Sort column and direction (default callsign ascending) |
+| `adsb-track-table-columns` | Hidden columns |
+| `adsb-track-table-sizes` | Column widths after a resize |
+| `adsb-track-table-collapsed` | Collapsed sections |
+
+The DB History flight list uses the same four keys under `adsb-dbhist-flights-` (default sort: last seen, descending, the server's order).
+
+Search and column filters are session state only. Widths are `fr` weights with a px
+minimum, so the table still fills its box; icon columns (`fixed`) are px.
+
+### Reusing it
+
+`DataGrid<T>` takes `groups` (one group is fine), `columns: GridColumn<T>[]` (`value`
+for sort/filter/search, `cell` for display, `filter: "text" | "range"`, `searchable`,
+`fixed`), `getRowKey`, and optionally `getRowVersion` (only for in-place mutation),
+`rowClassName`, `selectedKeys`, `scrollToKey`, `onRowClick`, `onRowContextMenu`,
+`renderGroupExtra`, `onVisibleKeysChange` (the filtered keys in display order), a `storageKey` prefix and `showGroupHeaders` (off for a single-group
+list whose container already names it; a remembered collapse is then ignored, since
+nothing could reopen it).
+
+| Consumer | Groups | Row click | Columns |
+|---|---|---|---|
+| Track table (`AircraftTable`) | Live / History / DB History / Imported / OpenSky | select (shift/cmd ranges) | `aircraft-table/columns.tsx` |
+| DB History flight list (`DBHistoryContent`) | one, headers hidden | load the trajectory | `db-history/flightColumns.tsx` |
+| Receiver location history (`ReceiverHistoryTable`, Settings) | one, headers hidden | none; Correct edits inline in the cells | `receiver-history/periodColumns.tsx` |
+
+An inline editor is a column `cell` that renders inputs for the row being edited; the
+edit state lives in the owner and the columns are rebuilt from it. Rows keep their keys,
+so a focused input survives the rebuild. Persisted under `adsb-receiver-history-`.
+
+Not migrated yet: the chat summary tables.
+
+### Performance tests
+
+`src/components/__tests__/AircraftTable.perf.test.tsx` asserts ratios and counts, never
+millisecond budgets: rendered rows bounded and equal at 200 / 2k / 20k; a refresh at 5k
+faster than the old table measured interleaved (≥ 1.25×, measured ~1.47×); 2k→20k
+refresh growth ≤ 13× (O(N log N)); one changed track re-renders one row; search linear.
+The old table and its page-level sort are kept, test- and bench-only, in
+`src/test/reference/`. Real-browser numbers: `npm run bench:table` (`bench/table.mjs`,
+page `src/bench/TableBench.tsx`), findings in `docs/TABLE_BENCH.md`.

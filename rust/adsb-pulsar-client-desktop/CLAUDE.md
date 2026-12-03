@@ -539,6 +539,17 @@ Requires `adsb-agent` (:8000) and `adsb-simulation-agent` (:8300) running; witho
   - Frame-time metrics measure the **display** as much as the code. On this machine the display sleeps after 10 min, and the 4K monitor runs at 30 Hz. Halfway through, every variant dropped together from 432 to 35 frames per gesture. A shift that hits all variants at once is the environment. Trust frame numbers only when each result's `idleHz` is ≥ 45. The driver logs a `⚠` below that and holds `caffeinate` for the whole run.
   - **p95 hides freeze-type costs.** The old `DotsLayer` rebuilt every marker on `moveend`, which showed up as one 2.4 s frame at 1M points while p95 stays at 10 ms. Read the worst frame and the settle time too.
 - **The big dot set on the map is *history*, not DB History.** At startup, `AircraftTrackingContext` preloads `trackHistoryHours` (default 24 h, about 200k points on real data) through `queryBbox` into `historyTracks`. Only the DB History panel's *Load* fills `dbHistoryTracks`. Any map-rendering change must therefore cover all four dot sets, or it misses the main case. Measure real view sizes over Quack (`ATTACH 'quack:localhost:9494' (TYPE quack, TOKEN …, READ_ONLY)`). Quack can't join two remote tables in one query (*"Multiple streaming scans … not supported"*), so copy each slice locally first.
+- **The track table is a `DataGrid`** (`src/components/data-grid/`, DESIGN.md → Track Table).
+  Three things to keep: rows are memoized on `getRowVersion`, because live tracks are mutated
+  in place, so column definitions must not depend on the data (anything that does goes through
+  context, like `SectionKeysContext`); TanStack Table gets `data: []` and is the column model
+  only (its row models cost ~4 µs/row/flush); rows have a fixed height, because measured rows
+  (`measureElement`) made the virtualizer move `scrollTop` and pull a 20k-row view back.
+  Perf tests (`AircraftTable.perf.test.tsx`) assert ratios against the old table kept in
+  `src/test/reference/`; real-browser numbers come from `npm run bench:table` (docs/TABLE_BENCH.md).
+- **A scroll-into-view effect must key on the selection, not on the list.** The old table's
+  effect depended on its row array, rebuilt every 500 ms flush, so a selected row snapped the
+  view back twice a second.
 - Root `.gitignore` has `lib/` which silently ignores `src/lib/`. Negated with `!**/src/lib/`
 - Tauri v2 commands silently fail without proper permissions in `capabilities/default.json`
 - `create-next-app` fails if `src-tauri/` exists — scaffold manually or use temp dir

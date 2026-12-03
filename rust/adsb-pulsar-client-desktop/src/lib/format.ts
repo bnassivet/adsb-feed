@@ -36,6 +36,18 @@ export function timeAgoLong(ms: number): string {
   return `${totalSeconds}s ago`;
 }
 
+/** A span of time, two units at most: "42s", "5m 09s", "3h 07m". */
+export function formatDuration(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const pad = (n: number) => n.toString().padStart(2, "0");
+  if (h > 0) return `${h}h ${pad(m)}m`;
+  if (m > 0) return `${m}m ${pad(s)}s`;
+  return `${s}s`;
+}
+
 /**
  * Format an epoch ms as a compact local datetime string for event display.
  * Example: "2026-02-23 15:30"

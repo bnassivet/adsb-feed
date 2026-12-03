@@ -4,15 +4,14 @@ import userEvent from "@testing-library/user-event";
 import { AircraftTable } from "../AircraftTable";
 import type { AircraftTrack, TrackSection } from "@/lib/types";
 
-const defaultSortProps = {
-  sortKey: "callsign" as const,
-  sortAsc: true,
-  onSort: vi.fn(),
-};
+// Sorting moved into the grid (DataGrid); the spread is kept so the tests read as before.
+const defaultSortProps = {} as const;
 
 // jsdom doesn't implement scrollIntoView
 beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn();
+  // The grid persists sort, columns and collapsed sections; start each test clean.
+  localStorage.clear();
 });
 
 function makeTrack(hex: string, overrides?: Partial<AircraftTrack>): AircraftTrack {
@@ -163,6 +162,30 @@ describe("AircraftTable selection", () => {
     // The virtualizer calls scrollTo on the scroll container
     expect(scrollToMock).toHaveBeenCalled();
   });
+
+  it("does not scroll back to the selected row when only the data refreshes", () => {
+    // Regression: the auto-scroll effect depended on the row list, which is rebuilt on
+    // every 500 ms flush, so a selected row pulled the view back twice a second and the
+    // user could not scroll away from it.
+    const scrollToMock = vi.fn();
+    Element.prototype.scrollTo = scrollToMock;
+    const props = {
+      ...defaultSortProps,
+      selectedHexIdents: new Set(["BBB"]),
+      lastSelectedHexIdent: "BBB",
+    };
+    const fresh = () => [makeTrack("AAA"), makeTrack("BBB"), makeTrack("CCC")];
+
+    const { rerender } = render(<AircraftTable {...props} tracks={fresh()} />);
+    scrollToMock.mockClear();
+
+    // Four flushes: new arrays, same selection.
+    for (let i = 0; i < 4; i++) {
+      rerender(<AircraftTable {...props} tracks={fresh()} />);
+    }
+
+    expect(scrollToMock).not.toHaveBeenCalled();
+  });
 });
 
 describe("collapsible sections", () => {
@@ -312,12 +335,12 @@ describe("Live section fold/unfold", () => {
 describe("AircraftTable columns", () => {
   it("renders RxTS column header", () => {
     render(<AircraftTable {...defaultSortProps} tracks={[makeTrack("ABC123")]} />);
-    expect(screen.getByText("RxTS")).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "RxTS" })).toBeInTheDocument();
   });
 
   it("renders Msg# column header", () => {
     render(<AircraftTable {...defaultSortProps} tracks={[makeTrack("ABC123")]} />);
-    expect(screen.getByText("Msg#")).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Msg#" })).toBeInTheDocument();
   });
 
   it("displays relative time in RxTS column", () => {
@@ -813,5 +836,38 @@ describe("AircraftTable — OpenSky history rows", () => {
     );
     expect(screen.getByTestId("row-hist-osky:3C6444_0")).toHaveTextContent("OSKY");
     expect(screen.getByTestId("row-hist-HIST01")).not.toHaveTextContent("OSKY");
+  });
+});
+
+describe("search, filters and range selection", () => {
+  it("narrows the rows with the search box, and sends the narrowed order with a click", async () => {
+    const onSelect = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <AircraftTable
+        tracks={[makeTrack("AAA111"), makeTrack("BBB222"), makeTrack("AAA333")]}
+        selectedHexIdents={new Set()}
+        onSelectTrack={onSelect}
+      />,
+    );
+
+    await user.type(screen.getByRole("searchbox"), "aaa");
+    expect(screen.queryByTestId("row-BBB222")).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId("row-AAA333"));
+    // A shift-click range then spans only rows the user can see.
+    expect(onSelect).toHaveBeenCalledWith("AAA333", expect.objectContaining({ order: ["AAA111", "AAA333"] }));
+  });
+
+  it("sorts by heading, which the old table could not", async () => {
+    const user = userEvent.setup();
+    render(
+      <AircraftTable
+        tracks={[makeTrack("A", { track: 270 }), makeTrack("B", { track: 90 }), makeTrack("C", { track: 180 })]}
+      />,
+    );
+    await user.click(screen.getByRole("columnheader", { name: /Hdg/ }));
+    const keys = screen.getAllByTestId(/^row-/).map(r => r.getAttribute("data-key"));
+    expect(keys).toEqual(["B", "C", "A"]);
   });
 });
