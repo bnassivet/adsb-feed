@@ -174,7 +174,12 @@ npm test && npm run lint
 > — their remaining occurrences are legitimate (data-fetch/async/UUID/animation effects, intentional
 > render reads, CopilotKit integration). The compiler bails out per-component on those, so they
 > don't affect correctness. Vitest runs against source (not compiled output), so verify compiler
-> behavior at runtime via `npm run tauri dev`.
+> behavior at runtime via `npm run tauri dev`, or render the compiled component in a test
+> (`TimeAgo.compiled.test.tsx` shows how: TypeScript strips types, Babel applies the compiler).
+> **The compiler memoizes on what a render reads**, and a `Date.now()` inside a helper is not a
+> read it can see. `TimeAgo` subscribed to a tick it ignored and computed `timeAgo(ms)`; compiled,
+> the text was cached on `ms` alone and every RxTS cell froze at "0s ago" while its plain test
+> passed. A store's snapshot must be the value the render uses (here, the time itself).
 
 ## Code Conventions
 

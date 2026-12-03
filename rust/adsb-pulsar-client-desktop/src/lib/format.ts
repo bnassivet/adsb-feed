@@ -1,6 +1,7 @@
 /** Format a last_seen timestamp as a human-readable "time ago" string. */
-export function timeAgo(lastSeen: number): string {
-  const seconds = Math.floor((Date.now() - lastSeen) / 1000);
+export function timeAgo(lastSeen: number, now: number = Date.now()): string {
+  // Clamped: a shared clock that ticks once a second can be just behind a fresh message.
+  const seconds = Math.max(0, Math.floor((now - lastSeen) / 1000));
   if (seconds < 60) return `${seconds}s ago`;
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${minutes}m ago`;
