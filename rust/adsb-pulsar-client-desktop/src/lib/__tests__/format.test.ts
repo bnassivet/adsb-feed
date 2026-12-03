@@ -6,6 +6,15 @@ describe("timeAgo", () => {
     vi.restoreAllMocks();
   });
 
+  it("measures from an explicit now instead of the clock", () => {
+    vi.spyOn(Date, "now").mockReturnValue(999_000);
+    expect(timeAgo(0, 42_000)).toBe("42s ago");
+  });
+
+  it("never reports a negative age for a time just after now", () => {
+    expect(timeAgo(10_400, 10_000)).toBe("0s ago");
+  });
+
   it("formats seconds", () => {
     vi.spyOn(Date, "now").mockReturnValue(30_000);
     expect(timeAgo(0)).toBe("30s ago");
