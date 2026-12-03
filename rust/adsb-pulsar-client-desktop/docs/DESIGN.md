@@ -5822,13 +5822,31 @@ and faint; a pinned one is solid, heavier, a little more filled, with a 📌 on
 its north-west corner and a tooltip saying what the pin does -- following from
 it costs credits for longer, so it has to be told apart without hovering.
 
+**Area management.** Each area also carries three desktop-only fields, all
+stripped by `serviceAreas` and all *absent = on*, so areas stored before they
+existed need no migration:
+
+| Field | Switch | Effect |
+|---|---|---|
+| `description` | click the line under the area, Enter/blur saves, Escape cancels, empty clears | shown in the list and on its own line in the map tooltip |
+| `hidden` | eye | the rectangle leaves the map, and so does every aircraft named **only** by hidden areas and not followed (`hiddenOnlyByAreas`). Still polled, still in the table |
+| `inactive` | checkbox | not sent to the service (`polledAreas`), so no credits; drawn dotted and unfilled, "not polled" |
+
+Two master switches sit on the *Areas* header, a global eye
+(`adsb-opensky-areas-shown`) and a global poll switch
+(`adsb-opensky-areas-active`). They never write into the areas: turning one back
+on restores each area as it was. The service's cap of 4 counts **active** areas
+only (`canActivateArea`): *Draw area* is never disabled, an area drawn past the
+cap arrives inactive, and an inactive area's switch is disabled until another
+is deactivated. An inactive area is named by no poll, so it pins nothing either.
+
 | Rule | Value |
 |---|---|
 | A followed aircraft enters the gap after | 20 s without a local **position** (`last_position_ms`, not `last_seen`, which any message moves) |
 | ...in **Always** mode | at once, while followed |
 | Followed until | 5 min after the last local position, **or** 250 NM from the receiver, whichever first; a **pinned** aircraft has neither limit |
 | Never asked | simulated aircraft (`SIM-…`, renamed hexes): only six hex digits pass |
-| Per client | 20 aircraft, 4 areas, areas up to 100 sq° |
+| Per client | 20 aircraft, 4 **active** areas (any number stored), areas up to 100 sq° |
 
 Areas are drawn with the existing map picker (`MapPickerLayer`, area mode),
 tagged with a purpose so a pick never reaches the event form. They live in the

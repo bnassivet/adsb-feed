@@ -1,7 +1,10 @@
 "use client";
+import { useRef, useState } from "react";
+import { EyeIcon } from "@/components/EyeIcon";
 import {
   areaCost,
   areaSqDeg,
+  canActivateArea,
   MAX_AREA_SQ_DEG,
   MAX_AREAS,
   type OpenSkyArea,
@@ -21,6 +24,17 @@ export interface OpenSkyControlsProps {
   onRemoveArea: (id: string) => void;
   /** Pins or unpins an area: aircraft followed from a pinned area start pinned. */
   onToggleAreaPin?: (id: string) => void;
+  /** Global eye over every area; per-area eyes keep their own state under it. */
+  areasShown?: boolean;
+  onToggleAreasShown?: () => void;
+  /** Global switch: off, no area is polled; per-area switches keep their state. */
+  areasActive?: boolean;
+  onToggleAreasActive?: () => void;
+  onToggleAreaShown?: (id: string) => void;
+  /** Polled or not. Activation is refused past {@link MAX_AREAS} active. */
+  onToggleAreaActive?: (id: string) => void;
+  /** An empty string clears the description. */
+  onSetAreaDescription?: (id: string, description: string) => void;
   /** Aircraft currently asked for (lowercase icao24). */
   watched: string[];
   /** OpenSky aircraft currently drawn. */
@@ -76,6 +90,13 @@ export function OpenSkyControls(props: OpenSkyControlsProps) {
     onModeChange,
     areas,
     onToggleAreaPin,
+    areasShown = true,
+    onToggleAreasShown,
+    areasActive = true,
+    onToggleAreasActive,
+    onToggleAreaShown,
+    onToggleAreaActive,
+    onSetAreaDescription,
     onDrawArea,
     onRemoveArea,
     watched,
@@ -163,13 +184,41 @@ export function OpenSkyControls(props: OpenSkyControlsProps) {
           </p>
 
           <div className="flex flex-col gap-1">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] text-slate-400">Areas</span>
+            <div className="flex items-center justify-between gap-1">
+              <span className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                {onToggleAreasShown && (
+                  <button
+                    type="button"
+                    aria-label="Show all areas on the map"
+                    aria-pressed={areasShown}
+                    onClick={onToggleAreasShown}
+                    title={areasShown ? "Hide every area (still polled)" : "Show the areas"}
+                    className={areasShown ? "text-slate-300 hover:text-white" : "text-slate-600 hover:text-slate-300"}
+                  >
+                    <EyeIcon open={areasShown} />
+                  </button>
+                )}
+                {onToggleAreasActive && (
+                  <input
+                    type="checkbox"
+                    aria-label="Poll areas"
+                    checked={areasActive}
+                    onChange={onToggleAreasActive}
+                    title={areasActive ? "Stop polling every area (no credits)" : "Poll the active areas"}
+                    className="accent-violet-500"
+                  />
+                )}
+                <span>Areas</span>
+                {areas.length > 0 && (
+                  <span className={`text-[10px] ${areasActive ? "text-slate-500" : "text-slate-600 line-through"}`}>
+                    {areas.filter((a) => !a.inactive).length}/{MAX_AREAS} active
+                  </span>
+                )}
+              </span>
               <button
                 type="button"
                 onClick={onDrawArea}
-                disabled={areas.length >= MAX_AREAS}
-                className="px-2 py-0.5 rounded border border-slate-600 text-[11px] text-slate-300 hover:text-white disabled:opacity-40"
+                className="px-2 py-0.5 rounded border border-slate-600 text-[11px] text-slate-300 hover:text-white"
               >
                 Draw area
               </button>
@@ -177,50 +226,164 @@ export function OpenSkyControls(props: OpenSkyControlsProps) {
             {areas.length === 0 && (
               <p className="text-[11px] text-slate-500">None. Draw one over a blind sector.</p>
             )}
-            <ul className="flex flex-col gap-0.5">
-              {areas.map((a) => {
-                const sq = areaSqDeg(a);
-                const cost = areaCost(a);
-                const tooLarge = sq > MAX_AREA_SQ_DEG;
-                return (
-                  <li key={a.id} className="flex items-center justify-between text-[11px]">
-                    <span className={tooLarge ? "text-red-400" : cost > 1 ? "text-amber-400" : "text-slate-400"}>
-                      {a.id} · {sq.toFixed(1)} sq° ·{" "}
-                      {tooLarge ? "too large, refused" : `${cost} credit${cost === 1 ? "" : "s"}/poll`}
-                    </span>
-                    <span className="flex items-center">
-                    {onToggleAreaPin && (
-                      <button
-                        type="button"
-                        aria-label={`Pin aircraft followed from area ${a.id}`}
-                        aria-pressed={a.pin === true}
-                        onClick={() => onToggleAreaPin(a.id)}
-                        title={
-                          a.pin
-                            ? "Pinned: aircraft followed from this area are followed beyond 5 min / 250 NM"
-                            : "Pin: aircraft followed from this area start pinned (followed beyond 5 min / 250 NM)"
-                        }
-                        className={`px-1 rounded ${a.pin ? "bg-violet-800/60" : "grayscale opacity-60 hover:opacity-100"}`}
-                      >
-                        📌
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      aria-label={`Remove area ${a.id}`}
-                      onClick={() => onRemoveArea(a.id)}
-                      className="text-slate-500 hover:text-red-400 px-1"
-                    >
-                      ×
-                    </button>
-                    </span>
-                  </li>
-                );
-              })}
+            <ul className={`flex flex-col gap-1 ${areasShown && areasActive ? "" : "opacity-60"}`}>
+              {areas.map((a) => (
+                <AreaRow
+                  key={a.id}
+                  area={a}
+                  canActivate={canActivateArea(areas)}
+                  onToggleShown={onToggleAreaShown}
+                  onToggleActive={onToggleAreaActive}
+                  onTogglePin={onToggleAreaPin}
+                  onSetDescription={onSetAreaDescription}
+                  onRemove={onRemoveArea}
+                />
+              ))}
             </ul>
           </div>
         </div>
       )}
     </div>
+  );
+}
+
+interface AreaRowProps {
+  area: OpenSkyArea;
+  /** Whether one more area may be active. */
+  canActivate: boolean;
+  onToggleShown?: (id: string) => void;
+  onToggleActive?: (id: string) => void;
+  onTogglePin?: (id: string) => void;
+  onSetDescription?: (id: string, description: string) => void;
+  onRemove: (id: string) => void;
+}
+
+/** One area: eye, poll switch, size and cost, pin, remove, and its description. */
+function AreaRow({ area: a, canActivate, onToggleShown, onToggleActive, onTogglePin, onSetDescription, onRemove }: AreaRowProps) {
+  // The draft exists only while editing: null = not editing.
+  const [draft, setDraft] = useState<string | null>(null);
+  // Escape unmounts the input, and some engines fire blur on a removed focused
+  // element: without this the cancelled text would be saved by onBlur.
+  const cancelled = useRef(false);
+  const sq = areaSqDeg(a);
+  const cost = areaCost(a);
+  const tooLarge = sq > MAX_AREA_SQ_DEG;
+  const shown = !a.hidden;
+  const active = !a.inactive;
+  const blocked = !active && !canActivate;
+  const description = a.description?.trim() ?? "";
+
+  const save = () => {
+    if (draft === null || cancelled.current) return;
+    if (draft.trim() !== description) onSetDescription?.(a.id, draft.trim());
+    setDraft(null);
+  };
+
+  return (
+    <li className="flex flex-col text-[11px]">
+      <div className="flex items-center justify-between gap-1">
+        <span className="flex items-center gap-1.5 min-w-0">
+          {onToggleShown && (
+            <button
+              type="button"
+              aria-label={`Show area ${a.id} on the map`}
+              aria-pressed={shown}
+              onClick={() => onToggleShown(a.id)}
+              title={shown ? "Hide this area and the aircraft found only in it (still polled)" : "Show this area"}
+              className={shown ? "text-slate-300 hover:text-white" : "text-slate-600 hover:text-slate-300"}
+            >
+              <EyeIcon open={shown} />
+            </button>
+          )}
+          {onToggleActive && (
+            <input
+              type="checkbox"
+              aria-label={`Poll area ${a.id}`}
+              checked={active}
+              disabled={blocked}
+              onChange={() => onToggleActive(a.id)}
+              title={
+                blocked
+                  ? `The service polls at most ${MAX_AREAS} areas: deactivate one first`
+                  : active
+                    ? "Polled: costs credits. Uncheck to stop polling it"
+                    : "Not polled. Check to poll it"
+              }
+              className="accent-violet-500 disabled:opacity-40"
+            />
+          )}
+          <span
+            className={`truncate ${
+              !active ? "text-slate-500" : tooLarge ? "text-red-400" : cost > 1 ? "text-amber-400" : "text-slate-400"
+            }`}
+          >
+            {a.id} · {sq.toFixed(1)} sq° ·{" "}
+            {!active
+              ? "not polled"
+              : tooLarge
+                ? "too large, refused"
+                : `${cost} credit${cost === 1 ? "" : "s"}/poll`}
+          </span>
+        </span>
+        <span className="flex items-center">
+          {onTogglePin && (
+            <button
+              type="button"
+              aria-label={`Pin aircraft followed from area ${a.id}`}
+              aria-pressed={a.pin === true}
+              onClick={() => onTogglePin(a.id)}
+              title={
+                a.pin
+                  ? "Pinned: aircraft followed from this area are followed beyond 5 min / 250 NM"
+                  : "Pin: aircraft followed from this area start pinned (followed beyond 5 min / 250 NM)"
+              }
+              className={`px-1 rounded ${a.pin ? "bg-violet-800/60" : "grayscale opacity-60 hover:opacity-100"}`}
+            >
+              📌
+            </button>
+          )}
+          <button
+            type="button"
+            aria-label={`Remove area ${a.id}`}
+            onClick={() => onRemove(a.id)}
+            className="text-slate-500 hover:text-red-400 px-1"
+          >
+            ×
+          </button>
+        </span>
+      </div>
+      {onSetDescription &&
+        (draft !== null ? (
+          <input
+            type="text"
+            autoFocus
+            aria-label={`Description of area ${a.id}`}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={save}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") save();
+              else if (e.key === "Escape") {
+                cancelled.current = true;
+                setDraft(null);
+              }
+            }}
+            placeholder="Add a description"
+            className="ml-5 px-1 py-0.5 rounded bg-slate-800 border border-slate-600 text-[11px] text-slate-200"
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              cancelled.current = false;
+              setDraft(description);
+            }}
+            title="Edit the description"
+            className={`ml-5 text-left truncate ${description ? "text-slate-300" : "text-slate-600 italic hover:text-slate-400"}`}
+          >
+            {description || "Add a description"}
+          </button>
+        ))}
+    </li>
   );
 }

@@ -109,6 +109,7 @@ export function OpenSkyLayer({ data, selectedHexIdents, onSelectTrack, onTrackCo
               <Tooltip sticky>
                 <div style={{ fontSize: 11 }}>
                   <div style={{ fontWeight: 600, color: OPENSKY_COLOR }}>{sym.label}</div>
+                  {sym.description && <div style={{ color: "#e2e8f0", maxWidth: 260, whiteSpace: "normal" }}>{sym.description}</div>}
                   {sym.detail && <div style={{ color: "#94a3b8" }}>{sym.detail}</div>}
                 </div>
               </Tooltip>

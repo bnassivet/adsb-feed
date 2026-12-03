@@ -28,6 +28,11 @@ import {
   areaSymbology,
   serviceAreas,
   watchSignature,
+  polledAreas,
+  shownAreas,
+  canActivateArea,
+  hiddenOnlyByAreas,
+  hiddenAreaIds,
   type ExternalTrack,
   type OpenSkyState,
   type StatesMessage,
@@ -560,6 +565,57 @@ describe("area pins", () => {
       { id: "A2", north: 50, south: 49, east: 2, west: 1 },
     ]);
   });
+
+  it("never sends the description, the eye or the active switch", () => {
+    const desc = { ...A1, description: "Blind sector west", hidden: true, inactive: false };
+    expect(serviceAreas([desc, A2])).toEqual([
+      { id: "A1", north: 48, south: 46, east: 0, west: -3 },
+      { id: "A2", north: 50, south: 49, east: 2, west: 1 },
+    ]);
+  });
+});
+
+describe("area management", () => {
+  const box = (id: string, extra: object = {}) => ({ id, north: 48, south: 46, east: 0, west: -3, ...extra });
+  const A = box("A1");
+  const B = box("A2", { inactive: true });
+  const C = box("A3", { hidden: true });
+
+  it("polls the active areas only, and none while the global switch is off", () => {
+    expect(polledAreas([A, B, C], true).map((a) => a.id)).toEqual(["A1", "A3"]);
+    expect(polledAreas([A, B, C], false)).toEqual([]);
+  });
+
+  it("draws the shown areas only, and none while the global eye is off", () => {
+    expect(shownAreas([A, B, C], true).map((a) => a.id)).toEqual(["A1", "A2"]);
+    expect(shownAreas([A, B, C], false)).toEqual([]);
+  });
+
+  it("counts an area without the flag as active, and caps active areas at four", () => {
+    expect(canActivateArea([A, A, A])).toBe(true);
+    expect(canActivateArea([A, A, A, A])).toBe(false);
+    // Inactive areas are stored, not counted.
+    expect(canActivateArea([A, A, A, B, B, B])).toBe(true);
+  });
+
+  it("lists the hidden area ids: every one while the global eye is off", () => {
+    expect([...hiddenAreaIds([A, B, C], true)]).toEqual(["A3"]);
+    expect([...hiddenAreaIds([A, B, C], false)].sort()).toEqual(["A1", "A2", "A3"]);
+  });
+
+  it("hides an aircraft only when every area that named it is hidden and it is not followed", () => {
+    const track = (matched: { kind: "aircraft" } | { kind: "area"; id: string }) =>
+      ({ matched: [matched] }) as unknown as ExternalTrack;
+    const hidden = new Set(["A3"]);
+    expect(hiddenOnlyByAreas(track({ kind: "area", id: "A3" }), hidden)).toBe(true);
+    expect(hiddenOnlyByAreas(track({ kind: "area", id: "A1" }), hidden)).toBe(false);
+    expect(hiddenOnlyByAreas(track({ kind: "aircraft" }), hidden)).toBe(false);
+    const both = { matched: [{ kind: "area", id: "A3" }, { kind: "area", id: "A1" }] } as unknown as ExternalTrack;
+    expect(hiddenOnlyByAreas(both, hidden)).toBe(false);
+    const followedToo = { matched: [{ kind: "area", id: "A3" }, { kind: "aircraft" }] } as unknown as ExternalTrack;
+    expect(hiddenOnlyByAreas(followedToo, hidden)).toBe(false);
+    expect(hiddenOnlyByAreas({ matched: [] } as unknown as ExternalTrack, hidden)).toBe(false);
+  });
 });
 
 describe("areaSymbology", () => {
@@ -580,6 +636,19 @@ describe("areaSymbology", () => {
     expect(sym.badge).toEqual({ at: [48, -3], text: "📌" });
     expect(sym.label).toBe("OpenSky area A1 · 📌 pinned");
     expect(sym.detail).toMatch(/followed from it start pinned/);
+  });
+
+  it("carries the description on its own tooltip line", () => {
+    expect(areaSymbology({ ...box, description: "Blind sector west" }, "#a78bfa").description).toBe("Blind sector west");
+    expect(areaSymbology(box, "#a78bfa").description).toBeNull();
+    expect(areaSymbology({ ...box, description: "  " }, "#a78bfa").description).toBeNull();
+  });
+
+  it("draws an inactive area dotted and faint, and says it is not polled", () => {
+    const sym = areaSymbology({ ...box, inactive: true, pin: true }, "#a78bfa");
+    expect(sym.pathOptions.dashArray).toBe("1 5");
+    expect(sym.pathOptions.fillOpacity).toBe(0);
+    expect(sym.label).toMatch(/not polled/);
   });
 });
 

@@ -96,11 +96,37 @@ export interface OpenSkyArea {
   /** Desktop only, never sent to the service: an aircraft followed while this
    *  area names it starts pinned (computeWatch `pinned`). */
   pin?: boolean;
+  /** Desktop only: free text shown in the Areas list and the map tooltip. */
+  description?: string;
+  /** Desktop only, absent = shown: the eye is off. Still polled. */
+  hidden?: boolean;
+  /** Desktop only, absent = active: not sent to the service, so no credits. */
+  inactive?: boolean;
 }
 
 /** The areas as the service takes them: geometry and id, no desktop-only field. */
 export function serviceAreas(areas: OpenSkyArea[]): OpenSkyArea[] {
   return areas.map(({ id, north, south, east, west }) => ({ id, north, south, east, west }));
+}
+
+/** The areas sent to the service: the active ones, none while the global switch is off. */
+export function polledAreas(areas: OpenSkyArea[], allActive: boolean): OpenSkyArea[] {
+  return allActive ? areas.filter((a) => !a.inactive) : [];
+}
+
+/** The areas drawn on the map: the shown ones, none while the global eye is off. */
+export function shownAreas(areas: OpenSkyArea[], allShown: boolean): OpenSkyArea[] {
+  return allShown ? areas.filter((a) => !a.hidden) : [];
+}
+
+/** The ids of the hidden areas: every id while the global eye is off. */
+export function hiddenAreaIds(areas: OpenSkyArea[], allShown: boolean): Set<string> {
+  return new Set(areas.filter((a) => !allShown || a.hidden).map((a) => a.id));
+}
+
+/** Whether one more area may be active: the service takes {@link MAX_AREAS}. */
+export function canActivateArea(areas: OpenSkyArea[]): boolean {
+  return areas.filter((a) => !a.inactive).length < MAX_AREAS;
 }
 
 export interface WatchAccepted {
@@ -297,6 +323,17 @@ export function pinningArea(track: ExternalTrack | undefined, areas: OpenSkyArea
   if (!track) return null;
   const named = new Set(track.matched.flatMap((m) => (m.kind === "area" ? [m.id] : [])));
   return areas.find((a) => a.pin && named.has(a.id))?.id ?? null;
+}
+
+/**
+ * Whether an aircraft is on the map only because of areas whose eye is off:
+ * named by at least one area, every one of them hidden, and not followed.
+ * Map only -- the table keeps it.
+ */
+export function hiddenOnlyByAreas(track: ExternalTrack, hidden: Set<string>): boolean {
+  if (hidden.size === 0 || isFollowedMatch(track.matched)) return false;
+  const areas = track.matched.flatMap((m) => (m.kind === "area" ? [m.id] : []));
+  return areas.length > 0 && areas.every((id) => hidden.has(id));
 }
 
 /** Whether a poll named the aircraft because it is followed, not for an area. */
@@ -597,6 +634,8 @@ export interface AreaSymbology {
   label: string;
   /** A second tooltip line, or null. */
   detail: string | null;
+  /** The user's description, or null. */
+  description: string | null;
 }
 
 /**
@@ -605,12 +644,24 @@ export interface AreaSymbology {
  * because following from it costs credits for longer (pinningArea).
  */
 export function areaSymbology(area: OpenSkyArea, color: string): AreaSymbology {
+  const description = area.description?.trim() || null;
+  if (area.inactive) {
+    // Drawn but not polled: it costs nothing, and must not read as watched.
+    return {
+      pathOptions: { color, weight: 1, dashArray: "1 5", fillOpacity: 0 },
+      badge: null,
+      label: `OpenSky area ${area.id} · inactive, not polled`,
+      detail: null,
+      description,
+    };
+  }
   if (!area.pin) {
     return {
       pathOptions: { color, weight: 1.5, dashArray: "6 4", fillOpacity: 0.04 },
       badge: null,
       label: `OpenSky area ${area.id}`,
       detail: null,
+      description,
     };
   }
   return {
@@ -618,6 +669,7 @@ export function areaSymbology(area: OpenSkyArea, color: string): AreaSymbology {
     badge: { at: [area.north, area.west], text: "📌" },
     label: `OpenSky area ${area.id} · 📌 pinned`,
     detail: "Aircraft followed from it start pinned: followed beyond 5 min / 250 NM",
+    description,
   };
 }
 
