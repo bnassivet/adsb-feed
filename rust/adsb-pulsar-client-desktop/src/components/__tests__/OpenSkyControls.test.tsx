@@ -80,7 +80,7 @@ describe("OpenSkyControls", () => {
     expect(screen.getByText(/huge .* too large, refused/)).toHaveClass("text-red-400");
   });
 
-  it("draws and removes areas, up to four", async () => {
+  it("draws and removes areas, any number of them", async () => {
     const onDrawArea = vi.fn();
     const onRemoveArea = vi.fn();
     const area = (id: string) => ({ id, north: 48, south: 46, east: 0, west: -3 });
@@ -91,8 +91,74 @@ describe("OpenSkyControls", () => {
     expect(onDrawArea).toHaveBeenCalled();
     await userEvent.click(screen.getByLabelText("Remove area a1"));
     expect(onRemoveArea).toHaveBeenCalledWith("a1");
+    // The cap is on active areas: a fifth is stored, inactive.
     rerender(<OpenSkyControls {...props({ areas: ["a", "b", "c", "d"].map(area) })} />);
-    expect(screen.getByText("Draw area")).toBeDisabled();
+    expect(screen.getByText("Draw area")).toBeEnabled();
+    expect(screen.getByText("4/4 active")).toBeInTheDocument();
+  });
+
+  describe("area management", () => {
+    const area = (id: string, extra: object = {}) => ({ id, north: 48, south: 46, east: 0, west: -3, ...extra });
+
+    it("shows and hides one area, and all of them", async () => {
+      const onToggleAreaShown = vi.fn();
+      const onToggleAreasShown = vi.fn();
+      const { rerender } = render(
+        <OpenSkyControls {...props({ onToggleAreaShown, onToggleAreasShown, areas: [area("a1"), area("a2", { hidden: true })] })} />,
+      );
+      const one = screen.getByLabelText("Show area a1 on the map");
+      expect(one).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByLabelText("Show area a2 on the map")).toHaveAttribute("aria-pressed", "false");
+      await userEvent.click(one);
+      expect(onToggleAreaShown).toHaveBeenCalledWith("a1");
+      await userEvent.click(screen.getByLabelText("Show all areas on the map"));
+      expect(onToggleAreasShown).toHaveBeenCalled();
+      rerender(<OpenSkyControls {...props({ onToggleAreasShown, areasShown: false, areas: [area("a1")] })} />);
+      expect(screen.getByLabelText("Show all areas on the map")).toHaveAttribute("aria-pressed", "false");
+    });
+
+    it("activates one area, and all of them, never past four active", async () => {
+      const onToggleAreaActive = vi.fn();
+      const onToggleAreasActive = vi.fn();
+      const four = ["a", "b", "c", "d"].map((id) => area(id));
+      render(
+        <OpenSkyControls
+          {...props({ onToggleAreaActive, onToggleAreasActive, areas: [...four, area("e", { inactive: true })] })}
+        />,
+      );
+      expect(screen.getByLabelText("Poll area a")).toBeChecked();
+      const fifth = screen.getByLabelText("Poll area e");
+      expect(fifth).not.toBeChecked();
+      expect(fifth).toBeDisabled();
+      expect(screen.getByText(/e · .*not polled/)).toBeInTheDocument();
+      await userEvent.click(screen.getByLabelText("Poll area a"));
+      expect(onToggleAreaActive).toHaveBeenCalledWith("a");
+      await userEvent.click(screen.getByLabelText("Poll areas"));
+      expect(onToggleAreasActive).toHaveBeenCalled();
+    });
+
+    it("edits a description: Enter saves, Escape cancels, empty clears", async () => {
+      const onSetAreaDescription = vi.fn();
+      const { rerender } = render(<OpenSkyControls {...props({ onSetAreaDescription, areas: [area("a1")] })} />);
+      await userEvent.click(screen.getByText("Add a description"));
+      await userEvent.type(screen.getByLabelText("Description of area a1"), "Blind sector west{Enter}");
+      expect(onSetAreaDescription).toHaveBeenCalledWith("a1", "Blind sector west");
+
+      rerender(
+        <OpenSkyControls {...props({ onSetAreaDescription, areas: [area("a1", { description: "Blind sector west" })] })} />,
+      );
+      await userEvent.click(screen.getByText("Blind sector west"));
+      const input = screen.getByLabelText("Description of area a1");
+      expect(input).toHaveValue("Blind sector west");
+      await userEvent.type(input, " more{Escape}");
+      expect(onSetAreaDescription).toHaveBeenCalledTimes(1);
+      expect(screen.queryByLabelText("Description of area a1")).toBeNull();
+
+      await userEvent.click(screen.getByText("Blind sector west"));
+      await userEvent.clear(screen.getByLabelText("Description of area a1"));
+      await userEvent.keyboard("{Enter}");
+      expect(onSetAreaDescription).toHaveBeenLastCalledWith("a1", "");
+    });
   });
 
   it("pins an area, so aircraft followed from it start pinned", async () => {

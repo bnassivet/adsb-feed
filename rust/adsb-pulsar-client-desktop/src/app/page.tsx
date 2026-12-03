@@ -24,6 +24,11 @@ import {
   isIcao24,
   openSkyFollowStatus,
   pinningArea,
+  polledAreas,
+  shownAreas,
+  hiddenAreaIds,
+  hiddenOnlyByAreas,
+  canActivateArea,
   openSkyMapData,
   openSkyTraceKey,
   openSkyTraceOwners,
@@ -203,6 +208,14 @@ export default function Dashboard() {
   const [openSkyMode, setOpenSkyMode] = useLocalStorage<OpenSkyMode>("adsb-opensky-mode", "gaps");
   // The areas are the client's (the service keeps no list): kept here.
   const [openSkyAreas, setOpenSkyAreas] = useLocalStorage<OpenSkyArea[]>("adsb-opensky-areas", []);
+  // Master switches over the areas' own eye and poll switch: never written
+  // into the areas, so switching one back on restores each area as it was.
+  const [openSkyAreasShown, setOpenSkyAreasShown] = useLocalStorage<boolean>("adsb-opensky-areas-shown", true);
+  const [openSkyAreasActive, setOpenSkyAreasActive] = useLocalStorage<boolean>("adsb-opensky-areas-active", true);
+  const openSkyPolledAreas = useMemo(
+    () => polledAreas(openSkyAreas, openSkyAreasActive),
+    [openSkyAreas, openSkyAreasActive],
+  );
   const openSky = useOpenSky(showOpenSky);
   // Minute-resolution clock for staleness: the snapshot updates hourly, so
   // re-rendering the page every second for this would be wasted work.
@@ -1003,7 +1016,7 @@ export default function Dashboard() {
     external: openSky.external,
     receiver: openSkyReceiver,
     mode: openSkyMode,
-    areas: openSkyAreas,
+    areas: openSkyPolledAreas,
     online: openSky.service.availability !== "offline",
     lastPoll: openSky.lastPoll,
   });
@@ -1043,19 +1056,24 @@ export default function Dashboard() {
     const backfills = new Map<string, OpenSkyTrack>();
     for (const [hex, b] of openSky.backfill) if (b.kind === "done") backfills.set(hex, b.track);
     const selected = new Set([...selectedHexIdents].map(selectionHex));
+    // An aircraft found only in hidden areas leaves the map with them; the
+    // table keeps it, and it is still polled.
+    const hiddenAreas = hiddenAreaIds(openSkyAreas, openSkyAreasShown);
     return {
       // Listed is not drawn: an aircraft OpenSky names without a fresh
       // position has a table row and nothing on the map.
       ...openSkyMapData(
-        drawableExternal(openSkyTracks as ExternalTrack[], openSkyWatch.now),
+        drawableExternal(openSkyTracks as ExternalTrack[], openSkyWatch.now).filter(
+          (t) => !hiddenOnlyByAreas(t, hiddenAreas),
+        ),
         localByHex,
         selected,
-        openSkyAreas,
+        shownAreas(openSkyAreas, openSkyAreasShown),
         backfills,
       ),
       history: openSkyHistoryMap,
     };
-  }, [openSkyActive, openSkyHistoryMap, openSky.backfill, selectedHexIdents, openSkyTracks, openSkyWatch.now, localByHex, openSkyAreas]);
+  }, [openSkyActive, openSkyHistoryMap, openSky.backfill, selectedHexIdents, openSkyTracks, openSkyWatch.now, localByHex, openSkyAreas, openSkyAreasShown]);
   const openSkyMap = useMemo(
     () => (drawnOpenSkyMap ? withoutHiddenTraces(drawnOpenSkyMap, hiddenOpenSkyTraces) : null),
     [drawnOpenSkyMap, hiddenOpenSkyTraces],
@@ -1660,7 +1678,9 @@ export default function Dashboard() {
         let n = prev.length + 1;
         while (prev.some((a) => a.id === `A${n}`)) n++;
         const { north, south, east, west } = result;
-        return [...prev, { id: `A${n}`, north, south, east, west }];
+        // Past the service's cap the new area is stored, not polled.
+        const inactive = canActivateArea(prev) ? {} : { inactive: true };
+        return [...prev, { id: `A${n}`, north, south, east, west, ...inactive }];
       });
       return;
     }
@@ -1674,6 +1694,26 @@ export default function Dashboard() {
 
   const handleToggleOpenSkyAreaPin = useCallback((id: string) => {
     setOpenSkyAreas((prev: OpenSkyArea[]) => prev.map((a) => (a.id === id ? { ...a, pin: !a.pin } : a)));
+  }, [setOpenSkyAreas]);
+
+  const handleToggleOpenSkyAreaShown = useCallback((id: string) => {
+    setOpenSkyAreas((prev: OpenSkyArea[]) => prev.map((a) => (a.id === id ? { ...a, hidden: !a.hidden } : a)));
+  }, [setOpenSkyAreas]);
+
+  const handleToggleOpenSkyAreaActive = useCallback((id: string) => {
+    setOpenSkyAreas((prev: OpenSkyArea[]) => {
+      const area = prev.find((a) => a.id === id);
+      // Activating past the cap is refused here too, not only by the disabled box.
+      if (!area || (area.inactive && !canActivateArea(prev))) return prev;
+      return prev.map((a) => (a.id === id ? { ...a, inactive: !a.inactive } : a));
+    });
+  }, [setOpenSkyAreas]);
+
+  const handleSetOpenSkyAreaDescription = useCallback((id: string, description: string) => {
+    setOpenSkyAreas((prev: OpenSkyArea[]) =>
+      // Undefined, not "", so a cleared area is stored as one never described.
+      prev.map((a) => (a.id === id ? { ...a, description: description || undefined } : a)),
+    );
   }, [setOpenSkyAreas]);
 
   const handleRemoveOpenSkyArea = useCallback((id: string) => {
@@ -1999,6 +2039,13 @@ export default function Dashboard() {
             onDrawArea: handleDrawOpenSkyArea,
             onRemoveArea: handleRemoveOpenSkyArea,
             onToggleAreaPin: handleToggleOpenSkyAreaPin,
+            areasShown: openSkyAreasShown,
+            onToggleAreasShown: () => setOpenSkyAreasShown((prev: boolean) => !prev),
+            areasActive: openSkyAreasActive,
+            onToggleAreasActive: () => setOpenSkyAreasActive((prev: boolean) => !prev),
+            onToggleAreaShown: handleToggleOpenSkyAreaShown,
+            onToggleAreaActive: handleToggleOpenSkyAreaActive,
+            onSetAreaDescription: handleSetOpenSkyAreaDescription,
             watched: openSkyWatch.watched,
             shownCount: openSkyTracks.length,
             service: openSky.service,
