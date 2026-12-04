@@ -29,8 +29,8 @@ use crate::types::RawSbsRecord;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use tokio::sync::{RwLock, broadcast};
-use tokio::time::{Duration, Instant, interval};
+use tokio::sync::{RwLock, broadcast, mpsc};
+use tokio::time::{Duration, Instant, MissedTickBehavior, interval};
 use tracing::warn;
 
 /// Shared DuckDB storage: `Arc<RwLock<Option<StorageHandle>>>`.
@@ -56,6 +56,128 @@ pub struct NoopSink;
 
 impl BatchSink for NoopSink {
     fn on_positions(&self, _batch: &[AircraftPosition]) {}
+}
+
+/// Where flush time goes and what is lost, for load tests and dashboards.
+///
+/// Shared like the other counters: the pipeline and its writer task write it,
+/// a metrics task reads it. Two sides, timed separately since the write left
+/// the receive loop: a *flush* (emit the batch, queue it for the writer) is
+/// what the loop pays; a *write* (DuckDB) is what the writer pays. "last"
+/// values describe the most recent of each; the maxes cover the window since
+/// [`IngestStats::take_window`], so a once-a-second reporter sees the worst
+/// of its second, not just the last one.
+#[derive(Debug, Default)]
+pub struct IngestStats {
+    lines_lagged: AtomicU64,
+    flushes: AtomicU64,
+    last_batch_size: AtomicU64,
+    last_persist_us: AtomicU64,
+    last_raw_persist_us: AtomicU64,
+    last_sink_us: AtomicU64,
+    last_queue_wait_us: AtomicU64,
+    window_max_flush_us: AtomicU64,
+    window_max_persist_us: AtomicU64,
+}
+
+/// A copy of [`IngestStats`], in milliseconds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct IngestStatsSnapshot {
+    /// Lines dropped because the pipeline fell behind its input channel.
+    pub lines_lagged_total: u64,
+    pub flushes_total: u64,
+    /// Aircraft in the last flushed batch.
+    pub last_batch_size: u64,
+    /// Time writing the last batch's positions to DuckDB (writer task).
+    pub last_persist_ms: f64,
+    /// Time writing the last flush's raw lines to DuckDB (writer task).
+    pub last_raw_persist_ms: f64,
+    /// Time handing the last batch to the sink (the desktop's webview emit).
+    pub last_sink_ms: f64,
+    /// Time the last flush waited for room in the writer's queue. Above zero
+    /// only when the writer has fallen a whole queue behind.
+    #[serde(default)]
+    pub last_queue_wait_ms: f64,
+    /// Longest flush (emit + queue wait) since the window was last taken:
+    /// how long the receive loop stopped reading.
+    pub max_flush_ms: f64,
+    /// Longest write (positions + raw) since the window was last taken.
+    #[serde(default)]
+    pub max_persist_ms: f64,
+}
+
+impl IngestStats {
+    /// Lines lost to a lagging receiver.
+    pub fn record_lagged(&self, n: u64) {
+        self.lines_lagged.fetch_add(n, Ordering::Relaxed);
+    }
+
+    /// One non-empty flush, in the receive loop: emitting, then queueing.
+    pub fn record_flush(&self, batch_size: usize, queue_wait: Duration, sink: Duration) {
+        self.flushes.fetch_add(1, Ordering::Relaxed);
+        self.last_batch_size
+            .store(batch_size as u64, Ordering::Relaxed);
+        self.last_sink_us.store(us(sink), Ordering::Relaxed);
+        self.last_queue_wait_us
+            .store(us(queue_wait), Ordering::Relaxed);
+        self.window_max_flush_us
+            .fetch_max(us(queue_wait + sink), Ordering::Relaxed);
+    }
+
+    /// One write, in the writer task.
+    pub fn record_persist(&self, persist: Duration, raw_persist: Duration) {
+        self.last_persist_us.store(us(persist), Ordering::Relaxed);
+        self.last_raw_persist_us
+            .store(us(raw_persist), Ordering::Relaxed);
+        self.window_max_persist_us
+            .fetch_max(us(persist + raw_persist), Ordering::Relaxed);
+    }
+
+    /// Current values, leaving the window alone.
+    pub fn snapshot(&self) -> IngestStatsSnapshot {
+        self.read(
+            self.window_max_flush_us.load(Ordering::Relaxed),
+            self.window_max_persist_us.load(Ordering::Relaxed),
+        )
+    }
+
+    /// Current values, and start a new window for the maxes.
+    pub fn take_window(&self) -> IngestStatsSnapshot {
+        self.read(
+            self.window_max_flush_us.swap(0, Ordering::Relaxed),
+            self.window_max_persist_us.swap(0, Ordering::Relaxed),
+        )
+    }
+
+    fn read(&self, max_flush_us: u64, max_persist_us: u64) -> IngestStatsSnapshot {
+        let ms = |a: &AtomicU64| a.load(Ordering::Relaxed) as f64 / 1000.0;
+        IngestStatsSnapshot {
+            lines_lagged_total: self.lines_lagged.load(Ordering::Relaxed),
+            flushes_total: self.flushes.load(Ordering::Relaxed),
+            last_batch_size: self.last_batch_size.load(Ordering::Relaxed),
+            last_persist_ms: ms(&self.last_persist_us),
+            last_raw_persist_ms: ms(&self.last_raw_persist_us),
+            last_sink_ms: ms(&self.last_sink_us),
+            last_queue_wait_ms: ms(&self.last_queue_wait_us),
+            max_flush_ms: max_flush_us as f64 / 1000.0,
+            max_persist_ms: max_persist_us as f64 / 1000.0,
+        }
+    }
+}
+
+fn us(d: Duration) -> u64 {
+    d.as_micros() as u64
+}
+
+/// Flushes the writer may fall behind before a flush waits for it: 16 s at
+/// the production 500 ms. Deep enough to absorb a checkpoint-sized stall;
+/// bounded, so sustained overload pushes back instead of growing memory.
+const WRITE_QUEUE: usize = 32;
+
+/// What one flush leaves for the writer.
+struct WriteJob {
+    positions: Vec<AircraftPosition>,
+    raw: Vec<RawSbsRecord>,
 }
 
 /// Static configuration for an [`IngestPipeline`].
@@ -99,9 +221,10 @@ pub struct IngestPipeline {
     /// MSG lines that carry a latitude/longitude fix (the position rate).
     positions_parsed: Arc<AtomicU64>,
     last_message_time: Arc<RwLock<Instant>>,
-    /// Whether this pipeline's receiver has been registered yet (attributing
-    /// pipelines only).
-    receiver_registered: AtomicBool,
+    stats: Arc<IngestStats>,
+    /// Tests only: the first write takes this long, like a DuckDB checkpoint.
+    #[cfg(test)]
+    slow_first_write: Option<Duration>,
 }
 
 impl IngestPipeline {
@@ -120,8 +243,28 @@ impl IngestPipeline {
             messages_parsed: Arc::new(AtomicU64::new(0)),
             positions_parsed: Arc::new(AtomicU64::new(0)),
             last_message_time: Arc::new(RwLock::new(Instant::now())),
-            receiver_registered: AtomicBool::new(false),
+            stats: Arc::new(IngestStats::default()),
+            #[cfg(test)]
+            slow_first_write: None,
         }
+    }
+
+    /// Tests only: make the first write take `d`.
+    #[cfg(test)]
+    fn with_slow_first_write(mut self, d: Duration) -> Self {
+        self.slow_first_write = Some(d);
+        self
+    }
+
+    /// Replaces the flush statistics with a caller-owned handle.
+    pub fn with_stats(mut self, stats: Arc<IngestStats>) -> Self {
+        self.stats = stats;
+        self
+    }
+
+    /// Handle to the flush statistics.
+    pub fn stats(&self) -> Arc<IngestStats> {
+        Arc::clone(&self.stats)
     }
 
     /// Replaces the position-recording toggle with a caller-owned handle.
@@ -198,14 +341,38 @@ impl IngestPipeline {
         &self.config
     }
 
-    /// Runs until the message channel closes.
+    /// Runs until the message channel closes, then until everything queued
+    /// has been written.
     ///
     /// Buffers incoming lines by `hex_ident`, keeping the best-known state per
-    /// aircraft, and flushes every `flush_interval`. Each flush persists to
-    /// DuckDB (when the corresponding toggle is on and storage is attached) and
-    /// hands the batch to `sink`.
+    /// aircraft, and flushes every `flush_interval`. Each flush hands the batch
+    /// to `sink`, then queues it for a writer task that persists to DuckDB
+    /// (when the corresponding toggle is on and storage is attached).
+    ///
+    /// The write is NOT awaited here: while this loop waits it reads nothing,
+    /// and the input channel overflows. At 2000 aircraft a 4 s write dropped
+    /// 87% of lines, and even a ~215 ms one still dropped ~9% in the desktop.
     pub async fn run(self, mut rx: broadcast::Receiver<Vec<u8>>, sink: impl BatchSink) {
+        let (jobs, job_rx) = mpsc::channel::<WriteJob>(WRITE_QUEUE);
+        let writer = tokio::spawn(
+            Writer {
+                storage: Arc::clone(&self.storage),
+                config: self.config.clone(),
+                receiver_registered: false,
+                stats: Arc::clone(&self.stats),
+                #[cfg(test)]
+                slow_first_write: self.slow_first_write,
+            }
+            .run(job_rx),
+        );
+
+        // The next flush is always a full interval after the previous one
+        // ENDED (`reset` below). tokio's default, Burst, fires every tick a
+        // slow flush missed the moment it returns -- and Delay still fires one
+        // -- flushing whatever arrived in microseconds: tiny batches that each
+        // pay the persist and emit overhead (L1: median batch of 2 aircraft).
         let mut flush_interval = interval(self.config.flush_interval);
+        flush_interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut buffer: HashMap<String, AircraftPosition> = HashMap::new();
         let mut message_counts: HashMap<String, u64> = HashMap::new();
         let mut raw_buffer: Vec<RawSbsRecord> = Vec::new();
@@ -219,18 +386,25 @@ impl IngestPipeline {
                             self.absorb(&data, &mut buffer, &mut message_counts, &mut raw_buffer);
                         }
                         Err(broadcast::error::RecvError::Lagged(n)) => {
+                            self.stats.record_lagged(n);
                             warn!("Ingest lagged, skipped {} messages", n);
                         }
                         Err(broadcast::error::RecvError::Closed) => {
-                            self.flush(&mut buffer, &mut message_counts, &mut raw_buffer, &sink).await;
+                            self.flush(&mut buffer, &mut message_counts, &mut raw_buffer, &sink, &jobs).await;
                             break;
                         }
                     }
                 }
                 _ = flush_interval.tick() => {
-                    self.flush(&mut buffer, &mut message_counts, &mut raw_buffer, &sink).await;
+                    self.flush(&mut buffer, &mut message_counts, &mut raw_buffer, &sink, &jobs).await;
+                    flush_interval.reset();
                 }
             }
+        }
+        // Closing the queue lets the writer finish what it holds, then stop.
+        drop(jobs);
+        if let Err(e) = writer.await {
+            warn!("Ingest writer task failed: {e}");
         }
     }
 
@@ -279,14 +453,17 @@ impl IngestPipeline {
         }
     }
 
-    /// Drains both buffers: persists, then hands positions to the sink.
+    /// Drains both buffers: hands positions to the sink, then queues what is
+    /// to be recorded for the writer.
     async fn flush(
         &self,
         buffer: &mut HashMap<String, AircraftPosition>,
         message_counts: &mut HashMap<String, u64>,
         raw_buffer: &mut Vec<RawSbsRecord>,
         sink: &impl BatchSink,
+        jobs: &mpsc::Sender<WriteJob>,
     ) {
+        let (mut positions, mut sink_time, mut batch_size) = (Vec::new(), Duration::ZERO, 0);
         if !buffer.is_empty() {
             let mut batch: Vec<AircraftPosition> = buffer.drain().map(|(_, v)| v).collect();
             let tz = &self.config.dump1090_tz;
@@ -301,31 +478,86 @@ impl IngestPipeline {
                         .map(|ts| crate::storage::parse_timestamp_to_ms(ts, tz));
                 }
             }
-            if self.record_positions.load(Ordering::Relaxed) {
-                self.persist_batch(&batch).await;
-            }
+            // The live view first: it no longer waits for the database.
+            let started = Instant::now();
             sink.on_positions(&batch);
+            sink_time = started.elapsed();
+            batch_size = batch.len();
+            if self.record_positions.load(Ordering::Relaxed) {
+                positions = batch;
+            }
         }
 
-        if self.record_raw.load(Ordering::Relaxed) {
-            self.persist_raw_batch(raw_buffer).await;
+        let had_raw = !raw_buffer.is_empty();
+        let raw = if self.record_raw.load(Ordering::Relaxed) {
+            std::mem::take(raw_buffer)
+        } else {
+            raw_buffer.clear();
+            Vec::new()
+        };
+
+        let mut queue_wait = Duration::ZERO;
+        if !positions.is_empty() || !raw.is_empty() {
+            let started = Instant::now();
+            if jobs.send(WriteJob { positions, raw }).await.is_err() {
+                warn!("Ingest writer is gone; a flush was not recorded");
+            }
+            queue_wait = started.elapsed();
         }
-        raw_buffer.clear();
+
+        // Idle ticks are not flushes: counting them would bury the real ones.
+        if batch_size > 0 || had_raw {
+            self.stats.record_flush(batch_size, queue_wait, sink_time);
+        }
+    }
+}
+
+/// Writes queued flushes to DuckDB, off the receive loop, in flush order.
+struct Writer {
+    storage: SharedStorage,
+    config: IngestConfig,
+    /// Whether this pipeline's receiver has been registered yet (attributing
+    /// pipelines only).
+    receiver_registered: bool,
+    stats: Arc<IngestStats>,
+    #[cfg(test)]
+    slow_first_write: Option<Duration>,
+}
+
+impl Writer {
+    async fn run(mut self, mut jobs: mpsc::Receiver<WriteJob>) {
+        while let Some(job) = jobs.recv().await {
+            #[cfg(test)]
+            if let Some(d) = self.slow_first_write.take() {
+                tokio::time::sleep(d).await;
+            }
+            let started = Instant::now();
+            if !job.positions.is_empty() {
+                self.persist_batch(job.positions).await;
+            }
+            let persist = started.elapsed();
+            let started = Instant::now();
+            if !job.raw.is_empty() {
+                self.persist_raw_batch(job.raw).await;
+            }
+            self.stats.record_persist(persist, started.elapsed());
+        }
     }
 
     /// Persists positions to DuckDB. Non-fatal: a failure is logged, and a
     /// released or unavailable store silently drops the batch so the live feed
     /// never stalls on the recorder.
-    async fn persist_batch(&self, batch: &[AircraftPosition]) {
-        let guard = self.storage.read().await;
+    async fn persist_batch(&mut self, batch: Vec<AircraftPosition>) {
+        let storage = Arc::clone(&self.storage);
+        let guard = storage.read().await;
         let Some(ref s) = *guard else { return };
         self.register_receiver_once(s).await;
         let tz = self.config.dump1090_tz.clone();
         let written = if self.config.attribute_source_id {
-            s.insert_batch_for(self.config.source_id.clone(), batch.to_vec(), tz)
+            s.insert_batch_for(self.config.source_id.clone(), batch, tz)
                 .await
         } else {
-            s.insert_batch(batch.to_vec(), tz).await
+            s.insert_batch(batch, tz).await
         };
         if let Err(e) = written {
             warn!("Storage insert failed: {e}");
@@ -333,39 +565,35 @@ impl IngestPipeline {
     }
 
     /// An attributing pipeline records its receiver as known, once.
-    async fn register_receiver_once(&self, s: &StorageHandle) {
-        if !self.config.attribute_source_id
-            || self.receiver_registered.swap(true, Ordering::Relaxed)
-        {
+    async fn register_receiver_once(&mut self, s: &StorageHandle) {
+        if !self.config.attribute_source_id || self.receiver_registered {
             return;
         }
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as i64)
             .unwrap_or(0);
-        if let Err(e) = s
+        match s
             .register_receiver(self.config.source_id.clone(), now_ms)
             .await
         {
-            warn!("Receiver '{}' not registered: {e}", self.config.source_id);
-            self.receiver_registered.store(false, Ordering::Relaxed);
+            Ok(_) => self.receiver_registered = true,
+            Err(e) => warn!("Receiver '{}' not registered: {e}", self.config.source_id),
         }
     }
 
     /// Persists raw SBS-1 records to DuckDB (non-fatal on failure).
-    async fn persist_raw_batch(&self, batch: &[RawSbsRecord]) {
-        if batch.is_empty() {
-            return;
-        }
-        let guard = self.storage.read().await;
+    async fn persist_raw_batch(&mut self, batch: Vec<RawSbsRecord>) {
+        let storage = Arc::clone(&self.storage);
+        let guard = storage.read().await;
         let Some(ref s) = *guard else { return };
         self.register_receiver_once(s).await;
         let tz = self.config.dump1090_tz.clone();
         let written = if self.config.attribute_source_id {
-            s.insert_raw_batch_for(self.config.source_id.clone(), batch.to_vec(), tz)
+            s.insert_raw_batch_for(self.config.source_id.clone(), batch, tz)
                 .await
         } else {
-            s.insert_raw_batch(batch.to_vec(), tz).await
+            s.insert_raw_batch(batch, tz).await
         };
         if let Err(e) = written {
             warn!("Raw storage insert failed: {e}");
@@ -912,6 +1140,173 @@ mod tests {
             *last_seen.read().await > before,
             "watchdog clock must advance on traffic"
         );
+    }
+
+    // --- Flush statistics: what a load test needs to see ---
+
+    /// A sink that takes a known time, to prove where flush time is charged.
+    struct SlowSink(std::time::Duration);
+
+    impl BatchSink for SlowSink {
+        fn on_positions(&self, _batch: &[AircraftPosition]) {
+            std::thread::sleep(self.0);
+        }
+    }
+
+    #[tokio::test]
+    async fn lines_lost_to_a_lagging_receiver_are_counted() {
+        // Until now a lag was only a log line: a load test could not tell a
+        // healthy run from one silently dropping thousands of lines.
+        let (tx, rx) = broadcast::channel(4);
+        let pipeline = test_pipeline(no_storage());
+        let stats = pipeline.stats();
+        for _ in 0..20 {
+            tx.send(SAMPLE_MSG3.as_bytes().to_vec()).unwrap();
+        }
+        drop(tx);
+        pipeline.run(rx, NoopSink).await;
+        assert_eq!(stats.snapshot().lines_lagged_total, 16);
+    }
+
+    #[tokio::test]
+    async fn a_flush_records_its_batch_size_and_where_the_time_went() {
+        let (tx, rx) = broadcast::channel(64);
+        let pipeline = test_pipeline(no_storage());
+        let stats = pipeline.stats();
+        tx.send(SAMPLE_MSG3.as_bytes().to_vec()).unwrap();
+        tx.send(SAMPLE_MSG3.replace("A1B2C3", "D4E5F6").into_bytes())
+            .unwrap();
+        drop(tx);
+        pipeline
+            .run(rx, SlowSink(std::time::Duration::from_millis(15)))
+            .await;
+
+        let s = stats.snapshot();
+        assert_eq!(s.flushes_total, 1);
+        assert_eq!(s.last_batch_size, 2);
+        assert!(s.last_sink_ms >= 15.0, "sink {} ms", s.last_sink_ms);
+        // No storage attached: persisting is a no-op and must not be charged.
+        assert!(s.last_persist_ms < 5.0, "persist {} ms", s.last_persist_ms);
+        assert!(s.max_flush_ms >= s.last_sink_ms);
+    }
+
+    const STALL: std::time::Duration = std::time::Duration::from_millis(120);
+
+    /// Records when each flush reached the sink; the first one stalls.
+    #[derive(Clone, Default)]
+    struct StallOnceSink {
+        at: Arc<std::sync::Mutex<Vec<std::time::Instant>>>,
+    }
+
+    impl BatchSink for StallOnceSink {
+        fn on_positions(&self, _batch: &[AircraftPosition]) {
+            let mut at = self.at.lock().unwrap();
+            at.push(std::time::Instant::now());
+            if at.len() == 1 {
+                drop(at);
+                std::thread::sleep(STALL);
+            }
+        }
+    }
+
+    /// A slow flush must not be followed by a burst of back-to-back flushes.
+    /// With tokio's default (Burst), every tick missed during a 4 s write
+    /// fired at once: L1 saw a median batch of 2 aircraft and 4 flushes per
+    /// 5 s instead of 10 -- each still paying the persist overhead.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_slow_flush_is_followed_by_a_full_interval_not_a_burst() {
+        let (tx, rx) = broadcast::channel(4096);
+        let pipeline = test_pipeline(no_storage()); // 20 ms flush interval
+        let sink = StallOnceSink::default();
+        let at = Arc::clone(&sink.at);
+        // An OS thread, like the socket in the field: lines keep arriving
+        // while the pipeline is stuck in its flush. A runtime task would stall
+        // with it (the blocked worker can hold the timer driver), no line would
+        // queue, and the burst ticks would flush empty buffers unseen.
+        let feeder = std::thread::spawn(move || {
+            for i in 0..200u32 {
+                let line = SAMPLE_MSG3.replace("A1B2C3", &format!("{:06X}", 0xA00000 + (i % 50)));
+                let _ = tx.send(line.into_bytes());
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        });
+        let run = tokio::spawn(pipeline.run(rx, sink));
+        tokio::task::spawn_blocking(move || feeder.join().unwrap())
+            .await
+            .unwrap();
+        run.await.unwrap();
+
+        let at = at.lock().unwrap();
+        assert!(at.len() >= 5, "only {} flushes", at.len());
+        // The next flush must come a full interval (20 ms) after the slow one
+        // ENDED. Burst fires the missed ticks the moment it returns, so a
+        // flush of whatever arrived in those microseconds follows at once.
+        let after_stall = at[1] - at[0] - STALL;
+        assert!(
+            after_stall >= std::time::Duration::from_millis(15),
+            "next flush {after_stall:?} after the slow one ended"
+        );
+        // And no later pair closer than that. The last flush is the one the
+        // closing channel forces, not a tick.
+        let ticks = &at[1..at.len() - 1];
+        let min_gap = ticks.windows(2).map(|w| w[1] - w[0]).min().unwrap();
+        assert!(
+            min_gap >= std::time::Duration::from_millis(15),
+            "flushes {min_gap:?} apart"
+        );
+    }
+
+    /// A slow write must not stop the pipeline reading. It was awaited inside
+    /// the receive loop: a 4 s write at 2000 aircraft dropped 87% of lines,
+    /// and even at ~215 ms the desktop still lost ~9%. A checkpoint-sized
+    /// stall (300 ms here) must now cost no lines at all.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_slow_write_does_not_stall_reading() {
+        let (tx, rx) = broadcast::channel(64);
+        let pipeline =
+            test_pipeline(no_storage()).with_slow_first_write(Duration::from_millis(300));
+        let stats = pipeline.stats();
+        let sink = RecordingSink::default();
+        let seen = sink.clone();
+        let feeder = std::thread::spawn(move || {
+            for i in 0..300u32 {
+                let line = SAMPLE_MSG3.replace("A1B2C3", &format!("{:06X}", 0xB00000 + i));
+                let _ = tx.send(line.into_bytes());
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        });
+        let run = tokio::spawn(pipeline.run(rx, sink));
+        tokio::task::spawn_blocking(move || feeder.join().unwrap())
+            .await
+            .unwrap();
+        run.await.unwrap();
+
+        assert_eq!(stats.snapshot().lines_lagged_total, 0);
+        let aircraft: std::collections::HashSet<String> = seen
+            .batches()
+            .into_iter()
+            .flatten()
+            .map(|p| p.hex_ident)
+            .collect();
+        assert_eq!(aircraft.len(), 300, "every aircraft reached the live view");
+    }
+
+    #[tokio::test]
+    async fn the_window_max_resets_when_taken_but_totals_do_not() {
+        let stats = IngestStats::default();
+        stats.record_flush(3, Duration::from_millis(40), Duration::from_millis(2));
+        stats.record_flush(3, Duration::ZERO, Duration::from_millis(1));
+        stats.record_persist(Duration::from_millis(90), Duration::from_millis(10));
+        stats.record_persist(Duration::from_millis(5), Duration::ZERO);
+        let first = stats.take_window();
+        assert_eq!(first.max_flush_ms, 42.0);
+        assert_eq!(first.max_persist_ms, 100.0);
+        assert_eq!(first.last_persist_ms, 5.0);
+        assert_eq!(first.last_queue_wait_ms, 0.0);
+        assert_eq!(first.flushes_total, 2);
+        let second = stats.take_window();
+        assert_eq!((second.max_flush_ms, second.max_persist_ms), (0.0, 0.0));
+        assert_eq!(second.flushes_total, 2);
     }
 
     #[tokio::test]

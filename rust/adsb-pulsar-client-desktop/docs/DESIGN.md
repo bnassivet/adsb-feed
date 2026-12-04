@@ -7216,3 +7216,50 @@ refresh growth ≤ 13× (O(N log N)); one changed track re-renders one row; sear
 The old table and its page-level sort are kept, test- and bench-only, in
 `src/test/reference/`. Real-browser numbers: `npm run bench:table` (`bench/table.mjs`,
 page `src/bench/TableBench.tsx`), findings in `docs/TABLE_BENCH.md`.
+
+## Load Testing
+
+How to test the desktop under 2000 aircraft, and what it measures: the guide is
+`docs/LOAD_TEST.md` at the repo root (`adsb-feed/`); the plan is
+`docs/plans/2026-12-03-load-scenario-2000-aircraft.md`.
+
+### Why through the real path
+
+The two existing simulators, demo flights and agent scenarios, inject tracks
+straight into React state. That measures rendering and nothing else: no ingest,
+no 500 ms flush, no DuckDB write, no 0.7 MB `adsb:message` payload to parse. A
+load test of the UI has to include them, because at 2000 aircraft they are
+where time goes. So the generator, `rust/adsb-load-sim`, impersonates dump1090,
+and everything downstream is the production code.
+
+### Pieces
+
+| Piece | Where | Role |
+|---|---|---|
+| Generator | `rust/adsb-load-sim` | Seeded fleet, dump1090-like per-type rates, profiles steady/ramp/churn/cluster; logs lines/s and `blocked_ms` with a timestamp every second |
+| Stack | `scripts/stack.sh` `start_mock`, `load-config`; `make *-load` | `mock_kind = "load"` picks the generator; the load stack has ports +10000 and stage `load`; its desktop is forced onto MQTT and opens with the overlay |
+| Flush stats | `IngestStats` in `adsb-data-engine/src/ingest.rs` | Lagged lines (previously a log line only), and per-stage flush time: positions persist, raw persist, sink. Window max reset on each 1 s read |
+| Payload size | `src-tauri/src/emit_payload.rs` | The batch is encoded **once** to a `RawValue`; its length is the size, and Tauri emits it verbatim. Measuring by serializing twice would have doubled the hottest emit's cost |
+| Recorder | `src/lib/perf/perf-recorder.ts` | Frame gaps, batch merge, event-to-paint, `<Profiler>` commits. A module singleton, no-op unless enabled |
+| Overlay | `src/components/PerfOverlay.tsx` | Shows a 5 s window and appends it to `perf.jsonl` via `record_perf_sample` |
+| Report | `scripts/load-report.py`, `make load-report` | Joins generator and perf samples on time; one row per aircraft count; first failing row = knee |
+
+### Decisions
+
+- **Long tasks come from rAF gaps**: WKWebView implements no
+  `PerformanceObserver("longtask")`.
+- **Event-to-paint closes on the first frame after the batch *and* a commit.**
+  React renders a Tauri-listener update in a later task, so the first frame
+  after arrival can still show the old state. Closing on it would under-report.
+- **The overlay reads the track Maps through refs once per window.** A
+  subscription would re-render the overlay on every flush and add to the cost it
+  measures.
+- **The recorder is a module singleton**, not a context: the probes sit in the
+  tracking context, in `page.tsx`'s Profilers and in the overlay, and a context
+  provider would re-render what it measures.
+- **`perf.jsonl` goes to `.run/<stack>/logs/`** through `ADSB_PERF_LOG`, so the
+  report finds it beside the generator's log without knowing the platform's
+  app-data path. Unset, it goes to the stack's app-data dir.
+- **Fixes are out of scope.** The suspects found by reading the code are listed
+  in `docs/LOAD_TEST.md`, to be confirmed by a run and approved one by one.
+

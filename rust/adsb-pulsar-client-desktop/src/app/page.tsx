@@ -1,8 +1,11 @@
 "use client";
-import { useState, useCallback, useMemo, useEffect, useRef } from "react";
+import { Profiler, useState, useCallback, useMemo, useEffect, useRef } from "react";
 import { Map as AircraftMap } from "@/components/Map";
 import { AircraftTable } from "@/components/AircraftTable";
 import { MetricsBar } from "@/components/MetricsBar";
+import { PerfOverlay, PERF_OVERLAY_DEFAULT_ON } from "@/components/PerfOverlay";
+import { onPerfRender } from "@/lib/perf/perf-recorder";
+import { useAircraftTrackingContext } from "@/contexts/AircraftTrackingContext";
 import { ConnectionStatusIndicator } from "@/components/ConnectionStatus";
 import { ResizeHandle } from "@/components/ResizeHandle";
 import { LeftPanel } from "@/components/LeftPanel";
@@ -439,6 +442,9 @@ export default function Dashboard() {
     addAnalysisTracks, removeAnalysisTrack, clearAnalysis,
     trackHistoryHours, includeOpenSkyHistory, setIncludeOpenSkyHistory,
   } = useAircraftTracks(matchingFilters);
+  // The unfiltered Maps, for the perf overlay's gauges (stable identities,
+  // mutated in place; read once per 5 s window).
+  const { tracks: liveTrackMap, history: historyTrackMap } = useAircraftTrackingContext();
   const handleToggleIncludeOpenSkyHistory = useCallback(
     () => setIncludeOpenSkyHistory((v) => !v),
     [setIncludeOpenSkyHistory],
@@ -2182,7 +2188,7 @@ export default function Dashboard() {
                   />
                 </div>
               )}
-              <AircraftMap airspaces={visibleAirspaces} airspaceOpacity={airspaceOpacity} airspaceHoverInfo={airspaceHoverInfo} metars={visibleMetars} metarOpacity={metarOpacity} metarHoverInfo={metarHoverInfo} metarNowMs={weatherClockMs} radar={radarView} radarOpacity={radarOpacity} sea={sea} relief={relief} seamarkItems={seamarkDetails.items} onSeamarkCells={seamarkDescriptions ? setSeamarkCells : undefined} tracks={mapTracks} historyTracks={mapHistory} importedTracks={mapImported} dbHistoryTracks={mapDbHistory} mapTheme={mapTheme} onToggleTheme={handleToggleTheme} trajectoryStyle={trajectoryStyle} showPositions={showPositions} showLabels={showLabels} rangeLineOrigin={receiverLocation} tileCacheOrigin={receiverLocation} rangeLineTargets={selectedRangeLineTargets} showRangeLines={showRangeLines} onToggleRangeLines={handleToggleRangeLines} densityTracks={densityTracks} densityMetric={densityMetric} densityAltitudeMin={densityAltitudeMin} densityAltitudeMax={densityAltitudeMax} densityTooltipMode={densityTooltipMode} showDensity={showDensity} liveColorMode={liveColorMode} historyColorMode={historyColorMode} selectedHexIdents={selectedHexIdents} onSelectTrack={handleSelectTrack} receiverLocation={showReceiver ? receiverLocation : undefined} otherReceivers={showReceiver ? otherReceivers : undefined} simulatedRoutes={visibleRoutes} flightPath={showFlightPath ? selectedFlightPath : null} flightPathShown={showFlightPath} onToggleFlightPath={handleToggleFlightPath} eventsOfInterest={filteredEvents} rejectedPositions={rejectedOnMap} onContextMenu={handleMapContextMenu} mapPickingMode={mapPickingMode} onMapPickComplete={handleMapPickComplete} onMapPickCancel={handleMapPickCancel} onFlyToReady={(fn) => { flyToRef.current = fn; }} weather={mapWeather.snapshot} weatherLevel={weatherLevel} weatherBarbs={showWeatherBarbs} weatherParticles={showWeatherParticles} openSky={openSkyMap} openSkyNowMs={openSkyWatch.now} onTrackContextMenu={handleTrackContextMenu} />
+              <Profiler id="map" onRender={onPerfRender}><AircraftMap airspaces={visibleAirspaces} airspaceOpacity={airspaceOpacity} airspaceHoverInfo={airspaceHoverInfo} metars={visibleMetars} metarOpacity={metarOpacity} metarHoverInfo={metarHoverInfo} metarNowMs={weatherClockMs} radar={radarView} radarOpacity={radarOpacity} sea={sea} relief={relief} seamarkItems={seamarkDetails.items} onSeamarkCells={seamarkDescriptions ? setSeamarkCells : undefined} tracks={mapTracks} historyTracks={mapHistory} importedTracks={mapImported} dbHistoryTracks={mapDbHistory} mapTheme={mapTheme} onToggleTheme={handleToggleTheme} trajectoryStyle={trajectoryStyle} showPositions={showPositions} showLabels={showLabels} rangeLineOrigin={receiverLocation} tileCacheOrigin={receiverLocation} rangeLineTargets={selectedRangeLineTargets} showRangeLines={showRangeLines} onToggleRangeLines={handleToggleRangeLines} densityTracks={densityTracks} densityMetric={densityMetric} densityAltitudeMin={densityAltitudeMin} densityAltitudeMax={densityAltitudeMax} densityTooltipMode={densityTooltipMode} showDensity={showDensity} liveColorMode={liveColorMode} historyColorMode={historyColorMode} selectedHexIdents={selectedHexIdents} onSelectTrack={handleSelectTrack} receiverLocation={showReceiver ? receiverLocation : undefined} otherReceivers={showReceiver ? otherReceivers : undefined} simulatedRoutes={visibleRoutes} flightPath={showFlightPath ? selectedFlightPath : null} flightPathShown={showFlightPath} onToggleFlightPath={handleToggleFlightPath} eventsOfInterest={filteredEvents} rejectedPositions={rejectedOnMap} onContextMenu={handleMapContextMenu} mapPickingMode={mapPickingMode} onMapPickComplete={handleMapPickComplete} onMapPickCancel={handleMapPickCancel} onFlyToReady={(fn) => { flyToRef.current = fn; }} weather={mapWeather.snapshot} weatherLevel={weatherLevel} weatherBarbs={showWeatherBarbs} weatherParticles={showWeatherParticles} openSky={openSkyMap} openSkyNowMs={openSkyWatch.now} onTrackContextMenu={handleTrackContextMenu} /></Profiler>
             </div>
             {selectedTrack && (
               <AircraftDetailsPanel
@@ -2322,6 +2328,7 @@ export default function Dashboard() {
             className="bg-slate-900 overflow-hidden flex-shrink-0"
             style={{ height: tableHeight }}
           >
+            <Profiler id="table" onRender={onPerfRender}>
             <AircraftTable
               tracks={tableTracks}
               historyTracks={tableHistory}
@@ -2339,6 +2346,7 @@ export default function Dashboard() {
               openSkyTraces={openSkyTraceTable}
               onTrackContextMenu={handleTrackContextMenu}
             />
+            </Profiler>
           </div>
         </main>
       </div>
@@ -2364,6 +2372,13 @@ export default function Dashboard() {
         isImporting={isImporting}
         openSky={openSky.service.status}
         openSkyRate={openSky.messageRate}
+      />
+      {/* Load-test readout (docs/LOAD_TEST.md); Ctrl+Alt+P. */}
+      <PerfOverlay
+        liveTracks={liveTrackMap}
+        historyTracks={historyTrackMap}
+        metrics={metrics}
+        defaultOn={PERF_OVERLAY_DEFAULT_ON}
       />
 
       {/* DB History panel — floating mode (portal-like, fixed position) */}

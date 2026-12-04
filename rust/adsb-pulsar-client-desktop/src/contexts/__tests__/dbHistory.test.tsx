@@ -33,7 +33,7 @@ describe("dbHistory track category", () => {
   beforeEach(() => {
     clearMockResponses();
     // Startup auto-load returns empty — tests control dbHistory explicitly
-    mockInvokeResponse("query_bbox", []);
+    mockInvokeResponse("query_bbox_arrow", new ArrayBuffer(0));
   });
 
   it("loadDbHistoryTracks populates dbHistory map and increments version", () => {

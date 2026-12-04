@@ -4,13 +4,14 @@
 //! to the frontend via Tauri events, with throttling to prevent
 //! overwhelming the webview.
 
+use crate::emit_payload::{EmitStats, encode_batch};
 use crate::state::{
     ConnectionStatus, FeedHandle, SharedConnectionStatus, SharedStorage, StatusResponse,
 };
 use crate::weather::{SharedWeather, SharedWeatherService, relay_weather, relay_weather_service};
 use adsb_data_engine::{
-    AircraftPosition, BatchSink, IngestConfig, IngestPipeline, StatusEvent, StatusEventStatus,
-    StatusEventType,
+    AircraftPosition, BatchSink, IngestConfig, IngestPipeline, IngestStats, IngestStatsSnapshot,
+    StatusEvent, StatusEventStatus, StatusEventType,
 };
 use adsb_opensky_server::status::OpenSkyTopics;
 use adsb_pulsar_client::forwarder::NoopForwarder;
@@ -152,6 +153,12 @@ pub fn start_feed(
     let positions_parsed = Arc::new(AtomicU64::new(0));
     let positions_parsed_for_relay = positions_parsed.clone();
     let positions_parsed_for_handle = positions_parsed.clone();
+    // Load-test numbers: where each flush's time goes, lines lost to lag, and
+    // the size of what the webview has to parse. Reported on adsb:metrics.
+    let ingest_stats = Arc::new(IngestStats::default());
+    let ingest_stats_for_relay = Arc::clone(&ingest_stats);
+    let emit_stats = Arc::new(EmitStats::default());
+    let emit_stats_for_relay = Arc::clone(&emit_stats);
 
     // Shared state for last message time (for socket watchdog)
     let last_message_time = Arc::new(RwLock::new(Instant::now()));
@@ -290,6 +297,8 @@ pub fn start_feed(
             positions_parsed_for_relay,
             record_positions,
             record_raw,
+            ingest_stats_for_relay,
+            emit_stats_for_relay,
         )
         .await;
     });
@@ -302,6 +311,8 @@ pub fn start_feed(
             lines_received,
             messages_parsed_for_metrics,
             positions_parsed,
+            ingest_stats,
+            emit_stats,
             alive_rx_metrics,
         )
         .await;
@@ -403,11 +414,18 @@ pub fn start_feed(
 /// [`IngestPipeline`] so the two cannot drift.
 struct EmitSink {
     app: AppHandle,
+    stats: Arc<EmitStats>,
 }
 
 impl BatchSink for EmitSink {
     fn on_positions(&self, batch: &[AircraftPosition]) {
-        let _ = self.app.emit("adsb:message", batch);
+        // Encoded once: the RawValue is both the payload and its measured size.
+        match encode_batch(batch, &self.stats) {
+            Ok(raw) => {
+                let _ = self.app.emit("adsb:message", &*raw);
+            }
+            Err(e) => warn!("adsb:message not encoded: {e}"),
+        }
     }
 }
 
@@ -429,6 +447,8 @@ async fn relay_messages(
     positions_parsed: Arc<AtomicU64>,
     record_positions: Arc<AtomicBool>,
     record_raw: Arc<AtomicBool>,
+    ingest_stats: Arc<IngestStats>,
+    emit_stats: Arc<EmitStats>,
 ) {
     let pipeline = IngestPipeline::new(
         storage,
@@ -444,9 +464,18 @@ async fn relay_messages(
     .with_messages_parsed(messages_parsed)
     .with_positions_parsed(positions_parsed)
     .with_record_positions(record_positions)
-    .with_record_raw(record_raw);
+    .with_record_raw(record_raw)
+    .with_stats(ingest_stats);
 
-    pipeline.run(rx, EmitSink { app }).await;
+    pipeline
+        .run(
+            rx,
+            EmitSink {
+                app,
+                stats: emit_stats,
+            },
+        )
+        .await;
 }
 
 /// Extended metrics snapshot with bridge-level counters.
@@ -463,18 +492,26 @@ pub struct DesktopMetrics {
     pub messages_parsed: u64,
     /// Merged lines carrying a latitude/longitude fix (pre-throttle) — pos/s.
     pub positions_parsed: u64,
+    /// Flush timings and lagged lines from the ingest pipeline (load tests).
+    #[serde(flatten)]
+    pub ingest: IngestStatsSnapshot,
+    /// Bytes of the most recent `adsb:message` payload.
+    pub last_emit_payload_bytes: u64,
 }
 
 /// Emits metrics snapshots to the frontend every second.
 ///
 /// Exits when the client task stops (alive_rx sender dropped) or when
 /// the app handle is no longer valid.
+#[allow(clippy::too_many_arguments)]
 async fn relay_metrics(
     app: AppHandle,
     metrics: Metrics,
     lines_received: Arc<AtomicU64>,
     messages_parsed: Arc<AtomicU64>,
     positions_parsed: Arc<AtomicU64>,
+    ingest_stats: Arc<IngestStats>,
+    emit_stats: Arc<EmitStats>,
     mut alive_rx: tokio::sync::watch::Receiver<bool>,
 ) {
     let mut tick = interval(Duration::from_secs(1));
@@ -487,6 +524,9 @@ async fn relay_metrics(
                     lines_received: lines_received.load(Ordering::Relaxed),
                     messages_parsed: messages_parsed.load(Ordering::Relaxed),
                     positions_parsed: positions_parsed.load(Ordering::Relaxed),
+                    // The window max covers exactly this second's flushes.
+                    ingest: ingest_stats.take_window(),
+                    last_emit_payload_bytes: emit_stats.last_payload_bytes(),
                 };
                 if app.emit("adsb:metrics", &desktop_metrics).is_err() {
                     break;
@@ -632,11 +672,47 @@ mod tests {
             lines_received: 30,
             messages_parsed: 20,
             positions_parsed: 10,
+            ingest: Default::default(),
+            last_emit_payload_bytes: 0,
         };
         let json = serde_json::to_value(&m).unwrap();
         assert_eq!(json["lines_received"], 30);
         assert_eq!(json["messages_parsed"], 20);
         assert_eq!(json["positions_parsed"], 10);
         assert!(json.get("messages_sent").is_some(), "base stays flattened");
+    }
+
+    /// Load-test numbers ride the same 1 s event, flat like the rest, so the
+    /// perf overlay reads them beside the rates.
+    #[test]
+    fn desktop_metrics_carries_flush_stats_and_payload_size() {
+        let m = DesktopMetrics {
+            base: adsb_pulsar_client::Metrics::new().snapshot(),
+            lines_received: 0,
+            messages_parsed: 0,
+            positions_parsed: 0,
+            ingest: adsb_data_engine::ingest::IngestStatsSnapshot {
+                lines_lagged_total: 7,
+                flushes_total: 3,
+                last_batch_size: 2000,
+                last_persist_ms: 120.5,
+                last_raw_persist_ms: 40.0,
+                last_sink_ms: 9.25,
+                last_queue_wait_ms: 0.5,
+                max_flush_ms: 300.0,
+                max_persist_ms: 140.0,
+            },
+            last_emit_payload_bytes: 700_000,
+        };
+        let json = serde_json::to_value(&m).unwrap();
+        assert_eq!(json["lines_lagged_total"], 7);
+        assert_eq!(json["last_batch_size"], 2000);
+        assert_eq!(json["last_persist_ms"], 120.5);
+        assert_eq!(json["last_raw_persist_ms"], 40.0);
+        assert_eq!(json["last_sink_ms"], 9.25);
+        assert_eq!(json["max_flush_ms"], 300.0);
+        assert_eq!(json["max_persist_ms"], 140.0);
+        assert_eq!(json["last_queue_wait_ms"], 0.5);
+        assert_eq!(json["last_emit_payload_bytes"], 700_000);
     }
 }

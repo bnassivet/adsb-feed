@@ -52,7 +52,33 @@ port = 30003
 # true: `make up` starts the bundled mock feed (6 aircraft orbiting the receiver)
 # instead of expecting a real dump1090. Useful with no receiver attached.
 mock = true
+# Which mock, when mock = true:
+#   "basic" -- skills/run-adsb-desktop/mock_dump1090.py, 6 aircraft
+#   "load"  -- rust/adsb-load-sim, the [load] fleet below (`make build` first)
+# `make load-config` creates a separate load stack with this set; see
+# docs/LOAD_TEST.md. Load runs write their own database, never this one.
+mock_kind = "basic"
 
+
+# The load generator, read only when [dump1090] mock_kind = "load". Every key
+# can be overridden for one run from the environment (LOAD_AIRCRAFT=4000 ...),
+# which is how `make up-load LOAD_AIRCRAFT=4000 LOAD_PROFILE=ramp` works.
+[load]
+# Aircraft flying at once (the ramp's final step). ~5.8 SBS lines/s each.
+aircraft = 2000
+# steady | ramp (250, 500, ... doubling every step_secs) | churn (churn_pct of
+# the fleet replaced each minute, so tracks expire into history) | cluster
+# (30% packed in a 10 NM hotspot, the worst case for labels).
+profile = "steady"
+step_secs = 120
+churn_pct = 10.0
+# Same seed, same traffic: runs are comparable.
+seed = 1
+# Area the fleet covers around [receiver], in nautical miles.
+radius_nm = 150.0
+# Multiplies every message rate. 1.0 = what dump1090 reports for a well
+# received aircraft.
+rate_scale = 1.0
 [mqtt]
 host = "localhost"
 port = 1883

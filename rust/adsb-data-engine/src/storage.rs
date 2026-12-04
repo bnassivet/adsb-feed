@@ -33,6 +33,50 @@ mod flight_cache;
 mod opensky;
 pub use opensky::OPENSKY_TRACK_SETTLED_S;
 
+/// SQL and parameters for one summary row per aircraft seen in the window,
+/// most recently seen first. One builder for the rows and the Arrow reads, so
+/// the two cannot drift apart.
+fn aircraft_summary_query(
+    start_ms: Option<i64>,
+    end_ms: Option<i64>,
+) -> (String, Vec<Box<dyn duckdb::ToSql>>) {
+    let mut sql = String::from(
+        "SELECT hex_ident,
+                MAX(callsign) AS callsign,
+                COUNT(*) AS position_count,
+                MIN(timestamp_ms) AS first_seen_ms,
+                MAX(timestamp_ms) AS last_seen_ms,
+                MIN(altitude) AS min_altitude,
+                MAX(altitude) AS max_altitude
+         FROM positions",
+    );
+
+    let mut conditions = Vec::new();
+    if start_ms.is_some() {
+        conditions.push("timestamp_ms >= ?");
+    }
+    if end_ms.is_some() {
+        conditions.push("timestamp_ms <= ?");
+    }
+
+    if !conditions.is_empty() {
+        sql.push_str(" WHERE ");
+        sql.push_str(&conditions.join(" AND "));
+    }
+
+    sql.push_str(" GROUP BY hex_ident ORDER BY last_seen_ms DESC");
+
+    let mut params_vec: Vec<Box<dyn duckdb::ToSql>> = Vec::new();
+    if let Some(start) = start_ms {
+        params_vec.push(Box::new(start));
+    }
+    if let Some(end) = end_ms {
+        params_vec.push(Box::new(end));
+    }
+
+    (sql, params_vec)
+}
+
 /// Write Arrow RecordBatches to an IPC stream, returning the raw bytes.
 fn write_arrow_ipc(batches: impl Iterator<Item = RecordBatch>) -> Result<Vec<u8>, StorageError> {
     let mut buf = Vec::new();
@@ -967,51 +1011,68 @@ impl StorageHandle {
             }
         }
 
-        // Execute INSERTs for new flights
+        // Both steps are set-based. They used to be one statement per aircraft
+        // (~2 ms each in DuckDB): 4.2 s for a 2000-aircraft flush, during
+        // which the ingest loop read nothing and dropped 87% of its lines
+        // (docs/LOAD_TEST.md). Order matters: a hex first seen in this batch
+        // is inserted, then extended by its later positions in the same batch.
+
+        // New flights: one appender, like the positions above.
         if !inserts.is_empty() {
-            let mut insert_stmt = storage.conn.prepare(
-                "INSERT INTO flights (flight_id, hex_ident, flight_num, callsign,
-                                      position_count, first_seen_ms, last_seen_ms,
-                                      min_altitude, max_altitude)
-                 VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?)",
-            )?;
+            let mut appender = storage.conn.appender("flights")?;
             for ins in &inserts {
-                insert_stmt.execute(params![
+                appender.append_row(params![
                     ins.flight_id,
                     ins.hex_ident,
                     ins.flight_num,
                     ins.callsign,
+                    1,
                     ins.timestamp_ms,
                     ins.timestamp_ms,
                     ins.altitude,
                     ins.altitude,
                 ])?;
             }
+            appender.flush()?;
         }
 
-        // Execute aggregated UPDATEs — one per flight_id instead of one per position
+        // Extended flights: stage the per-flight aggregates in a temp table,
+        // then apply them all with one UPDATE ... FROM.
         if !updates.is_empty() {
-            let mut update_stmt = storage.conn.prepare(
-                "UPDATE flights SET
-                    last_seen_ms = GREATEST(last_seen_ms, ?),
-                    position_count = position_count + ?,
-                    callsign = COALESCE(?, callsign),
-                    min_altitude = LEAST(COALESCE(min_altitude, ?), COALESCE(?, min_altitude)),
-                    max_altitude = GREATEST(COALESCE(max_altitude, ?), COALESCE(?, max_altitude))
-                 WHERE flight_id = ?",
+            storage.conn.execute_batch(
+                "CREATE TEMP TABLE IF NOT EXISTS flight_update_stage (
+                    flight_id VARCHAR, max_ts BIGINT, cnt INTEGER, callsign VARCHAR,
+                    min_alt DOUBLE, max_alt DOUBLE
+                 );
+                 DELETE FROM flight_update_stage;",
             )?;
-            for upd in updates.values() {
-                update_stmt.execute(params![
-                    upd.max_timestamp_ms,
-                    upd.position_count,
-                    upd.last_callsign,
-                    upd.min_altitude,
-                    upd.min_altitude,
-                    upd.max_altitude,
-                    upd.max_altitude,
-                    upd.flight_id,
-                ])?;
+            {
+                let mut appender = storage.conn.appender("flight_update_stage")?;
+                for upd in updates.values() {
+                    appender.append_row(params![
+                        upd.flight_id,
+                        upd.max_timestamp_ms,
+                        upd.position_count,
+                        upd.last_callsign,
+                        upd.min_altitude,
+                        upd.max_altitude,
+                    ])?;
+                }
+                appender.flush()?;
             }
+            storage.conn.execute_batch(
+                "UPDATE flights SET
+                    last_seen_ms = GREATEST(flights.last_seen_ms, s.max_ts),
+                    position_count = flights.position_count + s.cnt,
+                    callsign = COALESCE(s.callsign, flights.callsign),
+                    min_altitude = LEAST(COALESCE(flights.min_altitude, s.min_alt),
+                                         COALESCE(s.min_alt, flights.min_altitude)),
+                    max_altitude = GREATEST(COALESCE(flights.max_altitude, s.max_alt),
+                                            COALESCE(s.max_alt, flights.max_altitude))
+                 FROM flight_update_stage s
+                 WHERE flights.flight_id = s.flight_id;
+                 DELETE FROM flight_update_stage;",
+            )?;
         }
 
         Ok(())
@@ -1371,42 +1432,8 @@ impl StorageHandle {
             .lock()
             .map_err(|e| StorageError::Query(format!("Lock poisoned: {e}")))?;
 
-        let mut sql = String::from(
-            "SELECT hex_ident,
-                    MAX(callsign) AS callsign,
-                    COUNT(*) AS position_count,
-                    MIN(timestamp_ms) AS first_seen_ms,
-                    MAX(timestamp_ms) AS last_seen_ms,
-                    MIN(altitude) AS min_altitude,
-                    MAX(altitude) AS max_altitude
-             FROM positions",
-        );
-
-        let mut conditions = Vec::new();
-        if start_ms.is_some() {
-            conditions.push("timestamp_ms >= ?");
-        }
-        if end_ms.is_some() {
-            conditions.push("timestamp_ms <= ?");
-        }
-
-        if !conditions.is_empty() {
-            sql.push_str(" WHERE ");
-            sql.push_str(&conditions.join(" AND "));
-        }
-
-        sql.push_str(" GROUP BY hex_ident ORDER BY last_seen_ms DESC");
-
+        let (sql, params_vec) = aircraft_summary_query(start_ms, end_ms);
         let mut stmt = storage.conn.prepare(&sql)?;
-
-        let mut params_vec: Vec<Box<dyn duckdb::ToSql>> = Vec::new();
-        if let Some(start) = start_ms {
-            params_vec.push(Box::new(start));
-        }
-        if let Some(end) = end_ms {
-            params_vec.push(Box::new(end));
-        }
-
         let params_refs: Vec<&dyn duckdb::ToSql> = params_vec.iter().map(|p| p.as_ref()).collect();
 
         let rows = stmt
@@ -1424,6 +1451,24 @@ impl StorageHandle {
             .collect::<Result<Vec<_>, _>>()?;
 
         Ok(rows)
+    }
+
+    /// [`Self::get_aircraft_summary_sync`] as Arrow IPC bytes, columns named
+    /// like [`AircraftSummary`]'s fields. Empty when no aircraft matches.
+    pub fn get_aircraft_summary_arrow_sync(
+        &self,
+        start_ms: Option<i64>,
+        end_ms: Option<i64>,
+    ) -> Result<Vec<u8>, StorageError> {
+        let storage = self
+            .inner
+            .lock()
+            .map_err(|e| StorageError::Query(format!("Lock poisoned: {e}")))?;
+        let (sql, params_vec) = aircraft_summary_query(start_ms, end_ms);
+        let mut stmt = storage.conn.prepare(&sql)?;
+        let params_refs: Vec<&dyn duckdb::ToSql> = params_vec.iter().map(|p| p.as_ref()).collect();
+        let arrow_result = stmt.query_arrow(params_refs.as_slice())?;
+        write_arrow_ipc(arrow_result)
     }
 
     /// Get flight-segmented summaries (synchronous).
@@ -3643,6 +3688,20 @@ impl StorageHandle {
             .map_err(|e| StorageError::Query(format!("Task join error: {e}")))?
     }
 
+    /// Get the aircraft summary as Arrow IPC (async via spawn_blocking).
+    pub async fn get_aircraft_summary_arrow(
+        &self,
+        start_ms: Option<i64>,
+        end_ms: Option<i64>,
+    ) -> Result<Vec<u8>, StorageError> {
+        let handle = self.clone();
+        tokio::task::spawn_blocking(move || {
+            handle.get_aircraft_summary_arrow_sync(start_ms, end_ms)
+        })
+        .await
+        .map_err(|e| StorageError::Query(format!("Task join error: {e}")))?
+    }
+
     /// Get flight-segmented summaries (async via spawn_blocking).
     pub async fn get_flight_summary(
         &self,
@@ -5202,6 +5261,79 @@ mod tests {
         let batches: Vec<_> = reader.collect::<Result<Vec<_>, _>>().unwrap();
         let total_rows: usize = batches.iter().map(|b| b.num_rows()).sum();
         assert!(total_rows >= 2); // At least 2 flights (A1B2C3 + D4E5F6)
+    }
+
+    #[test]
+    fn test_aircraft_summary_arrow_matches_the_rows_query() {
+        use arrow::array::{Array, Int64Array, StringArray};
+        use arrow::ipc::reader::StreamReader;
+
+        let handle = StorageHandle::open(test_config()).unwrap();
+        let pos1 = sample_position("A1B2C3", Some(45.5), Some(-73.5), "2024/01/15 10:00:00.000");
+        let pos2 = sample_position("A1B2C3", Some(45.6), Some(-73.4), "2024/01/15 10:30:00.000");
+        let pos3 = sample_position("D4E5F6", Some(40.7), Some(-74.0), "2024/01/15 11:00:00.000");
+        handle
+            .insert_batch_sync(&[pos1, pos2, pos3], "UTC")
+            .unwrap();
+        let start = Some(1_705_312_800_000); // 2024-01-15 10:00 UTC
+        let end = Some(1_705_316_400_000); // 11:00
+
+        let bytes = handle.get_aircraft_summary_arrow_sync(start, end).unwrap();
+        let reader = StreamReader::try_new(std::io::Cursor::new(&bytes), None).unwrap();
+        let columns: Vec<String> = reader
+            .schema()
+            .fields()
+            .iter()
+            .map(|f| f.name().clone())
+            .collect();
+        // The same names as AircraftSummary, so the frontend decodes either.
+        assert_eq!(
+            columns,
+            [
+                "hex_ident",
+                "callsign",
+                "position_count",
+                "first_seen_ms",
+                "last_seen_ms",
+                "min_altitude",
+                "max_altitude",
+            ]
+        );
+        let mut got = Vec::new();
+        for batch in reader {
+            let batch = batch.unwrap();
+            let hex = batch
+                .column(0)
+                .as_any()
+                .downcast_ref::<StringArray>()
+                .unwrap();
+            let count = batch
+                .column(2)
+                .as_any()
+                .downcast_ref::<Int64Array>()
+                .unwrap();
+            let last = batch
+                .column(4)
+                .as_any()
+                .downcast_ref::<Int64Array>()
+                .unwrap();
+            for i in 0..batch.num_rows() {
+                got.push((
+                    hex.value(i).to_string(),
+                    count.value(i) as u64,
+                    last.value(i),
+                ));
+            }
+        }
+
+        let want: Vec<(String, u64, i64)> = handle
+            .get_aircraft_summary_sync(start, end)
+            .unwrap()
+            .into_iter()
+            .map(|s| (s.hex_ident, s.position_count, s.last_seen_ms))
+            .collect();
+        assert_eq!(want.len(), 2);
+        assert_eq!(got, want);
     }
 
     #[test]
@@ -8269,6 +8401,139 @@ mod tests {
         // still pass. 2024-01-15 10:00:00Z .. 10:00:04Z.
         assert_eq!(flights[0].first_seen_ms, 1_705_312_800_000);
         assert_eq!(flights[0].last_seen_ms, 1_705_312_804_000);
+    }
+
+    // --- Flights at load: 2000 aircraft per flush (docs/LOAD_TEST.md) ---
+
+    /// One position per aircraft, `n` aircraft, at `second` past 10:00:00Z.
+    fn fleet_batch(
+        n: usize,
+        second: u32,
+        alt: impl Fn(usize) -> Option<f64>,
+        callsign: bool,
+    ) -> Vec<AircraftPosition> {
+        (0..n)
+            .map(|i| AircraftPosition {
+                hex_ident: format!("F{i:05X}"),
+                callsign: callsign.then(|| format!("LD{i:04}")),
+                altitude: alt(i),
+                latitude: Some(46.0 + i as f64 * 1e-4),
+                longitude: Some(-2.0),
+                ground_speed: None,
+                track: None,
+                vertical_rate: None,
+                squawk: None,
+                is_on_ground: None,
+                timestamp: format!("2024/01/15 10:00:{second:02}.000"),
+                message_count: 0,
+                position_timestamp: None,
+                position_time_ms: None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn test_flights_stay_exact_when_2000_aircraft_update_in_one_flush() {
+        let handle = StorageHandle::open(test_config()).unwrap();
+        // Flush 1 creates 2000 flights; even aircraft have no altitude yet.
+        handle
+            .insert_batch_sync(
+                &fleet_batch(2000, 0, |i| (i % 2 == 1).then_some(10_000.0), true),
+                "UTC",
+            )
+            .unwrap();
+        // Flush 2 extends all of them: no callsign this time (must be kept),
+        // and an altitude for everyone (fills the even ones' NULLs).
+        handle
+            .insert_batch_sync(
+                &fleet_batch(2000, 1, |i| Some(5_000.0 + i as f64), false),
+                "UTC",
+            )
+            .unwrap();
+
+        let flights = handle
+            .get_flight_summary_sync(&FlightSummaryQuery {
+                start_ms: None,
+                end_ms: None,
+            })
+            .unwrap();
+        assert_eq!(flights.len(), 2000);
+        let by_hex: HashMap<&str, &FlightSummary> =
+            flights.iter().map(|f| (f.hex_ident.as_str(), f)).collect();
+        for (i, hex) in [(0usize, "F00000"), (1, "F00001"), (1999, "F007CF")] {
+            let f = by_hex[hex];
+            assert_eq!(f.position_count, 2, "{hex}");
+            assert_eq!(
+                f.callsign.as_deref(),
+                Some(format!("LD{i:04}").as_str()),
+                "{hex}"
+            );
+            assert_eq!(f.first_seen_ms, 1_705_312_800_000, "{hex}");
+            assert_eq!(f.last_seen_ms, 1_705_312_801_000, "{hex}");
+            let second = 5_000.0 + i as f64;
+            let (lo, hi) = if i % 2 == 1 {
+                (second.min(10_000.0), 10_000.0)
+            } else {
+                (second, second)
+            };
+            assert_eq!(
+                (f.min_altitude, f.max_altitude),
+                (Some(lo), Some(hi)),
+                "{hex}"
+            );
+        }
+    }
+
+    /// Wall time of the second (updating) flush for an `n`-aircraft fleet.
+    fn update_flush_time(n: usize) -> std::time::Duration {
+        let handle = StorageHandle::open(test_config()).unwrap();
+        handle
+            .insert_batch_sync(&fleet_batch(n, 0, |_| Some(1.0), true), "UTC")
+            .unwrap();
+        let batch = fleet_batch(n, 1, |_| Some(2.0), true);
+        let started = std::time::Instant::now();
+        handle.insert_batch_sync(&batch, "UTC").unwrap();
+        started.elapsed()
+    }
+
+    /// The flights bookkeeping must cost about the same per flush whatever the
+    /// fleet size. It was one UPDATE per aircraft: ~2 ms each, 4.2 s for 2000,
+    /// in a loop that stops reading while it writes -- 87% of lines lost at
+    /// 2000 aircraft. A ratio, not a budget: CI machines differ, ratios don't.
+    #[test]
+    fn test_flight_updates_do_not_scale_with_aircraft_per_flush() {
+        let best = |n| (0..3).map(|_| update_flush_time(n)).min().unwrap();
+        let (small, large) = (best(20), best(2000));
+        let ratio = large.as_secs_f64() / small.as_secs_f64();
+        eprintln!("update flush: 20 aircraft {small:?}, 2000 aircraft {large:?} ({ratio:.1}x)");
+        // 100x the aircraft. Per-row SQL measured ~90x; set-based ~12x in a
+        // debug build (the positions appender is honestly linear), ~7x release.
+        // 30 sits well clear of both, so this neither flakes nor lets per-row back.
+        assert!(
+            ratio < 30.0,
+            "2000 aircraft took {ratio:.1}x 20 aircraft ({large:?} vs {small:?})"
+        );
+    }
+
+    /// Same for the flush that creates them: 2000 new flights at start-up
+    /// were 2000 single-row INSERTs.
+    #[test]
+    fn test_new_flights_do_not_scale_with_aircraft_per_flush() {
+        let first_flush = |n| {
+            let handle = StorageHandle::open(test_config()).unwrap();
+            let batch = fleet_batch(n, 0, |_| Some(1.0), true);
+            let started = std::time::Instant::now();
+            handle.insert_batch_sync(&batch, "UTC").unwrap();
+            started.elapsed()
+        };
+        let best = |n| (0..3).map(|_| first_flush(n)).min().unwrap();
+        let (small, large) = (best(20), best(2000));
+        let ratio = large.as_secs_f64() / small.as_secs_f64();
+        eprintln!("first flush: 20 aircraft {small:?}, 2000 aircraft {large:?} ({ratio:.1}x)");
+        assert!(
+            ratio < 30.0,
+            "2000 new flights took {ratio:.1}x 20 ({large:?} vs {small:?})"
+        );
     }
 
     // --- Flights metric in time distribution ---

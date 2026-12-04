@@ -305,6 +305,10 @@ desktop_target_dir() {
 desktop_frontend_env() {
   [ "$(cfg desktop copilotkit_inspector true)" = "false" ] && \
     echo "NEXT_PUBLIC_COPILOTKIT_DISABLE_INSPECTOR=true"
+  # A load stack opens with the perf overlay on (Ctrl+Alt+P still toggles it,
+  # and a stored choice wins), so a run records perf.jsonl without a click.
+  [ "$(cfg dump1090 mock_kind basic)" = "load" ] && \
+    echo "NEXT_PUBLIC_ADSB_PERF_OVERLAY=on"
   return 0
 }
 
@@ -314,6 +318,9 @@ desktop_frontend_env() {
 desktop_backend_env() {
   [ "$(cfg desktop radar_cleanup_on_start true)" = "false" ] && \
     echo "ADSB_RADAR_CLEANUP_ON_START=false"
+  # The perf overlay's samples, beside this stack's other logs, where
+  # `make load-report` reads them. Written only while the overlay is on.
+  echo "ADSB_PERF_LOG=$LOGS/perf.jsonl"
   return 0
 }
 
@@ -439,6 +446,10 @@ opensky_has_credentials() {
 # Not ADSB_SOURCE_KIND: exporting it would override Settings -> Feed Source on
 # every launch and make that toggle look dead. `client` adds it explicitly.
 desktop_live_env() {
+  # ...except on a load stack. There the point is the whole path, and a fresh
+  # store's socket default (:30003) would be the DEV mock: a load test showing
+  # six aircraft. Nobody flips Feed Source by hand on a load run.
+  [ "$(cfg dump1090 mock_kind basic)" = "load" ] && echo "ADSB_SOURCE_KIND=mqtt"
   echo "ADSB_MQTT_BROKER=$(cfg mqtt host localhost)"
   echo "ADSB_MQTT_PORT=$(cfg mqtt port 1883)"
   echo "ADSB_MQTT_TOPIC=$(cfg mqtt topic adsb/sbs/raw)"
@@ -457,6 +468,42 @@ desktop_live_env() {
   echo "ADSB_OPENSKY_API_URL=http://$(cfg mqtt host localhost):$(cfg opensky http_port 8791)"
   # An embedded desktop records OpenSky too; only "off" is worth exporting.
   [ "$(cfg opensky record true)" != "false" ] || echo "ADSB_OPENSKY_RECORD=false"
+}
+
+# The stand-in receiver for [dump1090] mock = true. It must listen where THIS
+# stack's feed will look and fly around this stack's receiver -- both from its
+# own config. `mock_kind` picks the 6-aircraft Python mock or the load
+# generator; LOAD_* already in the environment win over [load], so one run can
+# change the fleet without editing the file.
+start_mock() {
+  local kind; kind="$(cfg dump1090 mock_kind basic)"
+  set -- \
+    "MOCK_PORT=$(cfg dump1090 port 30003)" \
+    "MOCK_HOST=$(cfg dump1090 host 127.0.0.1)" \
+    "MOCK_RX_LAT=$(cfg receiver latitude 46.717915)" \
+    "MOCK_RX_LON=$(cfg receiver longitude -2.33716964)"
+  case "$kind" in
+    basic) start mock env "$@" python3 "$MOCK" ;;
+    load)
+      if [ ! -x "$BIN/adsb-load-sim" ]; then
+        echo "  adsb-load-sim is not built ($BIN/adsb-load-sim). Run: make build" >&2
+        return 1
+      fi
+      start mock env "$@" \
+        "LOAD_AIRCRAFT=${LOAD_AIRCRAFT:-$(cfg load aircraft 2000)}" \
+        "LOAD_PROFILE=${LOAD_PROFILE:-$(cfg load profile steady)}" \
+        "LOAD_STEP_SECS=${LOAD_STEP_SECS:-$(cfg load step_secs 120)}" \
+        "LOAD_CHURN_PCT=${LOAD_CHURN_PCT:-$(cfg load churn_pct 10.0)}" \
+        "LOAD_SEED=${LOAD_SEED:-$(cfg load seed 1)}" \
+        "LOAD_RADIUS_NM=${LOAD_RADIUS_NM:-$(cfg load radius_nm 150.0)}" \
+        "LOAD_RATE_SCALE=${LOAD_RATE_SCALE:-$(cfg load rate_scale 1.0)}" \
+        "$BIN/adsb-load-sim"
+      ;;
+    *)
+      echo "  error: [dump1090] mock_kind = \"$kind\"; expected \"basic\" or \"load\"" >&2
+      return 1
+      ;;
+  esac
 }
 
 # ---------------------------------------------------------------------------
@@ -536,6 +583,66 @@ PY
 
 render) require_config; render ;;
 
+mock)
+  # The mock receiver alone: `make restart-load` after editing [load].
+  require_config
+  if [ "$(cfg dump1090 mock true)" != "true" ]; then
+    echo "[dump1090] mock is false in $(basename "$STACK"): this stack reads a real dump1090." >&2
+    exit 1
+  fi
+  echo "Mock receiver:"
+  start_mock || exit 1
+  ;;
+
+stop-mock) stop mock ;;
+
+load-config)
+  # A stack for load tests: config from the template, then everything a load
+  # run must not share with dev moved out of the way -- ports (+10000), the
+  # stage in topic and receiver id, and the optional services off so they
+  # neither compete for CPU nor spend API quota on 2000 fake aircraft.
+  if [ -f "$STACK" ]; then
+    echo "$(basename "$STACK") already exists -- leaving it alone."
+    exit 0
+  fi
+  bash "$0" config >/dev/null || exit 1
+  python3 - "$STACK" "$TEMPLATE" <<'PY'
+import re, sys, tomllib
+path, template = sys.argv[1:3]
+tpl = tomllib.load(open(template, "rb"))
+text = open(path, encoding="utf-8").read()
+
+def put(section, key, literal):
+    global text
+    m = re.search(rf"(?m)^\[{re.escape(section)}\]\n", text)
+    assert m, f"no [{section}] in {path}"
+    end = text.find("\n[", m.end())
+    end = len(text) if end < 0 else end + 1
+    body = text[m.end():end]
+    body, n = re.subn(rf"(?m)^{re.escape(key)}\s*=.*$", f"{key} = {literal}", body, count=1)
+    if n == 0:
+        body = body.rstrip("\n") + f"\n{key} = {literal}\n\n"
+    text = text[:m.end()] + body + text[end:]
+
+for section, key in [("dump1090", "port"), ("mqtt", "port"), ("storage", "http_port"),
+                     ("metrics", "feed_port"), ("desktop", "dev_port"), ("desktop", "tool_port"),
+                     ("agents", "agent_port"), ("agents", "sim_agent_port"),
+                     ("weather", "http_port"), ("opensky", "http_port")]:
+    put(section, key, str(tpl[section][key] + 10000))
+
+rid = tpl["receiver"]["id"]
+put("receiver", "id", '"%s-load"' % (rid[: -len("-dev")] if rid.endswith("-dev") else rid))
+put("mqtt", "topic", '"adsb/load/sbs/raw"')
+put("dump1090", "mock", "true")
+put("dump1090", "mock_kind", '"load"')
+for section in ("weather", "opensky", "pulsar", "agents"):
+    put(section, "enabled", "false")
+open(path, "w", encoding="utf-8").write(text)
+PY
+  echo "Created $(basename "$STACK") for load tests (ports +10000, stage 'load', mock_kind = \"load\")."
+  echo "Next: make build && make up-load    -- see docs/LOAD_TEST.md"
+  ;;
+
 receiver)
   # Read or edit receivers' location history through this stack's recorder
   # config. Works while the recorder runs: it goes through the Quack share.
@@ -571,7 +678,7 @@ doctor)
     remote_uri="$(cfg remote uri "")"
     stage="${id##*-}"
     case "$stage" in
-      dev|prod|staging|test)
+      dev|prod|staging|test|load)
         if [ "${topic#*/}" = "$topic" ] || [ "${topic#*"$stage"}" = "$topic" ]; then
           echo "  WARN    receiver.id is '$id' but mqtt.topic is '$topic' --"
           echo "          the stage should appear in both: adsb/$stage/sbs/raw"
@@ -662,7 +769,7 @@ doctor)
       echo "  ok      topic derived from mqtt.topic ($(cfg mqtt topic ""))"
     else
       case "$wstage" in
-        dev|prod|staging|test)
+        dev|prod|staging|test|load)
           if [ "${wtopic#*"$wstage"}" = "$wtopic" ]; then
             echo "  WARN    weather.topic '$wtopic' does not carry the stage '$wstage' --"
             echo "          a dev service could publish into a prod desktop"
@@ -785,14 +892,7 @@ up)
 
   if [ "$(cfg dump1090 mock true)" = "true" ]; then
     echo "Mock receiver:"
-    # The mock must listen where THIS stack's feed will look, and orbit this
-    # stack's receiver -- both come from its own config.
-    start mock env \
-      "MOCK_PORT=$(cfg dump1090 port 30003)" \
-      "MOCK_HOST=$(cfg dump1090 host 127.0.0.1)" \
-      "MOCK_RX_LAT=$(cfg receiver latitude 46.717915)" \
-      "MOCK_RX_LON=$(cfg receiver longitude -2.33716964)" \
-      python3 "$MOCK"
+    start_mock || exit 1
     sleep 1
   fi
 

@@ -7,7 +7,7 @@
  */
 import { tableFromIPC } from "apache-arrow";
 import { ColumnarPositions } from "./types";
-import type { AircraftTrack, FlightSummary, PositionRecord, RawSbsRecord } from "./types";
+import type { AircraftSummary, AircraftTrack, FlightSummary, OpenSkyStateRow, PositionRecord, RawSbsRecord } from "./types";
 
 /**
  * Parse Arrow IPC bytes into AircraftTrack[], one per flight_id.
@@ -186,6 +186,97 @@ export function arrowToFlightSummaries(bytes: ArrayBuffer): FlightSummary[] {
       last_seen_ms: Number(lsArr[i]),
       min_altitude: Number.isNaN(minAlt) ? null : minAlt,
       max_altitude: Number.isNaN(maxAlt) ? null : maxAlt,
+    });
+  }
+  return results;
+}
+
+/** A nullable float column's value, `null` where the patched array holds NaN. */
+function orNull(value: number): number | null {
+  return Number.isNaN(value) ? null : value;
+}
+
+/** Parse Arrow IPC bytes into AircraftSummary[] (`get_aircraft_summary_arrow`). */
+export function arrowToAircraftSummaries(bytes: ArrayBuffer): AircraftSummary[] {
+  if (bytes.byteLength === 0) return [];
+
+  const table = tableFromIPC(new Uint8Array(bytes));
+  const numRows = table.numRows;
+  if (numRows === 0) return [];
+
+  const hexCol = table.getChild("hex_ident")!;
+  const csCol = table.getChild("callsign")!;
+  const pcArr = table.getChild("position_count")!.toArray(); // BigInt64Array
+  const fsArr = table.getChild("first_seen_ms")!.toArray(); // BigInt64Array
+  const lsArr = table.getChild("last_seen_ms")!.toArray(); // BigInt64Array
+  const minAltCol = table.getChild("min_altitude")!;
+  const maxAltCol = table.getChild("max_altitude")!;
+  const minAltArr = minAltCol.toArray() as Float64Array;
+  const maxAltArr = maxAltCol.toArray() as Float64Array;
+  patchNullsToNaN(minAltCol, minAltArr);
+  patchNullsToNaN(maxAltCol, maxAltArr);
+
+  const results: AircraftSummary[] = [];
+  for (let i = 0; i < numRows; i++) {
+    results.push({
+      hex_ident: hexCol.get(i) as string,
+      callsign: csCol.get(i) as string | null,
+      position_count: Number(pcArr[i]),
+      first_seen_ms: Number(fsArr[i]),
+      last_seen_ms: Number(lsArr[i]),
+      min_altitude: orNull(minAltArr[i]),
+      max_altitude: orNull(maxAltArr[i]),
+    });
+  }
+  return results;
+}
+
+/** Parse Arrow IPC bytes into OpenSkyStateRow[] (`query_opensky_history_arrow`). */
+export function arrowToOpenSkyStateRows(bytes: ArrayBuffer): OpenSkyStateRow[] {
+  if (bytes.byteLength === 0) return [];
+
+  const table = tableFromIPC(new Uint8Array(bytes));
+  const numRows = table.numRows;
+  if (numRows === 0) return [];
+
+  const icaoCol = table.getChild("icao24")!;
+  const csCol = table.getChild("callsign")!;
+  const ogCol = table.getChild("on_ground")!;
+  const matchedCol = table.getChild("matched")!;
+  const tposArr = table.getChild("time_position_s")!.toArray(); // BigInt64Array
+  const fetchedArr = table.getChild("fetched_ms")!.toArray(); // BigInt64Array
+  const dataTimeArr = table.getChild("data_time_s")!.toArray(); // BigInt64Array
+  const latArr = table.getChild("latitude")!.toArray() as Float64Array;
+  const lonArr = table.getChild("longitude")!.toArray() as Float64Array;
+
+  // Nullable float columns, patched so null reads as NaN.
+  const nullable = (name: string): Float64Array => {
+    const col = table.getChild(name)!;
+    const arr = col.toArray() as Float64Array;
+    patchNullsToNaN(col, arr);
+    return arr;
+  };
+  const altArr = nullable("altitude_ft");
+  const gsArr = nullable("ground_speed_kt");
+  const trkArr = nullable("track_deg");
+  const vrArr = nullable("vertical_rate_fpm");
+
+  const results: OpenSkyStateRow[] = [];
+  for (let i = 0; i < numRows; i++) {
+    results.push({
+      icao24: icaoCol.get(i) as string,
+      time_position_s: Number(tposArr[i]),
+      fetched_ms: Number(fetchedArr[i]),
+      data_time_s: Number(dataTimeArr[i]),
+      callsign: csCol.get(i) as string | null,
+      latitude: latArr[i],
+      longitude: lonArr[i],
+      altitude_ft: orNull(altArr[i]),
+      ground_speed_kt: orNull(gsArr[i]),
+      track_deg: orNull(trkArr[i]),
+      vertical_rate_fpm: orNull(vrArr[i]),
+      on_ground: ogCol.get(i) as boolean | null,
+      matched: matchedCol.get(i) as string,
     });
   }
   return results;

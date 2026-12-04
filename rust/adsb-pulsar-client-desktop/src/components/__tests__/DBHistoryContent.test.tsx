@@ -33,6 +33,22 @@ function buildMockArrowIPC(rows: {
 }
 
 /** Build Arrow IPC bytes matching get_flight_summary_arrow output schema. */
+/** Build Arrow IPC bytes matching get_aircraft_summary_arrow output schema. */
+function buildAircraftSummaryIPC(summaries: AircraftSummary[]): ArrayBuffer {
+  const table = makeTable({
+    hex_ident: vectorFromArray(summaries.map(s => s.hex_ident), new Utf8()),
+    callsign: vectorFromArray(summaries.map(s => s.callsign), new Utf8()),
+    position_count: vectorFromArray(summaries.map(s => BigInt(s.position_count)), new Int64()),
+    first_seen_ms: vectorFromArray(summaries.map(s => BigInt(s.first_seen_ms)), new Int64()),
+    last_seen_ms: vectorFromArray(summaries.map(s => BigInt(s.last_seen_ms)), new Int64()),
+    min_altitude: vectorFromArray(summaries.map(s => s.min_altitude), new Float64()),
+    max_altitude: vectorFromArray(summaries.map(s => s.max_altitude), new Float64()),
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- makeTable generics don't match Vector types
+  } as any);
+  const bytes = tableToIPC(table, "stream");
+  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+}
+
 function buildFlightSummaryIPC(flights: FlightSummary[]): ArrayBuffer {
   const table = makeTable({
     hex_ident: vectorFromArray(flights.map(f => f.hex_ident), new Utf8()),
@@ -95,7 +111,7 @@ function mockBrowseResponses(
   summaries: AircraftSummary[] = [sampleSummary],
   flights: FlightSummary[] = [sampleFlight],
 ) {
-  mockInvokeResponse("get_aircraft_summary", summaries);
+  mockInvokeResponse("get_aircraft_summary_arrow", buildAircraftSummaryIPC(summaries));
   mockInvokeResponse("get_flight_summary_arrow", buildFlightSummaryIPC(flights));
   mockInvokeResponse("get_time_distribution", []);
   mockInvokeResponse("get_hourly_heatmap", []);
@@ -219,6 +235,17 @@ describe("DBHistoryContent", () => {
     await screen.findByTestId("dbhist-stats-section");
     await new Promise((r) => setTimeout(r, 10));
     expect(screen.queryByTestId("dbhist-opensky-credits")).toBeNull();
+  });
+
+  it("browses the aircraft summary over Arrow and reports it", async () => {
+    mockInvokeResponse("get_storage_stats", sampleStats);
+    mockBrowseResponses(); // no JSON get_aircraft_summary mock: using it would fail the browse
+    const onSummariesLoaded = vi.fn();
+    const user = userEvent.setup();
+    render(<DBHistoryContent {...baseProps} onSummariesLoaded={onSummariesLoaded} />);
+    await user.click(await screen.findByTestId("dbhist-preset-24h"));
+
+    await waitFor(() => expect(onSummariesLoaded).toHaveBeenCalledWith([sampleSummary]));
   });
 
   it("Rejected Positions sits between the analytics and Status Timeline", async () => {
@@ -831,7 +858,7 @@ describe("DBHistoryContent flight segmentation", () => {
   ];
 
   function mockFlightBrowse(flights: FlightSummary[] = twoFlightsSameHex) {
-    mockInvokeResponse("get_aircraft_summary", [sampleSummary]);
+    mockInvokeResponse("get_aircraft_summary_arrow", buildAircraftSummaryIPC([sampleSummary]));
     mockInvokeResponse("get_flight_summary_arrow", buildFlightSummaryIPC(flights));
     mockInvokeResponse("get_time_distribution", []);
     mockInvokeResponse("get_hourly_heatmap", []);

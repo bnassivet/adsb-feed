@@ -124,6 +124,28 @@ export interface MetricsSnapshot {
   reconnection_attempts: number;
   elapsed_secs: number;
   throughput_msg_per_sec: number;
+  // --- Load-test numbers (ingest IngestStats + the desktop's emit), on the
+  // 1 s adsb:metrics event only; get_metrics leaves them at zero. ---
+  /** Lines dropped because the ingest pipeline fell behind its input. */
+  lines_lagged_total?: number;
+  flushes_total?: number;
+  /** Aircraft in the last flushed batch. */
+  last_batch_size?: number;
+  /** DuckDB write of the last batch's positions (writer task). */
+  last_persist_ms?: number;
+  /** DuckDB write of the last flush's raw lines. */
+  last_raw_persist_ms?: number;
+  /** Emitting the last batch to the webview. */
+  last_sink_ms?: number;
+  /** Longest flush (emit + wait for the writer's queue) in the last second:
+   *  how long the receive loop stopped reading. */
+  max_flush_ms?: number;
+  /** Longest DuckDB write in the last second (writer task, off the loop). */
+  max_persist_ms?: number;
+  /** How long the last flush waited for room in the writer's queue. */
+  last_queue_wait_ms?: number;
+  /** Bytes of the last adsb:message payload. */
+  last_emit_payload_bytes?: number;
 }
 
 /** Connection status (mirrors Rust ConnectionStatus). */

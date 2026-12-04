@@ -31,6 +31,7 @@ make paths  STACK=prod     # which files does this resolve to?
 | `make restart-agents` | just the two AI agents, without touching the stack (also starts them if down); `down-agents` stops them |
 | `make client` | desktop + agents ONLY — for a machine whose data lives elsewhere |
 | `make up-opensky` | the OpenSky gap filler alone (`[opensky] enabled = true`); `down-opensky`, `restart-opensky`, `opensky-status`, `opensky-credits` |
+| `make up-load` | a separate load stack (`make load-config` once): 2000 simulated aircraft from `rust/adsb-load-sim` through the real path, desktop with perf overlay; `load-status`, `load-report`, `restart-load`, `down-load`. docs/LOAD_TEST.md |
 | `make receivers` | receivers in the database and where each one is (`receiver-history R=id`, `receiver ARGS=...` to edit) |
 
 Keyed by the stack name: rendered configs, PIDs, logs, the DuckDB file, the

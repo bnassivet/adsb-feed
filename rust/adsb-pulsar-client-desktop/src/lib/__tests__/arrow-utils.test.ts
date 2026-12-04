@@ -9,7 +9,14 @@ import {
   Bool,
   Int64,
 } from "apache-arrow";
-import { arrowToTracks, arrowToFlightSummaries, arrowToPositionRecords, arrowToRawSbsRecords } from "../arrow-utils";
+import {
+  arrowToTracks,
+  arrowToFlightSummaries,
+  arrowToPositionRecords,
+  arrowToRawSbsRecords,
+  arrowToAircraftSummaries,
+  arrowToOpenSkyStateRows,
+} from "../arrow-utils";
 import { ColumnarPositions, isColumnar } from "../types";
 import type { FlightSummary } from "../types";
 
@@ -360,5 +367,93 @@ describe("arrowToRawSbsRecords", () => {
 
     const records = arrowToRawSbsRecords(ipc);
     expect(records[0].transmission_type).toBeNull();
+  });
+});
+
+// --- arrowToAircraftSummaries ---
+
+/** The schema `get_aircraft_summary_arrow_sync` produces (DuckDB COUNT/MIN/MAX types). */
+function aircraftSummaryIPC(
+  rows: { hex: string; callsign: string | null; count: bigint; first: bigint; last: bigint; min: number | null; max: number | null }[],
+): ArrayBuffer {
+  const table = makeTable({
+    hex_ident: vectorFromArray(rows.map((r) => r.hex), new Utf8()),
+    callsign: vectorFromArray(rows.map((r) => r.callsign), new Utf8()),
+    position_count: vectorFromArray(rows.map((r) => r.count), new Int64()),
+    first_seen_ms: vectorFromArray(rows.map((r) => r.first), new Int64()),
+    last_seen_ms: vectorFromArray(rows.map((r) => r.last), new Int64()),
+    min_altitude: vectorFromArray(rows.map((r) => r.min), new Float64()),
+    max_altitude: vectorFromArray(rows.map((r) => r.max), new Float64()),
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- makeTable generics don't match Vector types
+  } as any);
+  return toArrayBuffer(tableToIPC(table, "stream"));
+}
+
+describe("arrowToAircraftSummaries", () => {
+  it("returns empty array for empty bytes", () => {
+    expect(arrowToAircraftSummaries(new ArrayBuffer(0))).toEqual([]);
+  });
+
+  it("converts each row to an AircraftSummary, in order, keeping nulls", () => {
+    const ipc = aircraftSummaryIPC([
+      { hex: "F00002", callsign: "LD0002", count: BigInt(12), first: BigInt(1_000), last: BigInt(9_000), min: 1200, max: 35000 },
+      { hex: "F00001", callsign: null, count: BigInt(3), first: BigInt(500), last: BigInt(800), min: null, max: null },
+    ]);
+
+    expect(arrowToAircraftSummaries(ipc)).toEqual([
+      { hex_ident: "F00002", callsign: "LD0002", position_count: 12, first_seen_ms: 1_000, last_seen_ms: 9_000, min_altitude: 1200, max_altitude: 35000 },
+      { hex_ident: "F00001", callsign: null, position_count: 3, first_seen_ms: 500, last_seen_ms: 800, min_altitude: null, max_altitude: null },
+    ]);
+  });
+});
+
+// --- arrowToOpenSkyStateRows ---
+
+/** The schema `query_opensky_states_range_arrow_sync` produces. */
+function openSkyStatesIPC(
+  rows: { icao24: string; t: bigint; callsign: string | null; alt: number | null; onGround: boolean | null }[],
+): ArrayBuffer {
+  const table = makeTable({
+    icao24: vectorFromArray(rows.map((r) => r.icao24), new Utf8()),
+    time_position_s: vectorFromArray(rows.map((r) => r.t), new Int64()),
+    fetched_ms: vectorFromArray(rows.map((r) => r.t * BigInt(1000) + BigInt(500)), new Int64()),
+    data_time_s: vectorFromArray(rows.map((r) => r.t), new Int64()),
+    callsign: vectorFromArray(rows.map((r) => r.callsign), new Utf8()),
+    latitude: vectorFromArray(rows.map(() => 47.0), new Float64()),
+    longitude: vectorFromArray(rows.map(() => -2.0), new Float64()),
+    altitude_ft: vectorFromArray(rows.map((r) => r.alt), new Float64()),
+    ground_speed_kt: vectorFromArray(rows.map((r) => (r.alt === null ? null : 450)), new Float64()),
+    track_deg: vectorFromArray(rows.map((r) => (r.alt === null ? null : 270)), new Float64()),
+    vertical_rate_fpm: vectorFromArray(rows.map(() => null), new Float64()),
+    on_ground: vectorFromArray(rows.map((r) => r.onGround), new Bool()),
+    matched: vectorFromArray(rows.map(() => "icao24"), new Utf8()),
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- makeTable generics don't match Vector types
+  } as any);
+  return toArrayBuffer(tableToIPC(table, "stream"));
+}
+
+describe("arrowToOpenSkyStateRows", () => {
+  it("returns empty array for empty bytes", () => {
+    expect(arrowToOpenSkyStateRows(new ArrayBuffer(0))).toEqual([]);
+  });
+
+  it("converts each row to an OpenSkyStateRow, in order, keeping nulls", () => {
+    const ipc = openSkyStatesIPC([
+      { icao24: "39de4f", t: BigInt(150), callsign: "AFR12", alt: 35000, onGround: false },
+      { icao24: "3c6444", t: BigInt(100), callsign: null, alt: null, onGround: null },
+    ]);
+
+    expect(arrowToOpenSkyStateRows(ipc)).toEqual([
+      {
+        icao24: "39de4f", time_position_s: 150, fetched_ms: 150_500, data_time_s: 150, callsign: "AFR12",
+        latitude: 47, longitude: -2, altitude_ft: 35000, ground_speed_kt: 450, track_deg: 270,
+        vertical_rate_fpm: null, on_ground: false, matched: "icao24",
+      },
+      {
+        icao24: "3c6444", time_position_s: 100, fetched_ms: 100_500, data_time_s: 100, callsign: null,
+        latitude: 47, longitude: -2, altitude_ft: null, ground_speed_kt: null, track_deg: null,
+        vertical_rate_fpm: null, on_ground: null, matched: "icao24",
+      },
+    ]);
   });
 });

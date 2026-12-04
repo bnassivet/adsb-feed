@@ -1,8 +1,11 @@
 "use client";
 import { createContext, useContext, useCallback, useRef, useState, useMemo, useEffect, ReactNode } from "react";
 import { useTauriEvent } from "@/hooks/useTauriEvent";
+import { perf } from "@/lib/perf/perf-recorder";
 import { useLocalStorage } from "@/hooks/useLocalStorage";
-import { queryBbox, queryOpenSkyHistory } from "@/lib/commands";
+import { queryOpenSkyHistoryArrow } from "@/lib/commands";
+import { arrowToOpenSkyStateRows } from "@/lib/arrow-utils";
+import { preloadHistory } from "@/lib/history-preload";
 import { recordsToFlightTracks } from "@/lib/history-convert";
 import { openSkyRowsToHistoryTracks, withOpenSkyHistory, withoutOpenSkyHistory } from "@/lib/opensky-history-tracks";
 import type { AircraftPosition, AircraftTrack } from "@/lib/types";
@@ -161,6 +164,8 @@ export function AircraftTrackingProvider({ children }: { children: ReactNode }) 
   }, []);
 
   const handleBatch = useCallback((batch: AircraftPosition[]) => {
+    // Load-test probe (lib/perf): one boolean check unless the overlay is on.
+    const mergeStarted = perf.enabled ? performance.now() : 0;
     const now = Date.now();
     const map = tracksRef.current;
     const histMap = historyRef.current;
@@ -206,6 +211,7 @@ export function AircraftTrackingProvider({ children }: { children: ReactNode }) 
     }
 
     setLiveVersion((c) => c + 1);
+    if (perf.enabled) perf.batch(mergeStarted, performance.now() - mergeStarted);
   }, []);
 
   // Fix 6: TTL cleanup on a separate interval instead of every batch
@@ -242,21 +248,15 @@ export function AircraftTrackingProvider({ children }: { children: ReactNode }) 
     return () => clearInterval(id);
   }, [trackHistoryHours]);
 
-  // Auto-load tracks from DuckDB on startup using configured history window
+  // Auto-load tracks from DuckDB on startup using configured history window.
+  // StrictMode's two mounts share one request; only the mount still alive
+  // applies the answer.
   useEffect(() => {
-    const now = Date.now();
+    let cancelled = false;
     const historyTtlMs = trackHistoryHours * 60 * 60 * 1000;
-    queryBbox({
-      north: 90,
-      south: -90,
-      east: 180,
-      west: -180,
-      start_ms: now - historyTtlMs,
-      end_ms: null,
-      limit: 1_000_000,
-    })
+    preloadHistory(Date.now() - historyTtlMs)
       .then((records) => {
-        if (records.length > 0) {
+        if (!cancelled && records.length > 0) {
           const tracks = recordsToFlightTracks(records);
           const map = historyRef.current;
           for (const t of tracks) {
@@ -268,6 +268,9 @@ export function AircraftTrackingProvider({ children }: { children: ReactNode }) 
       .catch(() => {
         // DuckDB unavailable — graceful degradation, no-op
       });
+    return () => {
+      cancelled = true;
+    };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // OpenSky's recorded states join the history window when asked for, as
@@ -281,9 +284,11 @@ export function AircraftTrackingProvider({ children }: { children: ReactNode }) 
     }
     let cancelled = false;
     const now = Date.now();
-    queryOpenSkyHistory(now - trackHistoryHours * 60 * 60 * 1000, now)
-      .then((rows) => {
-        if (cancelled || !Array.isArray(rows)) return;
+    // Arrow, not JSON: up to 500,000 states.
+    queryOpenSkyHistoryArrow(now - trackHistoryHours * 60 * 60 * 1000, now)
+      .then((bytes) => {
+        if (cancelled || !(bytes instanceof ArrayBuffer)) return;
+        const rows = arrowToOpenSkyStateRows(bytes);
         withoutOpenSkyHistory(map);
         withOpenSkyHistory(map, openSkyRowsToHistoryTracks(rows));
         setLiveVersion((c) => c + 1);

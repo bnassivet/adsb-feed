@@ -38,7 +38,7 @@ describe("configurable track history TTL", () => {
   beforeEach(() => {
     localStorage.clear();
     clearMockResponses();
-    mockInvokeResponse("query_bbox", []);
+    mockInvokeResponse("query_bbox_arrow", new ArrayBuffer(0));
     vi.useFakeTimers();
   });
 

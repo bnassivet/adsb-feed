@@ -22,6 +22,9 @@ export interface DotBuffers {
   starts: Uint32Array;
   /** The tracks drawn, in buffer order. */
   tracks: AircraftTrack[];
+  /** Chunked buffers only: the position index in its track of each track's
+   *  first point here (`from`). Absent means every track starts at 0. */
+  firsts?: Uint32Array;
 }
 
 export interface DotBufferOptions {
@@ -31,6 +34,9 @@ export interface DotBufferOptions {
   alpha: number;
   /** Keep only these track keys (used for the selected-track overlay). */
   only?: ReadonlySet<string>;
+  /** Pack each track from this position index on (chunked trails,
+   *  `deck-dot-chunks.ts`). A track with nothing past it is left out. */
+  from?: (t: AircraftTrack) => number;
 }
 
 const rgbCache = new Map<string, Rgb>();
@@ -63,9 +69,16 @@ function altAt(t: AircraftTrack, i: number): number | null {
 
 /** Tracks with fewer than two positions are skipped, as `DotsLayer` did. */
 export function buildDotBuffers(tracks: readonly AircraftTrack[], opts: DotBufferOptions): DotBuffers {
-  const kept = tracks.filter((t) => t.positions.length >= 2 && (!opts.only || opts.only.has(trackKey(t))));
+  const from = opts.from;
+  const kept = tracks.filter(
+    (t) =>
+      t.positions.length >= 2 &&
+      (!opts.only || opts.only.has(trackKey(t))) &&
+      (!from || from(t) < t.positions.length),
+  );
+  const firsts = from ? Uint32Array.from(kept, (t) => from(t)) : undefined;
   const starts = new Uint32Array(kept.length + 1);
-  for (let k = 0; k < kept.length; k++) starts[k + 1] = starts[k] + kept[k].positions.length;
+  for (let k = 0; k < kept.length; k++) starts[k + 1] = starts[k] + kept[k].positions.length - (firsts?.[k] ?? 0);
   const length = starts[kept.length];
   const positions = new Float32Array(length * 2);
   const colors = new Uint8Array(length * 4);
@@ -75,21 +88,22 @@ export function buildDotBuffers(tracks: readonly AircraftTrack[], opts: DotBuffe
     const t = kept[k];
     const p = t.positions;
     const base = starts[k];
-    const n = p.length;
+    const first = firsts?.[k] ?? 0;
+    const n = p.length - first;
     const trackRgb = opts.colorMode === "plot" ? null : cssToRgb(cachedAltitudeToColor(t.altitude, opts.theme));
     if (isColumnar(p)) {
       for (let i = 0; i < n; i++) {
-        positions[2 * (base + i)] = p.lng[i];
-        positions[2 * (base + i) + 1] = p.lat[i];
+        positions[2 * (base + i)] = p.lng[first + i];
+        positions[2 * (base + i) + 1] = p.lat[first + i];
       }
     } else {
       for (let i = 0; i < n; i++) {
-        positions[2 * (base + i)] = p[i][1];
-        positions[2 * (base + i) + 1] = p[i][0];
+        positions[2 * (base + i)] = p[first + i][1];
+        positions[2 * (base + i) + 1] = p[first + i][0];
       }
     }
     for (let i = 0; i < n; i++) {
-      const rgb = trackRgb ?? cssToRgb(cachedAltitudeToColor(altAt(t, i), opts.theme));
+      const rgb = trackRgb ?? cssToRgb(cachedAltitudeToColor(altAt(t, first + i), opts.theme));
       const o = 4 * (base + i);
       colors[o] = rgb[0];
       colors[o + 1] = rgb[1];
@@ -97,7 +111,7 @@ export function buildDotBuffers(tracks: readonly AircraftTrack[], opts: DotBuffe
       colors[o + 3] = alpha;
     }
   }
-  return { length, positions, colors, starts, tracks: kept };
+  return { length, positions, colors, starts, tracks: kept, ...(firsts ? { firsts } : {}) };
 }
 
 export interface LocatedDot {
@@ -123,7 +137,7 @@ export function locateDot(buf: DotBuffers, i: number): LocatedDot | null {
     else hi = mid - 1;
   }
   const track = buf.tracks[lo];
-  const index = i - buf.starts[lo];
+  const index = (buf.firsts?.[lo] ?? 0) + i - buf.starts[lo];
   const p = track.positions;
   const [lat, lng] = isColumnar(p) ? [p.lat[index], p.lng[index]] : [p[index][0], p[index][1]];
   const t = track.position_times?.[index];

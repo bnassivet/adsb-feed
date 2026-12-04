@@ -12,7 +12,8 @@ tauri-plugin-shell = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
 serde = { workspace = true }
-serde_json = { workspace = true }
+# raw_value: the adsb:message payload is encoded once and measured (emit_payload.rs).
+serde_json = { workspace = true, features = ["raw_value"] }
 tokio = { workspace = true }
 axum = "0.8"
 tracing = { workspace = true }

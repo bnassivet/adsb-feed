@@ -12,7 +12,8 @@
     "tauri": "tauri",
     "bench": "node --no-warnings bench/run.mjs",
     "bench:fixtures": "node --no-warnings bench/fixtures.mjs",
-    "bench:table": "node --no-warnings bench/table.mjs"
+    "bench:table": "node --no-warnings bench/table.mjs",
+    "bench:trails": "node --no-warnings bench/trails.mjs"
   },
   "dependencies": {
     "@copilotkit/react-core": "^1.85.0",

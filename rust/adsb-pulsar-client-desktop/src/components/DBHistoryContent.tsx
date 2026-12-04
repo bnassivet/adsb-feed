@@ -1,8 +1,8 @@
 "use client";
 import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
 import { RADAR_BAND_WIDTH_NM } from "@/lib/detection-radar";
-import { getStorageStats, getAircraftSummary, getFlightSummaryArrow, getTrajectoryBatchArrow, getAllTrajectoriesArrow, getTimeDistribution, getDetectionRange, getHourlyHeatmap, getRawMessageCount, getMessageTypeDistribution, getOpenSkyStateCount } from "@/lib/commands";
-import { arrowToTracks, arrowToFlightSummaries } from "@/lib/arrow-utils";
+import { getStorageStats, getAircraftSummaryArrow, getFlightSummaryArrow, getTrajectoryBatchArrow, getAllTrajectoriesArrow, getTimeDistribution, getDetectionRange, getHourlyHeatmap, getRawMessageCount, getMessageTypeDistribution, getOpenSkyStateCount } from "@/lib/commands";
+import { arrowToTracks, arrowToFlightSummaries, arrowToAircraftSummaries } from "@/lib/arrow-utils";
 import type { AircraftSummary, AircraftTrack, DetectionRangeSector, FlightSummary, HourlyHeatmapCell, MessageTypeBucket, StorageStats, TimeDistributionBucket, TimeDistributionMetric, TimeGranularity, TimeRangePreset, RejectedPosition } from "@/lib/types";
 import { useDisplayTz, type DisplayTzMode } from "@/hooks/useDisplayTz";
 import { formatBytes, fromZonedInput, toZonedInput } from "@/lib/format";
@@ -136,7 +136,8 @@ export function DBHistoryContent({
       Promise<MessageTypeBucket[]>,
       Promise<number>,
     ] = [
-      getAircraftSummary(start, end),
+      getAircraftSummaryArrow(start, end)
+        .then(bytes => bytes instanceof ArrayBuffer ? arrowToAircraftSummaries(bytes) : []),
       getFlightSummaryArrow({ start_ms: start, end_ms: end })
         .then(bytes => bytes instanceof ArrayBuffer ? arrowToFlightSummaries(bytes) : []),
       getTimeDistribution({ start_ms: start, end_ms: end, num_buckets: numBuckets, metric: met }),

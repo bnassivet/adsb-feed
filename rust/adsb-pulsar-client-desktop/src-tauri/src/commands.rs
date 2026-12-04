@@ -400,6 +400,25 @@ pub async fn locate_tile_cache(
         .map_err(|e| e.to_string())?
 }
 
+/// Appends one perf-overlay sample to this stack's `perf.jsonl` (load tests;
+/// `make load-report` reads it). Returns the file it wrote, for the overlay.
+#[tauri::command]
+pub async fn record_perf_sample(
+    app: tauri::AppHandle,
+    sample: serde_json::Value,
+) -> Result<String, String> {
+    use tauri::Manager;
+    let app_data = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let dir = crate::stack_data_dir(&app_data, crate::stack_from_env().as_deref());
+    let env = std::env::var(crate::perf_log::PERF_LOG_ENV).ok();
+    let path = crate::perf_log::perf_log_path(env.as_deref(), &dir);
+    let shown = path.display().to_string();
+    tokio::task::spawn_blocking(move || crate::perf_log::append_sample(&path, &sample))
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(shown)
+}
+
 /// Returns the current metrics snapshot, including bridge-level counters
 /// (`lines_received`, `messages_parsed`, `positions_parsed`) that the TS `MetricsSnapshot` type expects to be present.
 #[tauri::command]
@@ -411,12 +430,18 @@ pub fn get_metrics(state: State<'_, AppState>) -> Result<DesktopMetrics, String>
             lines_received: h.lines_received.load(Ordering::Relaxed),
             messages_parsed: h.messages_parsed.load(Ordering::Relaxed),
             positions_parsed: h.positions_parsed.load(Ordering::Relaxed),
+            // Flush stats and payload size are per-second window values: they
+            // arrive on the adsb:metrics event, not through this poll.
+            ingest: Default::default(),
+            last_emit_payload_bytes: 0,
         }),
         None => Ok(DesktopMetrics {
             base: adsb_pulsar_client::Metrics::new().snapshot(),
             lines_received: 0,
             messages_parsed: 0,
             positions_parsed: 0,
+            ingest: Default::default(),
+            last_emit_payload_bytes: 0,
         }),
     }
 }
@@ -554,6 +579,25 @@ pub async fn get_aircraft_summary(
     state: State<'_, AppState>,
 ) -> Result<Vec<AircraftSummary>, String> {
     adsb_data_server::tool_service::get_aircraft_summary(&state.storage, start_ms, end_ms).await
+}
+
+/// The aircraft summary as Arrow IPC bytes; the frontend receives an `ArrayBuffer`.
+/// One row per aircraft in the window, with no cap.
+#[tauri::command]
+pub async fn get_aircraft_summary_arrow(
+    start_ms: Option<i64>,
+    end_ms: Option<i64>,
+    state: State<'_, AppState>,
+) -> Result<Response, String> {
+    let guard = state.storage.read().await;
+    let storage = guard
+        .as_ref()
+        .ok_or_else(|| "Storage not available".to_string())?;
+    let bytes = storage
+        .get_aircraft_summary_arrow(start_ms, end_ms)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(Response::new(bytes))
 }
 
 /// Get flight-segmented summaries for a time window.
@@ -753,6 +797,26 @@ pub async fn query_opensky_history(
         .query_opensky_states_range(start_ms, end_ms, limit.unwrap_or(500_000))
         .await
         .map_err(|e| e.to_string())
+}
+
+/// [`query_opensky_history`] as Arrow IPC bytes: up to 500,000 rows by default,
+/// so the frontend receives an `ArrayBuffer` rather than JSON.
+#[tauri::command]
+pub async fn query_opensky_history_arrow(
+    start_ms: i64,
+    end_ms: i64,
+    limit: Option<u32>,
+    state: State<'_, AppState>,
+) -> Result<Response, String> {
+    let guard = state.storage.read().await;
+    let storage = guard
+        .as_ref()
+        .ok_or_else(|| "Storage not available".to_string())?;
+    let bytes = storage
+        .query_opensky_states_range_arrow(start_ms, end_ms, limit.unwrap_or(500_000))
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(Response::new(bytes))
 }
 
 /// Query raw SBS messages by hex_ident and time range.

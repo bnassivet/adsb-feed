@@ -1,6 +1,6 @@
 ---
 name: run-adsb-stack
-description: Configure, launch, verify and stop the local ADS-B stack (MQTT broker, feed client, data server, desktop app, AI agents). Use when asked to run, start, bring up, launch, restart, stop, or smoke-test the stack or the system end to end, to check whether data is flowing, or to point the desktop app at a remote data server on a Raspberry Pi.
+description: Configure, launch, verify and stop the local ADS-B stack (MQTT broker, feed client, data server, desktop app, AI agents), including the separate load-test stack with 2000 simulated aircraft. Use when asked to run, start, bring up, launch, restart, stop, or smoke-test the stack or the system end to end, to check whether data is flowing, to point the desktop app at a remote data server on a Raspberry Pi, or to load test / stress test the desktop UI ("run 2000 aircraft", "test the UI under load", "start the load stack", "run L1"/"L3", "find where the map stops keeping up") and report the results.
 ---
 
 # Running the ADS-B stack
@@ -65,6 +65,7 @@ make down        # stops EVERYTHING it started, including the desktop
 | `make remote` | desktop only, pointed at a data server elsewhere |
 | `make client` | desktop **+ agents** only, no local broker/feed/recorder |
 | `make render-fleet F=deploy/prod.toml` | render per-node configs for deployed Pis |
+| `make up-load` | the **load-test stack**: 2000 simulated aircraft through the real path — see "Load testing" below |
 
 `make verify` samples `row_count` twice six seconds apart and fails if it has
 not moved. That distinction matters: every process can be "running" while
@@ -117,6 +118,61 @@ Two things worth knowing:
   This is a **development** capability. `NEXT_PUBLIC_*` is baked in at
   `next build` time, so a bundled app keeps whatever agent URL and CSP it was
   built with.
+
+## Load testing (`STACK=load`)
+
+A separate named stack whose mock receiver is `rust/adsb-load-sim` instead of
+the 6-aircraft Python mock: 2000 seeded aircraft (~11.6k SBS lines/s) through
+the **whole** path, so ingest, the DuckDB flush and rendering are measured
+together. Full guide, scenarios and criteria: `docs/LOAD_TEST.md`.
+
+**First run** (each step is idempotent):
+
+```bash
+make build                  # builds adsb-load-sim with the workspace
+make load-config            # adsb-stack-load.toml: ports +10000, stage "load",
+                            # weather/OpenSky/Pulsar/agents off. Never overwrites.
+make doctor STACK=load      # must report no port collision with dev
+```
+
+**Launch, check, measure, stop:**
+
+```bash
+make up-load                # broker -> recorder -> generator -> feed -> desktop
+make load-status            # processes + latest "aircraft=2000 lines/s=11602 blocked_ms=0"
+make verify STACK=load      # rows growing (reliable here: ~11k lines/s)
+make load-report            # one row per aircraft count, PASS/FAIL, knee
+make load-report SINCE=10m SAVE=1   # last 10 min -> docs/load-results/<date>-<profile>-<n>.md
+make down-load
+```
+
+One-off fleet without editing the file: `make up-load LOAD_AIRCRAFT=4000
+LOAD_PROFILE=ramp` (also `LOAD_SEED`, `LOAD_STEP_SECS`, `LOAD_CHURN_PCT`,
+`LOAD_RATE_SCALE`). After editing `[load]` in `adsb-stack-load.toml`:
+`make restart-load` (generator only).
+
+**It is really loaded, not just running, when:** `load-status` shows lines/s ≈
+5.8 × aircraft with `blocked_ms` near 0; `make verify STACK=load` passes; the
+desktop's perf overlay (bottom left; Ctrl+Alt+P) shows ~2000 live and `lagged 0`.
+
+**Scenarios by name** — when asked to "run L3", do exactly this, wait the
+length, then `make load-report SINCE=<length> SAVE=1` and `make down-load`:
+
+| ID | Command | Length |
+|---|---|---|
+| L1 baseline | `make up-load` | 10m |
+| L2 line trails | L1, then switch the map's trajectory style to *line* | 10m |
+| L3 knee | `make up-load LOAD_PROFILE=ramp LOAD_AIRCRAFT=4000` | 10m |
+| L4 interaction | L1 + the checklist in `docs/LOAD_TEST.md` (needs a person at the UI) | 10m |
+| L5 soak | `make up-load LOAD_PROFILE=churn` | 60m |
+| L6 restart | after L5: `make down-desktop STACK=load && make up-desktop STACK=load` | — |
+| L7 labels | `make up-load LOAD_PROFILE=cluster` | 10m |
+
+The desktop numbers come from the **perf overlay**, which records only while it
+is on. A load stack opens with it on; a stored "off" (Ctrl+Alt+P) wins, and then
+`load-report` says *no samples in perf.jsonl*. Report what the table says — the
+knee row and its failed criteria — and do not claim a UI result for L2/L4/L7
+without someone having looked at the screen.
 
 ## Live feed and history are two independent planes
 
@@ -324,6 +380,20 @@ it covers the mock feed, the merge assertions and cleanup of test rows.
 - **A new setting must be added to the template too.** Adding it only to
   `adsb-stack.toml` means it exists on one machine and nowhere else, and the
   next person's `make config` will not produce it.
+- **The load stack's first `make up-load` builds a desktop from scratch** into
+  `rust/target-desktop-load` (~10 min, several GB). Say so before starting it;
+  a quiet log there is compiling, not hung.
+- **Load numbers next to a running dev stack are polluted**: both share CPU and
+  GPU. Running both is allowed (separate ports); for numbers worth keeping, stop
+  dev first.
+- **`blocked_ms` rising in `load-status`** means the *feed* cannot keep up with
+  the generator, not the desktop. Check it before blaming the UI.
+- **Load aircraft are `F0xxxx` / `LDnnnn`.** Selecting one may trigger a
+  flight-info lookup that finds nothing — expected, not a fault. Never point a
+  load stack at the dev broker or database; `make paths STACK=load` shows what
+  it resolves to.
+- **Memory is not in the report** (WebKit exposes no JS heap). For the soak,
+  sample the desktop's RSS: `ps -o rss= -p "$(pgrep -f 'target-desktop-load.*adsb-pulsar-client-desktop' | head -1)"`.
 - **The agents need an LLM** (LM Studio on :1234 by default). They start without
   one and fail on first use; `make doctor` reports it when agents are enabled.
 
