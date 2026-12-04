@@ -408,6 +408,10 @@ graphify-out/GRAPH_REPORT.md
 # Everything here is derived from adsb-stack.toml and safe to delete.
 .run/
 
+# Load-test run reports (`make load-report SAVE=1`). Per-machine measurements,
+# kept locally; findings worth keeping go into docs/LOAD_TEST.md.
+docs/load-results/
+
 # Your machine's stack configuration, copied from adsb-stack-template.toml by
 # `make config` and adapted locally. Untracked for the same reasons a .env is:
 # it holds host-specific paths, a receiver location and a Quack token, and one

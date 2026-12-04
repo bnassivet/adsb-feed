@@ -1,0 +1,26 @@
+[package]
+name = "adsb-load-sim"
+version = "0.1.0"
+edition = "2024"
+authors = ["bruno.nassivet@gmail.com"]
+description = "Load generator: a dump1090 stand-in that serves thousands of simulated aircraft as SBS-1 over TCP"
+license = "MIT OR Apache-2.0"
+rust-version = "1.85"
+
+[dependencies]
+tokio = { workspace = true }
+chrono = { workspace = true }
+fastrand = "2"
+clap = { version = "4.5", features = ["derive", "env"] }
+
+[dev-dependencies]
+# Round-trip tests parse what we emit with the parser the pipeline really uses.
+adsb-data-engine = { path = "../adsb-data-engine" }
+
+[lib]
+name = "adsb_load_sim"
+path = "src/lib.rs"
+
+[[bin]]
+name = "adsb-load-sim"
+path = "src/main.rs"

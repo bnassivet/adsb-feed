@@ -105,3 +105,33 @@ describe("locateDot", () => {
     expect(locateDot(buf, -1)).toBeNull();
   });
 });
+
+describe("buildDotBuffers from a per-track start (chunked trails)", () => {
+  const a = track("A", [[45, -73, 1_000], [45.1, -73.1, 2_000], [45.2, -73.2, 3_000], [45.3, -73.3, 4_000]]);
+  const b = track("B", [[46, -74, 5_000], [46.1, -74.1, 6_000]]);
+
+  it("packs only the points from each track's start, and records where they began", () => {
+    const from = new Map([[a, 2], [b, 2]]);
+    const buf = buildDotBuffers([a, b], { colorMode: "plot", theme: "dark", alpha: 1, from: (t) => from.get(t) ?? 0 });
+    // B has nothing past index 2: it is left out of this chunk.
+    expect(buf.length).toBe(2);
+    expect(buf.tracks.map((t) => t.hex_ident)).toEqual(["A"]);
+    expect(Array.from(buf.firsts!)).toEqual([2]);
+    expect(buf.positions[0]).toBeCloseTo(-73.2);
+  });
+
+  it("locateDot maps a chunk's index back to the track's own position index", () => {
+    const buf = buildDotBuffers([a, b], { colorMode: "plot", theme: "dark", alpha: 1, from: (t) => (t === a ? 2 : 0) });
+    const dot = locateDot(buf, 1)!;
+    expect(dot.track.hex_ident).toBe("A");
+    expect(dot.index).toBe(3);
+    expect(dot.isLast).toBe(true);
+    expect(locateDot(buf, 2)!.track.hex_ident).toBe("B");
+    expect(locateDot(buf, 2)!.index).toBe(0);
+  });
+
+  it("still skips a track too short to draw at all, whatever its start", () => {
+    const one = track("C", [[47, -75, 1_000]]);
+    expect(buildDotBuffers([one], { colorMode: "plot", theme: "dark", alpha: 1, from: () => 0 }).length).toBe(0);
+  });
+});

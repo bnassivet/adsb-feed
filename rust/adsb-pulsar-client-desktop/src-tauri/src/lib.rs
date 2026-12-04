@@ -8,8 +8,10 @@ mod aircraft_photo;
 mod airspace;
 mod bridge;
 mod commands;
+mod emit_payload;
 mod metar;
 mod opensky;
+mod perf_log;
 mod quarantine;
 mod radar;
 mod radar_grid;
@@ -183,6 +185,7 @@ pub fn run() {
             commands::stop_feed,
             commands::get_status,
             commands::get_metrics,
+            commands::record_perf_sample,
             commands::get_stack,
             commands::locate_tile_cache,
             commands::get_config,
@@ -194,6 +197,7 @@ pub fn run() {
             commands::get_trajectories_batch_arrow,
             commands::get_all_trajectories_arrow,
             commands::get_aircraft_summary,
+            commands::get_aircraft_summary_arrow,
             commands::get_flight_summary,
             commands::get_flight_summary_arrow,
             commands::get_time_distribution,
@@ -210,6 +214,7 @@ pub fn run() {
             commands::get_raw_message_count,
             commands::get_opensky_state_count,
             commands::query_opensky_history,
+            commands::query_opensky_history_arrow,
             commands::get_recording_state,
             commands::set_recording_state,
             commands::get_storage_status,

@@ -38,6 +38,14 @@ help:
 	@echo "  make up-weather   start just the weather service ([weather] enabled = true)"
 	@echo "  make down-weather stop just the weather service"
 	@echo "  make restart-weather  pick up an edited [weather]"
+	@echo "Load testing:  (separate stack adsb-stack-load.toml; docs/LOAD_TEST.md)"
+	@echo "  make load-config  create the load stack config (ports +10000, stage 'load')"
+	@echo "  make up-load      stack + desktop, fed by 2000 simulated aircraft"
+	@echo "                    (LOAD_AIRCRAFT=4000 LOAD_PROFILE=ramp|churn|cluster to vary)"
+	@echo "  make load-status  processes + the generator's current lines/s"
+	@echo "  make load-report  summary per aircraft count (SINCE=10m, SAVE=1)"
+	@echo "  make restart-load restart just the generator after editing [load]"
+	@echo "  make down-load    stop the load stack"
 	@echo "  make receivers        receivers recorded, and where each one is now"
 	@echo "  make receiver-history [R=id]  one receiver's dated locations"
 	@echo "  make receiver ARGS=\"move --lat .. --lon .. --at ..\"  record a (back-dated) move"
@@ -202,6 +210,34 @@ skills: ; @$(CURDIR)/scripts/install-skills.sh install
 .PHONY: build
 build: ; @cd $(RUST) && cargo build --release
 
+# Load testing: a separate stack (adsb-stack-load.toml, .run/load/) whose mock
+# receiver is rust/adsb-load-sim -- 2000 simulated aircraft by default, through
+# the whole path (socket -> feed -> MQTT -> recorder + desktop -> DuckDB -> UI).
+# Never the dev database. One run's fleet from the command line:
+#   make up-load LOAD_AIRCRAFT=4000 LOAD_PROFILE=ramp
+# Command-line variables reach the recipe's environment, and stack.sh lets
+# LOAD_* there beat [load]. See docs/LOAD_TEST.md.
+LOAD_STACK ?= load
+LSH := STACK=$(LOAD_STACK) $(CURDIR)/scripts/stack.sh
+
+.PHONY: load-config up-load down-load restart-load load-status load-report
+load-config:  ; @$(LSH) load-config
+up-load:      ; @$(LSH) up && $(LSH) desktop
+down-load:    ; @$(LSH) down
+restart-load: ; @$(LSH) stop-mock && $(LSH) mock
+# One row per aircraft count from the generator log and the desktop's
+# perf.jsonl, then the run over time. SINCE=10m keeps the tail; SLICE=1m sets
+# the time rows (default 2m); SAVE=1 writes docs/load-results/ (never over an
+# existing report: a second run on the same day becomes -2).
+load-report:
+	@python3 scripts/load-report.py --run .run/$(LOAD_STACK) $(if $(SINCE),--since $(SINCE)) $(if $(SLICE),--slice $(SLICE)) $(if $(SAVE),--save)
+
+# The generator's latest once-a-second line: aircraft, lines/s, blocked_ms.
+load-status:
+	@$(LSH) status
+	@echo "Generator:"; grep 'lines/s' .run/$(LOAD_STACK)/logs/mock.log 2>/dev/null | tail -n 1 | sed 's/^/  /' \
+	  || echo "  no output yet (.run/$(LOAD_STACK)/logs/mock.log)"
+
 .PHONY: edge-arm64 feed-arm64 server-arm64 feed-armv7 deploy
 edge-arm64 feed-arm64 server-arm64 feed-armv7 deploy:
 	@$(MAKE) -C $(RUST) $@
@@ -211,12 +247,14 @@ edge-arm64 feed-arm64 server-arm64 feed-armv7 deploy:
 .PHONY: test-scripts
 test-scripts:
 	@python3 scripts/tests/test_render_config.py
+	@python3 scripts/tests/test_load_report.py
 	@bash scripts/tests/test_stack_paths.sh
 	@bash scripts/tests/test_stack_weather.sh
 	@bash scripts/tests/test_stack_opensky.sh
 	@bash scripts/tests/test_stack_agents.sh
 	@bash scripts/tests/test_stack_inspector.sh
 	@bash scripts/tests/test_stack_metrics.sh
+	@bash scripts/tests/test_stack_load.sh
 
 # Prometheus + Grafana, WITHOUT the Pulsar analytics leg -- that is behind a
 # compose profile, so this no longer drags a standalone broker in just to look

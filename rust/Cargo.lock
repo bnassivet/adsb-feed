@@ -51,6 +51,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "adsb-load-sim"
+version = "0.1.0"
+dependencies = [
+ "adsb-data-engine",
+ "chrono",
+ "clap",
+ "fastrand",
+ "tokio",
+]
+
+[[package]]
 name = "adsb-opensky-server"
 version = "0.1.0"
 dependencies = [

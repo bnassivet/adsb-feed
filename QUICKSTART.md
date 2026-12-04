@@ -390,6 +390,24 @@ last 24 h (amber from 70 %, red from 90 %); the DB History panel's OpenSky
 Credits section charts them per hour, with OpenSky's own remaining count. Close the desktop and the service stops
 polling within a minute: the watch list is a lease the desktop renews.
 
+## 10. Load testing (2000 simulated aircraft)
+
+A separate stack whose mock receiver is `rust/adsb-load-sim`: 2000 seeded
+aircraft, ~11.6k SBS lines/s, through the whole path (feed, MQTT, recorder,
+desktop, DuckDB). Its own ports (+10000), database and logs; never the dev one.
+
+```bash
+make build && make load-config   # once
+make up-load                     # LOAD_AIRCRAFT=4000 LOAD_PROFILE=ramp|churn|cluster to vary
+make load-status                 # generator: aircraft, lines/s, blocked_ms
+make load-report                 # per aircraft count: fps, event-to-paint, flush, lag
+make down-load
+```
+
+The desktop opens with a perf overlay (Ctrl+Alt+P) that records to
+`.run/load/logs/perf.jsonl`. Scenarios, criteria and how to read the report:
+`docs/LOAD_TEST.md`.
+
 ## Where things are
 
 | Path | What |
@@ -418,6 +436,7 @@ polling within a minute: the watch list is a lease the desktop renews.
 | 3200 | Desktop dev server (`[desktop].dev_port`) |
 | 3000 | Grafana (`make monitoring`) |
 | 8790 | Feed client `/metrics` (`[metrics].feed_port`) |
+| 40003 / 11883 / 18787 / 13200 | The load stack's generator, broker, data server, desktop (`make load-config`: every port +10000) |
 | 8789 | Weather service control API (`[weather].http_port`) |
 | 8791 | OpenSky service control API (`[opensky].http_port`) |
 | 9090 | Prometheus (`make monitoring`) |

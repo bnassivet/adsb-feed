@@ -8,9 +8,11 @@
  * - **One `Deck`, one WebGL context**, in its own pane at z-index 450: above
  *   Leaflet's vector canvas (density, range lines, polylines) and below the
  *   aircraft icons (markerPane, 600).
- * - **Buffers are cached per set** by `(tracks, colorMode, theme)` identity. A
- *   live update rebuilds only the live set, and deck.gl sees the same `data`
- *   object for the others, so it uploads nothing for them.
+ * - **Each set is drawn as chunks** (`lib/deck-dot-chunks.ts`): frozen chunks
+ *   keep their `data` identity, so deck.gl uploads them once; a flush rebuilds
+ *   only the hot chunk of new points. Trails only grow at the end, yet the
+ *   tracks list is new every flush, so caching on its identity rebuilt and
+ *   re-uploaded every trail point twice a second (+39 ms a flush at 2.5M).
  * - **Selection** is a small extra layer per set, holding only the selected
  *   tracks and drawn bigger and more opaque above that set. Selecting a track
  *   doesn't touch the big buffers.
@@ -25,6 +27,7 @@ import type { Layer } from "@deck.gl/core";
 import { ScatterplotLayer } from "@deck.gl/layers";
 import { DeckLayer } from "@/lib/deck-leaflet/leaflet-layer";
 import { buildDotBuffers, locateDot, type DotBuffers } from "@/lib/deck-dots";
+import { updateDotChunks, type DotChunks } from "@/lib/deck-dot-chunks";
 import { dotTooltipHtml, type DotSetType } from "@/lib/dot-tooltip";
 import { isBareMapTarget } from "@/lib/map-hover-target";
 import { DotTooltipArbiter } from "@/lib/tooltip-arbiter";
@@ -60,6 +63,24 @@ function sameKey(a: readonly unknown[], b: readonly unknown[]) {
   return a.length === b.length && a.every((v, i) => v === b[i]);
 }
 
+type DeckData = Cached["data"];
+
+/** deck.gl's input for a buffer, made once per buffer so its identity is stable. */
+function dataFor(memo: WeakMap<DotBuffers, DeckData>, buf: DotBuffers): DeckData {
+  let d = memo.get(buf);
+  if (!d) {
+    d = {
+      length: buf.length,
+      attributes: {
+        getPosition: { value: buf.positions, size: 2 },
+        getFillColor: { value: buf.colors, size: 4, normalized: true },
+      },
+    };
+    memo.set(buf, d);
+  }
+  return d;
+}
+
 function cached(cache: Map<string, Cached>, id: string, key: readonly unknown[], build: () => DotBuffers): Cached {
   const hit = cache.get(id);
   if (hit && sameKey(hit.key, key)) return hit;
@@ -83,6 +104,8 @@ export function DeckDotsOverlay({ sets, selected, theme }: { sets: DotSet[]; sel
   const map = useMap();
   const deckRef = useRef<DeckLayer | null>(null);
   const cacheRef = useRef(new Map<string, Cached>());
+  const chunksRef = useRef(new Map<DotSetType, DotChunks>());
+  const dataRef = useRef(new WeakMap<DotBuffers, DeckData>());
   /** Layer id → what it draws, for hover lookup. */
   const pickables = useRef(new Map<string, { type: DotSetType; buf: DotBuffers }>());
 
@@ -178,32 +201,35 @@ export function DeckDotsOverlay({ sets, selected, theme }: { sets: DotSet[]; sel
     const live = new Set<string>();
     pickables.current.clear();
 
+    const chunkSets = chunksRef.current;
+    const shownTypes = new Set<DotSetType>();
+    const addLayer = (id: string, type: DotSetType, buf: DotBuffers, data: DeckData, r: number) => {
+      if (buf.length === 0) return;
+      pickables.current.set(id, { type, buf });
+      layers.push(
+        new ScatterplotLayer({ id, data, radiusUnits: "pixels", getRadius: r, stroked: false, pickable: true }),
+      );
+    };
+
     for (const { type, tracks, colorMode } of sets) {
       const { radius, alpha } = STYLE[type];
-      const base = cached(cache, type, [tracks, colorMode, theme], () =>
-        buildDotBuffers(tracks, { colorMode, theme, alpha }),
-      );
-      const sel = cached(cache, `${type}-selected`, [tracks, colorMode, theme, selected], () =>
+      shownTypes.add(type);
+      const chunks = updateDotChunks(chunkSets.get(type) ?? null, tracks, { colorMode, theme, alpha });
+      chunkSets.set(type, chunks);
+      chunks.frozen.forEach((buf, i) => addLayer(`${type}-c${i}`, type, buf, dataFor(dataRef.current, buf), radius));
+      addLayer(`${type}-hot`, type, chunks.hot, dataFor(dataRef.current, chunks.hot), radius);
+
+      // The selected overlay holds only the selected tracks: small, rebuilt as before.
+      const selId = `${type}-selected`;
+      live.add(selId);
+      const sel = cached(cache, selId, [tracks, colorMode, theme, selected], () =>
         buildDotBuffers(tracks, { colorMode, theme, alpha: SELECTED_ALPHA, only: selected }),
       );
-      for (const [id, entry, r] of [[type, base, radius], [`${type}-selected`, sel, radius + SELECTED_EXTRA_RADIUS]] as const) {
-        live.add(id);
-        if (entry.buf.length === 0) continue;
-        pickables.current.set(id, { type, buf: entry.buf });
-        layers.push(
-          new ScatterplotLayer({
-            id,
-            data: entry.data,
-            radiusUnits: "pixels",
-            getRadius: r,
-            stroked: false,
-            pickable: true,
-          }),
-        );
-      }
+      addLayer(selId, type, sel.buf, sel.data, radius + SELECTED_EXTRA_RADIUS);
     }
     // Drop buffers of sets no longer shown, so their memory can go.
     for (const id of cache.keys()) if (!live.has(id)) cache.delete(id);
+    for (const type of chunkSets.keys()) if (!shownTypes.has(type)) chunkSets.delete(type);
     deck.setProps({ layers });
   }, [sets, selected, theme]);
 

@@ -33,7 +33,7 @@ function wrapper({ children }: { children: React.ReactNode }) {
 describe("analysis track category", () => {
   beforeEach(() => {
     clearMockResponses();
-    mockInvokeResponse("query_bbox", []);
+    mockInvokeResponse("query_bbox_arrow", new ArrayBuffer(0));
   });
 
   it("addAnalysisTracks is additive: add 2 then add 1 more → 3 total", () => {

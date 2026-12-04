@@ -32,6 +32,8 @@ import {
   updateEventOfInterest,
   deleteEventOfInterest,
   getAllTrajectoriesArrow,
+  getAircraftSummaryArrow,
+  queryOpenSkyHistoryArrow,
 } from "../commands";
 import type {
   BboxQuery,
@@ -182,6 +184,20 @@ describe("Historical query commands", () => {
     });
   });
 
+  describe("getAircraftSummaryArrow", () => {
+    it("sends the window, nulls when open, and returns the Arrow bytes", async () => {
+      const sent: unknown[] = [];
+      const bytes = new ArrayBuffer(8);
+      mockInvokeResponse("get_aircraft_summary_arrow", (args: unknown) => {
+        sent.push(args);
+        return bytes;
+      });
+      expect(await getAircraftSummaryArrow(1_000, 2_000)).toBe(bytes);
+      await getAircraftSummaryArrow();
+      expect(sent).toEqual([{ startMs: 1_000, endMs: 2_000 }, { startMs: null, endMs: null }]);
+    });
+  });
+
   describe("getTimeDistribution", () => {
     it("sends query and returns buckets", async () => {
       const buckets: TimeDistributionBucket[] = [
@@ -236,6 +252,23 @@ describe("Historical query commands", () => {
       });
       expect(await queryOpenSkyHistory(1_000, 2_000)).toEqual([row]);
       expect(sent).toEqual({ startMs: 1_000, endMs: 2_000, limit: null });
+    });
+  });
+
+  describe("queryOpenSkyHistoryArrow", () => {
+    it("sends the window and limit, and returns the Arrow bytes", async () => {
+      const sent: unknown[] = [];
+      const bytes = new ArrayBuffer(8);
+      mockInvokeResponse("query_opensky_history_arrow", (args: unknown) => {
+        sent.push(args);
+        return bytes;
+      });
+      expect(await queryOpenSkyHistoryArrow(1_000, 2_000)).toBe(bytes);
+      await queryOpenSkyHistoryArrow(1_000, 2_000, 10);
+      expect(sent).toEqual([
+        { startMs: 1_000, endMs: 2_000, limit: null },
+        { startMs: 1_000, endMs: 2_000, limit: 10 },
+      ]);
     });
   });
 

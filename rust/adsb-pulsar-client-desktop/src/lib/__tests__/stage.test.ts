@@ -80,3 +80,10 @@ describe("resolveStage", () => {
     expect(resolveStage("", "dev-laptop-dev")).toBe("dev");
   });
 });
+
+describe("the load-test stage", () => {
+  it("is a stage, so a load stack's receiver id carries one", () => {
+    expect(stageOf("dev-laptop-load")).toBe("load");
+  });
+});
+

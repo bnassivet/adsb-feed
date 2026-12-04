@@ -18,7 +18,8 @@ pub mod types;
 // Re-export primary public API at crate root.
 pub use error::StorageError;
 pub use ingest::{
-    BatchSink, IngestConfig, IngestPipeline, NoopSink, SharedStorage, merge_into_buffer,
+    BatchSink, IngestConfig, IngestPipeline, IngestStats, IngestStatsSnapshot, NoopSink,
+    SharedStorage, merge_into_buffer,
 };
 pub use receiver_history::{
     ChangeStamp, HistoryError, LocationChange, LocationOrigin, LocationPeriod, ReceiverPosition,

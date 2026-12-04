@@ -218,6 +218,17 @@ export async function getFlightSummary(
   return invoke("get_flight_summary", { query });
 }
 
+/** One summary row per aircraft in the window, as Arrow IPC: no cap on the row count. */
+export async function getAircraftSummaryArrow(
+  startMs?: number | null,
+  endMs?: number | null
+): Promise<ArrayBuffer> {
+  return invoke("get_aircraft_summary_arrow", {
+    startMs: startMs ?? null,
+    endMs: endMs ?? null,
+  });
+}
+
 export async function getFlightSummaryArrow(
   query: FlightSummaryQuery
 ): Promise<ArrayBuffer> {
@@ -299,6 +310,15 @@ export async function queryOpenSkyHistory(
   limit?: number | null
 ): Promise<OpenSkyStateRow[]> {
   return invoke("query_opensky_history", { startMs, endMs, limit: limit ?? null });
+}
+
+/** {@link queryOpenSkyHistory} as Arrow IPC: up to 500,000 rows by default. */
+export async function queryOpenSkyHistoryArrow(
+  startMs: number,
+  endMs: number,
+  limit?: number | null
+): Promise<ArrayBuffer> {
+  return invoke("query_opensky_history_arrow", { startMs, endMs, limit: limit ?? null });
 }
 
 /** Stored OpenSky state vectors whose position time is in the range (epoch ms). */

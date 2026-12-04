@@ -22,6 +22,17 @@ const STATE_COLUMNS: &str = "icao24, time_position_s, fetched_ms, data_time_s, c
 const TRACK_COLUMNS: &str =
     "icao24, callsign, start_time_s, end_time_s, fetched_ms, waypoint_count, path_json";
 
+/// Every aircraft's states with a position time in `[?, ?]` (epoch ms),
+/// grouped by icao24 and oldest first, at most `?` rows. One SQL for the rows
+/// and the Arrow reads, so the two cannot drift apart.
+fn states_range_sql() -> String {
+    format!(
+        "SELECT {STATE_COLUMNS} FROM opensky_states \
+         WHERE time_position_s * 1000 BETWEEN ? AND ? \
+         ORDER BY icao24, time_position_s LIMIT ?"
+    )
+}
+
 fn state_from_row(row: &duckdb::Row<'_>) -> duckdb::Result<OpenSkyStateRow> {
     Ok(OpenSkyStateRow {
         icao24: row.get(0)?,
@@ -135,11 +146,7 @@ impl StorageHandle {
         limit: u32,
     ) -> Result<Vec<OpenSkyStateRow>, StorageError> {
         let storage = self.opensky_lock()?;
-        let mut stmt = storage.conn.prepare(&format!(
-            "SELECT {STATE_COLUMNS} FROM opensky_states \
-             WHERE time_position_s * 1000 BETWEEN ? AND ? \
-             ORDER BY icao24, time_position_s LIMIT ?"
-        ))?;
+        let mut stmt = storage.conn.prepare(&states_range_sql())?;
         let rows = stmt
             .query_map(
                 duckdb::params![start_ms, end_ms, limit as i64],
@@ -147,6 +154,35 @@ impl StorageHandle {
             )?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
+    }
+
+    /// [`Self::query_opensky_states_range_sync`] as Arrow IPC bytes, columns
+    /// named like [`OpenSkyStateRow`]'s fields. Empty when no row matches.
+    pub fn query_opensky_states_range_arrow_sync(
+        &self,
+        start_ms: i64,
+        end_ms: i64,
+        limit: u32,
+    ) -> Result<Vec<u8>, StorageError> {
+        let storage = self.opensky_lock()?;
+        let mut stmt = storage.conn.prepare(&states_range_sql())?;
+        let batches = stmt.query_arrow(duckdb::params![start_ms, end_ms, limit as i64])?;
+        super::write_arrow_ipc(batches)
+    }
+
+    /// Lists states in a range as Arrow IPC bytes (async via spawn_blocking).
+    pub async fn query_opensky_states_range_arrow(
+        &self,
+        start_ms: i64,
+        end_ms: i64,
+        limit: u32,
+    ) -> Result<Vec<u8>, StorageError> {
+        let handle = self.clone();
+        tokio::task::spawn_blocking(move || {
+            handle.query_opensky_states_range_arrow_sync(start_ms, end_ms, limit)
+        })
+        .await
+        .map_err(|e| StorageError::Query(format!("Task join error: {e}")))?
     }
 
     /// Lists states in a range (async via spawn_blocking).
@@ -366,6 +402,106 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    /// `(icao24, time_position_s)` of each row in an Arrow IPC stream, plus its column names.
+    fn arrow_keys(bytes: &[u8]) -> (Vec<String>, Vec<(String, i64)>) {
+        use arrow::array::{Array, Int64Array, StringArray};
+        use arrow::ipc::reader::StreamReader;
+        let reader = StreamReader::try_new(std::io::Cursor::new(bytes), None).unwrap();
+        let columns = reader
+            .schema()
+            .fields()
+            .iter()
+            .map(|f| f.name().clone())
+            .collect();
+        let mut keys = Vec::new();
+        for batch in reader {
+            let batch = batch.unwrap();
+            let icao = batch
+                .column(0)
+                .as_any()
+                .downcast_ref::<StringArray>()
+                .unwrap();
+            let t = batch
+                .column(1)
+                .as_any()
+                .downcast_ref::<Int64Array>()
+                .unwrap();
+            for i in 0..batch.num_rows() {
+                keys.push((icao.value(i).to_string(), t.value(i)));
+            }
+        }
+        (columns, keys)
+    }
+
+    #[test]
+    fn the_range_query_as_arrow_matches_the_rows_query() {
+        let s = storage();
+        s.insert_opensky_states_sync(&[
+            state("3c6444", 300),
+            state("39de4f", 150),
+            state("3c6444", 100),
+            state("3c6444", 900),
+        ])
+        .unwrap();
+
+        let bytes = s
+            .query_opensky_states_range_arrow_sync(50_000, 400_000, 10)
+            .unwrap();
+        let (columns, keys) = arrow_keys(&bytes);
+
+        // The same names as OpenSkyStateRow, so the frontend decodes either.
+        assert_eq!(
+            columns,
+            [
+                "icao24",
+                "time_position_s",
+                "fetched_ms",
+                "data_time_s",
+                "callsign",
+                "latitude",
+                "longitude",
+                "altitude_ft",
+                "ground_speed_kt",
+                "track_deg",
+                "vertical_rate_fpm",
+                "on_ground",
+                "matched",
+            ]
+        );
+        let rows: Vec<(String, i64)> = s
+            .query_opensky_states_range_sync(50_000, 400_000, 10)
+            .unwrap()
+            .into_iter()
+            .map(|r| (r.icao24, r.time_position_s))
+            .collect();
+        assert_eq!(keys, rows);
+    }
+
+    #[test]
+    fn the_range_query_as_arrow_honours_its_limit_and_may_be_empty() {
+        let s = storage();
+        assert!(
+            arrow_keys_or_empty(&s.query_opensky_states_range_arrow_sync(0, 1, 10).unwrap())
+                .is_empty()
+        );
+
+        s.insert_opensky_states_sync(&[state("3c6444", 100), state("3c6444", 200)])
+            .unwrap();
+        let bytes = s
+            .query_opensky_states_range_arrow_sync(0, 1_000_000, 1)
+            .unwrap();
+        assert_eq!(arrow_keys(&bytes).1.len(), 1);
+    }
+
+    /// No rows can mean no bytes at all: the writer starts at the first batch.
+    fn arrow_keys_or_empty(bytes: &[u8]) -> Vec<(String, i64)> {
+        if bytes.is_empty() {
+            Vec::new()
+        } else {
+            arrow_keys(bytes).1
+        }
     }
 
     #[test]

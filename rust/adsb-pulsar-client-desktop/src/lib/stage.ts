@@ -16,7 +16,7 @@
  */
 
 /** Stages `make doctor` recognises. Keep in step with `scripts/stack.sh`. */
-export const STAGES = ["dev", "prod", "staging", "test"] as const;
+export const STAGES = ["dev", "prod", "staging", "test", "load"] as const;
 
 export type Stage = (typeof STAGES)[number];
 
