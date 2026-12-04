@@ -3,6 +3,8 @@ import {
   appendSample,
   downsample,
   formatRate,
+  formatTick,
+  Y_AXIS_WIDTH,
   GAP,
   rateSampleFrom,
   sliceWindow,
@@ -113,3 +115,29 @@ describe("formatRate", () => {
     expect(formatRate(null)).toBe("–");
   });
 });
+
+describe("formatTick", () => {
+  it("drops useless decimals so a 3-digit axis stays narrow", () => {
+    expect(formatTick(0)).toBe("0");
+    expect(formatTick(135)).toBe("135");
+    expect(formatTick(0.25)).toBe("0.25");
+    expect(formatTick(2.5)).toBe("2.5");
+  });
+
+  it("shortens thousands", () => {
+    expect(formatTick(2000)).toBe("2k");
+    expect(formatTick(12_000)).toBe("12k");
+    expect(formatTick(1_500)).toBe("1.5k");
+    expect(formatTick(604_800)).toBe("605k"); // a 7-day histogram bin
+    expect(formatTick(2_500_000)).toBe("2.5M");
+  });
+});
+
+describe("Y axis labels fit the axis", () => {
+  // ~5.5 px per digit at the charts' 9 px tick size, plus 8 px for the tick mark.
+  const fits = (label: string) => label.length * 5.5 + 8 <= Y_AXIS_WIDTH;
+  it.each([0.25, 2.5, 45, 135, 240, 999, 1_500, 12_500, 150_000, 604_800, 2_500_000])("%d", (v) => {
+    expect(fits(formatTick(v))).toBe(true);
+  });
+});
+

@@ -140,3 +140,26 @@ export function formatRate(v: number | null | undefined): string {
   if (v >= 10) return v.toFixed(1);
   return v.toFixed(2);
 }
+
+/**
+ * An axis tick: as short as the value allows ("135", "2.5", "13k", "605k"). Ticks are
+ * round numbers, so the table's fixed decimals ("135.0") only widen the axis.
+ */
+export function formatTick(v: number): string {
+  const trim = (x: number, digits: number) => String(Number(x.toFixed(digits)));
+  // Scaled values keep 3 significant digits at most: "1.5k", "13k", "605k".
+  const scaled = (x: number, unit: string) => `${trim(x, x >= 10 ? 0 : 1)}${unit}`;
+  const a = Math.abs(v);
+  if (a >= 1_000_000) return scaled(v / 1_000_000, "M");
+  if (a >= 1_000) return scaled(v / 1_000, "k");
+  return trim(v, 2);
+}
+
+/**
+ * Y-axis width in px. `formatTick` keeps every label to 4 characters
+ * ("0.25", "240", "1.5k"), which fits 9 px ticks with room for the tick mark.
+ * Fixed rather than Recharts' `width="auto"`, which measures text in the
+ * browser and renders no axis at all under jsdom. Charts must not use a
+ * negative left margin: that is what clipped "135.0" before.
+ */
+export const Y_AXIS_WIDTH = 38;
