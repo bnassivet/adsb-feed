@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { downsample, formatRate, sliceWindow, type RateSample } from "@/lib/rate-history";
+import { downsample, formatRate, formatTick, sliceWindow, Y_AXIS_WIDTH, type RateSample } from "@/lib/rate-history";
 import { GRID_DASH, GRID_STROKE, frostedTooltipStyle } from "@/lib/chart-style";
 
 type SeriesKey = "hits" | "msgs" | "pos" | "osky";
@@ -56,7 +56,7 @@ export function RateHistoryChart({ samples, windowMs }: { samples: RateSample[];
   return (
     <div>
       <ResponsiveContainer width="100%" height={150}>
-        <LineChart data={data} margin={{ top: 4, right: 0, bottom: 0, left: -12 }}>
+        <LineChart data={data} margin={{ top: 4, right: 0, bottom: 0, left: 0 }}>
           <CartesianGrid vertical={false} stroke={GRID_STROKE} strokeDasharray={GRID_DASH} />
           <XAxis
             dataKey="t"
@@ -67,8 +67,8 @@ export function RateHistoryChart({ samples, windowMs }: { samples: RateSample[];
             tick={TICK}
             minTickGap={40}
           />
-          <YAxis yAxisId="lines" tick={TICK} width={44} tickFormatter={(v: number) => formatRate(v)} />
-          <YAxis yAxisId="pos" orientation="right" tick={TICK} width={36} tickFormatter={(v: number) => formatRate(v)} />
+          <YAxis yAxisId="lines" tick={TICK} width={Y_AXIS_WIDTH} tickFormatter={formatTick} />
+          <YAxis yAxisId="pos" orientation="right" tick={TICK} width={Y_AXIS_WIDTH} tickFormatter={formatTick} />
           <Tooltip
             contentStyle={frostedTooltipStyle}
             labelFormatter={(t) => clock(Number(t))}

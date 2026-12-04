@@ -13,7 +13,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { formatRate, toBandRows } from "@/lib/rate-history";
+import { formatRate, formatTick, Y_AXIS_WIDTH, toBandRows } from "@/lib/rate-history";
 import { GRID_DASH, GRID_STROKE, frostedTooltipStyle } from "@/lib/chart-style";
 import type { DbRateStats, DbRateStatsState } from "@/hooks/useDbRateStats";
 import type { RateMetric, RateStats } from "@/lib/types";
@@ -135,7 +135,7 @@ export function RateStatsPanel({ stats }: { stats: DbRateStats }) {
           <div>
             <div className="text-[9px] text-slate-500 uppercase mb-0.5">Over time · P5–P95, mean, median</div>
             <ResponsiveContainer width="100%" height={120}>
-              <ComposedChart data={rows} margin={{ top: 4, right: 4, bottom: 0, left: -16 }}>
+              <ComposedChart data={rows} margin={{ top: 4, right: 4, bottom: 0, left: 0 }}>
                 <CartesianGrid vertical={false} stroke={GRID_STROKE} strokeDasharray={GRID_DASH} />
                 <XAxis
                   dataKey="t"
@@ -146,7 +146,7 @@ export function RateStatsPanel({ stats }: { stats: DbRateStats }) {
                   tick={TICK}
                   minTickGap={30}
                 />
-                <YAxis tick={TICK} width={44} tickFormatter={(v: number) => formatRate(v)} />
+                <YAxis tick={TICK} width={Y_AXIS_WIDTH} tickFormatter={formatTick} />
                 <Tooltip
                   contentStyle={frostedTooltipStyle}
                   labelFormatter={(t) => new Date(Number(t)).toLocaleString()}
@@ -179,10 +179,10 @@ export function RateStatsPanel({ stats }: { stats: DbRateStats }) {
           <div>
             <div className="text-[9px] text-slate-500 uppercase mb-0.5">Distribution · seconds per rate</div>
             <ResponsiveContainer width="100%" height={120}>
-              <BarChart data={histogram} margin={{ top: 4, right: 4, bottom: 0, left: -16 }} barCategoryGap={1}>
+              <BarChart data={histogram} margin={{ top: 4, right: 4, bottom: 0, left: 0 }} barCategoryGap={1}>
                 <CartesianGrid vertical={false} stroke={GRID_STROKE} strokeDasharray={GRID_DASH} />
-                <XAxis dataKey="mid" type="number" domain={[0, "dataMax"]} tick={TICK} tickFormatter={(v: number) => formatRate(v)} />
-                <YAxis tick={TICK} width={44} allowDecimals={false} />
+                <XAxis dataKey="mid" type="number" domain={[0, "dataMax"]} tick={TICK} tickFormatter={formatTick} />
+                <YAxis tick={TICK} width={Y_AXIS_WIDTH} allowDecimals={false} tickFormatter={formatTick} />
                 <Tooltip
                   contentStyle={frostedTooltipStyle}
                   labelFormatter={(_, p) => {
