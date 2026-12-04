@@ -39,6 +39,7 @@
 36. [What's here? and height above ground](#whats-here-and-height-above-ground)
 37. [Observability (Prometheus)](#observability-prometheus)
 38. [Track Table (DataGrid)](#track-table-datagrid)
+39. [Message Rate History & Statistics](#message-rate-history--statistics)
 
 ---
 
@@ -7262,4 +7263,96 @@ and everything downstream is the production code.
   app-data path. Unset, it goes to the stack's app-data dir.
 - **Fixes are out of scope.** The suspects found by reading the code are listed
   in `docs/LOAD_TEST.md`, to be confirmed by a run and approved one by one.
+
+## Message Rate History & Statistics
+
+Hovering the status bar's rates (hits/s, msgs/s, pos/s, osky/s) opens a
+popover. Plan: `docs/plans/2026-12-04-message-rate-history.md`.
+
+The user picks one of **two sources explicitly**, with a segmented control. The
+source never changes because of the selected range.
+
+| Source | Ranges | What it shows | Where it comes from |
+|---|---|---|---|
+| Session (memory), default | 1 min, 5 min, 15 min, 1 h | A line per series. hits and msgs are on the left axis, pos and osky on the right | `useRateHistory`, one sample per `adsb:metrics` tick, held in memory (3,600 samples) |
+| DB history | 6 h, 24 h, 7 d | A table of mean, σ, P50, P95, max and uptime per stream; a P5–P95 band over time with mean and median; a histogram of the rates | `get_rate_stats` (`adsb-data-engine/src/storage/rate_stats.rs`) |
+
+The same statistics are also in **DB History → Message Rates**, a section
+at the same level as Analytics and directly below it. There they cover the
+range being browsed rather than the popover's 6 h / 24 h / 7 d, and the
+range is queried once, not refreshed. The section is closed by default and
+sends no query until it is opened (`useDbRateStats(open, { startMs, endMs })`).
+The hook keys its effect on the two numbers, never on the object: an inline
+`{ startMs, endMs }` is a new object on every render, and keying on it
+re-queried in a loop until the test worker ran out of memory.
+
+Source and ranges are kept in `localStorage`: `adsb-rate-history-source` and
+`adsb-rate-history-range-{session,db}`. DB history is disabled, with a
+reason in its tooltip, unless storage is `available`. Its queries run only
+while it is chosen **and** the popover is open, and refresh every 60 s.
+
+### Session samples are true 1 s rates
+
+`useRateHistory` subscribes to `adsb:metrics` itself and divides each
+counter's change by the elapsed time between two ticks. The status bar's
+figures are averaged over a window (`adsb-metrics-window-secs`). Charting
+those would draw a smoothed copy of the curve, and the result could not be
+compared with the per-second DB statistics.
+
+When the feed stops (elapsed drops to 0) or restarts (elapsed goes back), the
+hook inserts a **gap** sample that breaks the line instead of joining it
+across the outage. `downsample` (at most 300 points drawn) turns any bucket
+that contains a gap into a gap, so the break stays visible on the 1 h view.
+
+The hook is called in `page.tsx`, so history keeps filling while the popover
+is closed. `useTauriEvent` keeps the handler from the first render forever, so
+the OpenSky rate reaches it through a ref.
+
+### What the DB statistics mean
+
+The three choices below are stated in the panel's own footnote:
+
+- **Zeros included.** Counts are zero-filled with `range()` before
+  aggregating. If only seconds that have rows were counted, a quiet receiver
+  would show an inflated mean and every percentile would sit above zero.
+- **Offline excluded, at the connection monitor's threshold.** A run of
+  zero seconds at least as long as the "connection lost" threshold of the
+  connection indicator means the feed was down, or REC was off; it is not
+  quiet traffic. That threshold is `LivenessPolicy::lost_after` (see the
+  Status Event Audit Trail): `socket_read_timeout_secs + 30` for a socket
+  (105 s by default) and `3 × heartbeat_timeout_secs` for MQTT (270 s by
+  default). The `get_rate_stats` Tauri command fills it into
+  `RateStatsQuery.offline_gap_ms` from the desktop's config
+  (`with_connection_lost_gap`), so the statistics and the indicator agree on
+  what an outage is. The value applied comes back as `RateStats.offline_gap_ms`
+  and is printed in the panel's note. `RATE_OFFLINE_GAP_MS` (60 s) is only the
+  fallback for callers that have no connection monitor, such as the agent's
+  tools and the data server's API. Those seconds leave the statistics and appear as
+  `offline_seconds`, which the table shows as "up" %. The runs are found as
+  islands: a running count of non-zero units puts each zero run in its own
+  group. A range with no events at all is reported as entirely offline, not
+  as one long stretch of zeros.
+- **Resolution.** `raw_messages` and `positions` are counted per second.
+  `opensky_states` is counted per minute, by `fetched_ms`: polls arrive 20 to
+  60 s apart, so a per-second rate would be bursts separated by zeros. Its
+  threshold is rounded up to whole minutes and never less than 3 minutes, so
+  one or two empty minutes between polls are not an outage.
+
+Coverage limits:
+
+- msgs in DB mode come from `raw_messages`, which only fills while REC is on.
+- hits are never stored, so they exist only in session mode.
+
+The zero-filled series is built once into a temporary table
+(`rate_stats_active`) and then read three times: summary, buckets and
+histogram. With a CTE it was rebuilt for each of the three reads, and the
+7-day range took 1.8 s; the temp table brings it to 0.78 s (debug build, one
+event per second, measured by the ignored `seven_day_range_timing` test).
+Temp tables live in the connection's own schema, so this also works in remote
+(Quack) mode. The storage lock is held for the whole call, so the fixed table
+name cannot collide.
+
+Histogram bins span [0, P99] (24 by default), and the last bin also takes
+everything above P99. A bin is never narrower than one event per unit: counts
+are whole numbers, so a finer bin would only add empty bars.
 

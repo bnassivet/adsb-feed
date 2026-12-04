@@ -261,6 +261,98 @@ pub struct TimeDistributionQuery {
     pub metric: TimeDistributionMetric,
 }
 
+/// Which stored stream a rate-statistics query measures.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RateMetric {
+    /// Raw SBS-1 messages (`raw_messages`, only filled while recording).
+    #[default]
+    RawMessages,
+    /// Decoded positions (`positions`).
+    Positions,
+    /// OpenSky state vectors, by fetch time (`opensky_states.fetched_ms`).
+    OpenskyStates,
+}
+
+/// Query for message-rate statistics over a time range.
+///
+/// Rates are counted per resolution unit (1 s, or 60 s for OpenSky whose
+/// polls are 20-60 s apart), zero-filled, and runs of silence of at least
+/// `offline_gap_ms` are treated as the feed being offline and left out of
+/// every statistic.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RateStatsQuery {
+    pub start_ms: i64,
+    pub end_ms: i64,
+    /// Number of time buckets for the band chart.
+    pub num_buckets: u32,
+    #[serde(default)]
+    pub metric: RateMetric,
+    /// Histogram bins over [0, P99]; the last bin also takes everything above.
+    /// Defaults to 24 when absent or zero.
+    #[serde(default)]
+    pub histogram_bins: u32,
+    /// Silence at least this long is an outage, not quiet traffic. The
+    /// desktop passes its connection monitor's "connection lost" threshold
+    /// (`LivenessPolicy::lost_after`), so the statistics and the connection
+    /// indicator agree on what an outage is. Absent: [`RATE_OFFLINE_GAP_MS`].
+    #[serde(default)]
+    pub offline_gap_ms: Option<i64>,
+}
+
+/// Fallback outage threshold, for callers with no connection monitor of
+/// their own (the agent's tools, the data server's HTTP API).
+pub const RATE_OFFLINE_GAP_MS: i64 = 60_000;
+
+/// Distribution of per-unit rates (messages/s) over one span.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct RateSummary {
+    pub mean: f64,
+    pub stddev: f64,
+    pub p05: f64,
+    pub p50: f64,
+    pub p95: f64,
+    pub max: f64,
+    /// Seconds counted in the statistics (zero-rate seconds included).
+    pub active_seconds: i64,
+    /// Seconds excluded as offline (silence runs >= the gap threshold).
+    pub offline_seconds: i64,
+}
+
+/// Rate statistics for one time bucket.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RateStatsBucket {
+    pub bucket_ms: i64,
+    pub mean: f64,
+    pub stddev: f64,
+    pub p05: f64,
+    pub p50: f64,
+    pub p95: f64,
+    pub max: f64,
+}
+
+/// One histogram bin of per-unit rates: `lo <= rate < hi`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HistogramBin {
+    pub lo: f64,
+    pub hi: f64,
+    pub count: u64,
+}
+
+/// Result of a rate-statistics query.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct RateStats {
+    /// Counting unit, in seconds (1, or 60 for OpenSky).
+    pub resolution_s: i64,
+    /// Width of each bucket in `buckets`, in ms.
+    pub bucket_width_ms: i64,
+    /// The outage threshold actually applied, in ms.
+    pub offline_gap_ms: i64,
+    pub summary: RateSummary,
+    pub buckets: Vec<RateStatsBucket>,
+    pub histogram: Vec<HistogramBin>,
+}
+
 /// Query parameters for detection range analysis.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DetectionRangeQuery {

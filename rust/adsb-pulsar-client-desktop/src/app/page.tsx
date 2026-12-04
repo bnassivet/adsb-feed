@@ -102,6 +102,7 @@ import { SimulationPanel } from "@/components/SimulationPanel";
 import { ScenarioBar } from "@/components/ScenarioBar";
 import type { AgentTrajectory } from "@/lib/simulation-data";
 import { useMetrics } from "@/hooks/useMetrics";
+import { useRateHistory } from "@/hooks/useRateHistory";
 import { useConnectionStatus } from "@/hooks/useConnectionStatus";
 import { useRecordingState } from "@/hooks/useRecordingState";
 import { useEventsOfInterest } from "@/hooks/useEventsOfInterest";
@@ -733,6 +734,8 @@ export default function Dashboard() {
   // the selection and the browsed span have been resolved.
 
   const metrics = useMetrics();
+  // Kept here, not in the popover, so it fills while the popover is closed.
+  const rateHistory = useRateHistory(openSky.service.status ? (openSky.messageRate?.perSec ?? null) : null);
   const { recordPositions, recordRaw, toggleRecordPositions, toggleRecordRaw } = useRecordingState();
   const [storageStatus, setStorageStatus] = useState<StorageAvailability>("unavailable");
   const [isExporting, setIsExporting] = useState(false);
@@ -2372,6 +2375,7 @@ export default function Dashboard() {
         isImporting={isImporting}
         openSky={openSky.service.status}
         openSkyRate={openSky.messageRate}
+        rateHistory={rateHistory}
       />
       {/* Load-test readout (docs/LOAD_TEST.md); Ctrl+Alt+P. */}
       <PerfOverlay

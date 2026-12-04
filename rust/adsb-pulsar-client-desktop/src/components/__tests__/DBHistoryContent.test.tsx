@@ -264,6 +264,48 @@ describe("DBHistoryContent", () => {
     expect(rejected.compareDocumentPosition(timeline) & FOLLOWING).toBeTruthy();
   });
 
+  it("Message Rates sits right under Analytics, at the same level", async () => {
+    mockInvokeResponse("get_storage_stats", sampleStats);
+    mockBrowseResponses();
+    const user = userEvent.setup();
+    render(<DBHistoryContent {...baseProps} />);
+    await user.click(await screen.findByTestId("dbhist-preset-24h"));
+    const analytics = await screen.findByTestId("dbhist-analytics");
+    const rates = screen.getByTestId("dbhist-message-rates");
+    expect(rates.parentElement).toBe(analytics.parentElement);
+    expect(analytics.nextElementSibling).toBe(rates);
+    expect(rates.tagName).toBe("DETAILS");
+  });
+
+  it("Message Rates is closed by default and queries the browsed range once opened", async () => {
+    mockInvokeResponse("get_storage_stats", sampleStats);
+    mockBrowseResponses();
+    const queries: { start_ms: number; end_ms: number; metric: string }[] = [];
+    mockInvokeResponse("get_rate_stats", ({ query }: { query: { start_ms: number; end_ms: number; metric: string } }) => {
+      queries.push(query);
+      return {
+        resolution_s: 1,
+        bucket_width_ms: 300_000,
+        offline_gap_ms: 105_000,
+        summary: { mean: 12, stddev: 3, p05: 2, p50: 11, p95: 20, max: 31, active_seconds: 80_000, offline_seconds: 6_400 },
+        buckets: [{ bucket_ms: 0, mean: 12, stddev: 3, p05: 2, p50: 11, p95: 20, max: 31 }],
+        histogram: [{ lo: 0, hi: 10, count: 80_000 }],
+      };
+    });
+    const user = userEvent.setup();
+    render(<DBHistoryContent {...baseProps} />);
+    await user.click(await screen.findByTestId("dbhist-preset-24h"));
+    const section = await screen.findByTestId("dbhist-message-rates");
+    expect(section).not.toHaveAttribute("open");
+    expect(queries).toHaveLength(0);
+
+    await user.click(screen.getByText("Message Rates"));
+    expect(await screen.findByTestId("rate-stats-table")).toBeInTheDocument();
+    expect(queries.map((q) => q.metric).sort()).toEqual(["opensky_states", "positions", "raw_messages"]);
+    // The browsed range, not the popover's own.
+    expect(queries[0].end_ms - queries[0].start_ms).toBe(24 * 3_600_000);
+  });
+
   it("Rejected Positions is closed by default and loads only once opened", async () => {
     mockInvokeResponse("get_storage_stats", sampleStats);
     mockInvokeResponse("get_rejected_positions", {

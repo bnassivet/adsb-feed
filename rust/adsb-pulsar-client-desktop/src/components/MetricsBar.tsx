@@ -5,6 +5,8 @@ import { formatBytes } from "@/lib/format";
 import { creditLevel, type OpenSkyStatus } from "@/lib/opensky";
 import { rateWindowMs } from "@/lib/opensky-rate";
 import type { OpenSkyMessageRate } from "@/hooks/useOpenSky";
+import type { RateSample } from "@/lib/rate-history";
+import { RateHistoryPopover } from "./RateHistoryPopover";
 
 interface Props {
   metrics: MetricsWithRates;
@@ -28,6 +30,8 @@ interface Props {
   openSky?: OpenSkyStatus | null;
   /** Distinct OpenSky reports received. Shown only beside a reporting service. */
   openSkyRate?: OpenSkyMessageRate | null;
+  /** Session rate history (`useRateHistory`). Present, hovering the rates opens their chart. */
+  rateHistory?: RateSample[];
 }
 
 const CREDIT_CLASS = { ok: "text-slate-200", warn: "text-amber-400", high: "text-red-400" };
@@ -75,10 +79,10 @@ export function MetricsBar({
   metrics, recordPositions, recordRaw, onToggleRecordPositions, onToggleRecordRaw,
   storageStatus, onReleaseStorage, onReclaimStorage, onSwapDatabase, isSwapping, onExportDatabase, isExporting,
   onImportDatabase, isImporting,
-  shareStatus, onStartSharing, onStopSharing, openSky, openSkyRate,
+  shareStatus, onStartSharing, onStopSharing, openSky, openSkyRate, rateHistory,
 }: Props) {
-  return (
-    <div className="flex items-center gap-6 px-4 py-2 bg-slate-900 border-t border-slate-700 text-xs text-slate-400">
+  const rates = (
+    <>
       <span title="Every line received from the source, including heartbeats and non-MSG lines">
         <span className="text-slate-500">hits/s:</span>{" "}
         <span className="text-slate-200 font-mono">
@@ -105,6 +109,17 @@ export function MetricsBar({
           <span className="text-slate-500">osky/s:</span>{" "}
           <span className="text-violet-300 font-mono">{openSkyRate.perSec.toFixed(2)}</span>
         </span>
+      )}
+    </>
+  );
+  return (
+    <div className="flex items-center gap-6 px-4 py-2 bg-slate-900 border-t border-slate-700 text-xs text-slate-400">
+      {rateHistory ? (
+        <RateHistoryPopover samples={rateHistory} dbAvailable={storageStatus === "available"}>
+          {rates}
+        </RateHistoryPopover>
+      ) : (
+        rates
       )}
       <span>
         <span className="text-slate-500">sent:</span>{" "}
