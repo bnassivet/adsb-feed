@@ -11,11 +11,11 @@ use adsb_data_engine::{
     AircraftSummary, BboxQuery, CreateEventOfInterest, CreateScenario, CreateScenarioTrack,
     DetectionRangeQuery, DetectionRangeSector, EventOfInterest, EventOfInterestQuery,
     FlightSummary, FlightSummaryQuery, HourlyHeatmapCell, HourlyHeatmapQuery, ImportPreview,
-    ImportResult, MessageTypeBucket, PositionRecord, RawMessageQuery, RawSbsRecord, Scenario,
-    ScenarioTrack, ScenarioWithTracks, ShareInfo, ShareStatus, StatusEvent, StatusEventQuery,
-    StatusEventStatus, StatusEventType, StorageHandle, StorageStats, TimeDistributionBucket,
-    TimeDistributionQuery, TrajectoryQuery, UpdateEventOfInterest, UpdateScenario,
-    UpdateScenarioTrack,
+    ImportResult, MessageTypeBucket, PositionRecord, RateStats, RateStatsQuery, RawMessageQuery,
+    RawSbsRecord, Scenario, ScenarioTrack, ScenarioWithTracks, ShareInfo, ShareStatus, StatusEvent,
+    StatusEventQuery, StatusEventStatus, StatusEventType, StorageHandle, StorageStats,
+    TimeDistributionBucket, TimeDistributionQuery, TrajectoryQuery, UpdateEventOfInterest,
+    UpdateScenario, UpdateScenarioTrack,
 };
 use adsb_opensky_server::api_client::ApiClient as OsClient;
 use adsb_pulsar_client::Config;
@@ -635,6 +635,36 @@ pub async fn get_time_distribution(
     state: State<'_, AppState>,
 ) -> Result<Vec<TimeDistributionBucket>, String> {
     adsb_data_server::tool_service::get_time_distribution(&state.storage, query).await
+}
+
+/// Get message-rate statistics for one stored stream over a time range.
+///
+/// Silence counts as an outage from the same point the connection indicator
+/// says "connection lost", unless the caller sets its own threshold.
+#[tauri::command]
+pub async fn get_rate_stats(
+    query: RateStatsQuery,
+    state: State<'_, AppState>,
+) -> Result<RateStats, String> {
+    let query = {
+        let config = state.config.lock().map_err(|e| e.to_string())?;
+        with_connection_lost_gap(query, &config)
+    };
+    adsb_data_server::tool_service::get_rate_stats(&state.storage, query).await
+}
+
+/// Fills the query's outage threshold with the connection monitor's
+/// "connection lost" time (`LivenessPolicy::lost_after`) for the configured
+/// source: `read_timeout + 30 s` for a socket, `3 x heartbeat` for MQTT.
+pub(crate) fn with_connection_lost_gap(
+    mut query: RateStatsQuery,
+    config: &Config,
+) -> RateStatsQuery {
+    if query.offline_gap_ms.is_none() {
+        let lost = config.liveness_policy().lost_after;
+        query.offline_gap_ms = Some(i64::try_from(lost.as_millis()).unwrap_or(i64::MAX));
+    }
+    query
 }
 
 /// Get raw-message counts per (time bucket, SBS-1 transmission type).
@@ -2001,4 +2031,46 @@ pub async fn what_is_here(
         depth: depth.as_ref().ok().cloned().flatten(),
         depth_error: depth.err(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use adsb_pulsar_client::SourceKind;
+
+    #[test]
+    fn rate_stats_outage_is_the_socket_connection_lost_threshold() {
+        let config = Config {
+            source_kind: SourceKind::Socket,
+            socket_read_timeout_secs: 75,
+            ..Config::default()
+        };
+        let q = with_connection_lost_gap(RateStatsQuery::default(), &config);
+        assert_eq!(q.offline_gap_ms, Some(105_000));
+        assert_eq!(
+            q.offline_gap_ms,
+            Some(config.liveness_policy().lost_after.as_millis() as i64)
+        );
+    }
+
+    #[test]
+    fn rate_stats_outage_follows_the_mqtt_heartbeat() {
+        let config = Config {
+            source_kind: SourceKind::Mqtt,
+            heartbeat_timeout_secs: 90,
+            ..Config::default()
+        };
+        let q = with_connection_lost_gap(RateStatsQuery::default(), &config);
+        assert_eq!(q.offline_gap_ms, Some(270_000));
+    }
+
+    #[test]
+    fn rate_stats_keeps_an_explicit_threshold() {
+        let q = RateStatsQuery {
+            offline_gap_ms: Some(5_000),
+            ..Default::default()
+        };
+        let q = with_connection_lost_gap(q, &Config::default());
+        assert_eq!(q.offline_gap_ms, Some(5_000));
+    }
 }

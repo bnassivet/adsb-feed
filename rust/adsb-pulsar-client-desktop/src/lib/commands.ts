@@ -41,6 +41,8 @@ import type {
   StorageMode,
   StorageStats,
   MessageTypeBucket,
+  RateStats,
+  RateStatsQuery,
   TimeDistributionBucket,
   TimeDistributionQuery,
   TrajectoryQuery,
@@ -239,6 +241,11 @@ export async function getTimeDistribution(
   query: TimeDistributionQuery
 ): Promise<TimeDistributionBucket[]> {
   return invoke("get_time_distribution", { query });
+}
+
+/** Message-rate statistics (mean, σ, percentiles, histogram) for one stored stream. */
+export async function getRateStats(query: RateStatsQuery): Promise<RateStats> {
+  return invoke("get_rate_stats", { query });
 }
 
 export async function getStorageStats(): Promise<StorageStats> {

@@ -479,6 +479,67 @@ export interface TimeDistributionQuery {
   metric?: TimeDistributionMetric;
 }
 
+/** Stored stream a rate-statistics query measures (mirrors Rust `RateMetric`). */
+export type RateMetric = "raw_messages" | "positions" | "opensky_states";
+
+/** Query for message-rate statistics (mirrors Rust `RateStatsQuery`). */
+export interface RateStatsQuery {
+  start_ms: number;
+  end_ms: number;
+  num_buckets: number;
+  metric: RateMetric;
+  /** 0 = server default (24). */
+  histogram_bins: number;
+  /**
+   * Silence at least this long is an outage. Leave unset: the desktop fills
+   * in its connection monitor's "connection lost" threshold.
+   */
+  offline_gap_ms?: number;
+}
+
+/** Distribution of per-unit rates, in messages/s (mirrors Rust `RateSummary`). */
+export interface RateSummary {
+  mean: number;
+  stddev: number;
+  p05: number;
+  p50: number;
+  p95: number;
+  max: number;
+  /** Seconds in the statistics, quiet (zero-rate) seconds included. */
+  active_seconds: number;
+  /** Seconds left out as offline: silences of at least `RateStats.offline_gap_ms`. */
+  offline_seconds: number;
+}
+
+export interface RateStatsBucket {
+  bucket_ms: number;
+  mean: number;
+  stddev: number;
+  p05: number;
+  p50: number;
+  p95: number;
+  max: number;
+}
+
+/** One histogram bin: `lo <= rate < hi` (the last bin also takes the max). */
+export interface HistogramBin {
+  lo: number;
+  hi: number;
+  count: number;
+}
+
+/** Result of `get_rate_stats` (mirrors Rust `RateStats`). */
+export interface RateStats {
+  /** Counting unit in seconds: 1, or 60 for OpenSky. */
+  resolution_s: number;
+  bucket_width_ms: number;
+  /** Outage threshold applied: the connection monitor's "connection lost" time. */
+  offline_gap_ms: number;
+  summary: RateSummary;
+  buckets: RateStatsBucket[];
+  histogram: HistogramBin[];
+}
+
 /** A receiver antenna's position (`adsb_data_engine::ReceiverPosition`). */
 export interface ReceiverPosition {
   latitude: number;

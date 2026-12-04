@@ -11,6 +11,8 @@ import { DBHistoryAnalytics } from "./DBHistoryAnalytics";
 import { StatusTimeline } from "./StatusTimeline";
 import { RejectedPositions } from "./RejectedPositions";
 import { OpenSkyCreditsChart } from "./OpenSkyCreditsChart";
+import { RateStatsView } from "./RateStatsPanel";
+import { useDbRateStats } from "@/hooks/useDbRateStats";
 import { browseReducer, initialBrowseState } from "@/lib/browse-reducer";
 import { DataGrid, type GridGroup } from "./data-grid/DataGrid";
 import { buildFlightColumns } from "./db-history/flightColumns";
@@ -105,6 +107,9 @@ export function DBHistoryContent({
   const [startMs, setStartMs] = useState(() => now - PRESET_DURATIONS["24h"]);
   const [endMs, setEndMs] = useState(() => now);
   const [rejectedOpen, setRejectedOpen] = useState(false);
+  const [ratesOpen, setRatesOpen] = useState(false);
+  // Queries only while its section is open, over the browsed range.
+  const rateStats = useDbRateStats(ratesOpen, { startMs, endMs });
   const [granularity, setGranularity] = useState<TimeGranularity>("1h");
   const [timeMetric, setTimeMetric] = useState<TimeDistributionMetric>("positions");
 
@@ -629,6 +634,21 @@ export function DBHistoryContent({
               messageTypeBuckets={messageTypeBuckets}
             />
           )}
+
+          {/* Message Rates — statistics of per-second rates over the browsed
+              range; the status-bar popover's DB view. Same level as Analytics.
+              Queries nothing until opened. */}
+          <details
+            className="group border-t border-slate-800"
+            data-testid="dbhist-message-rates"
+            onToggle={(e) => setRatesOpen(e.currentTarget.open)}
+          >
+            <summary className="flex items-center gap-1.5 cursor-pointer select-none px-3 py-1.5 text-xs font-semibold text-slate-400 list-none [&::-webkit-details-marker]:hidden">
+              <span className="text-[10px] transition-transform duration-150 group-open:rotate-90">▶</span>
+              Message Rates
+            </summary>
+            <div className="px-3 pb-2">{ratesOpen && <RateStatsView state={rateStats} />}</div>
+          </details>
 
         </div>
       )}

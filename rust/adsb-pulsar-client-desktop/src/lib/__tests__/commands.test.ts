@@ -8,6 +8,7 @@ import {
   getTrajectory,
   getAircraftSummary,
   getTimeDistribution,
+  getRateStats,
   getStorageStats,
   getOpenSkyStateCount,
   queryOpenSkyHistory,
@@ -195,6 +196,33 @@ describe("Historical query commands", () => {
       expect(await getAircraftSummaryArrow(1_000, 2_000)).toBe(bytes);
       await getAircraftSummaryArrow();
       expect(sent).toEqual([{ startMs: 1_000, endMs: 2_000 }, { startMs: null, endMs: null }]);
+    });
+  });
+
+  describe("getRateStats", () => {
+    it("sends the query under `query` and returns the stats", async () => {
+      const stats = {
+        resolution_s: 1,
+        bucket_width_ms: 60_000,
+        offline_gap_ms: 105_000,
+        summary: { mean: 1, stddev: 0, p05: 1, p50: 1, p95: 1, max: 1, active_seconds: 60, offline_seconds: 0 },
+        buckets: [],
+        histogram: [],
+      };
+      mockInvokeResponse("get_rate_stats", (args: unknown) => {
+        expect(args).toEqual({
+          query: { start_ms: 0, end_ms: 60_000, num_buckets: 1, metric: "positions", histogram_bins: 0 },
+        });
+        return stats;
+      });
+      const result = await getRateStats({
+        start_ms: 0,
+        end_ms: 60_000,
+        num_buckets: 1,
+        metric: "positions",
+        histogram_bins: 0,
+      });
+      expect(result.summary.active_seconds).toBe(60);
     });
   });
 

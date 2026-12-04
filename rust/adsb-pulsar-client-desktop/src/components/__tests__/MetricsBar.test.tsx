@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MetricsBar } from "../MetricsBar";
 import type { MetricsWithRates } from "@/hooks/useMetrics";
@@ -442,5 +442,30 @@ describe("MetricsBar — OpenSky credits", () => {
   it("hides the rate while no OpenSky service has reported", () => {
     render(<MetricsBar metrics={makeMetrics()} openSkyRate={{ perSec: 1, total: 1 }} />);
     expect(screen.queryByTestId("opensky-msg-rate")).toBeNull();
+  });
+
+  it("opens the rate history when the rates are hovered", () => {
+    render(
+      <MetricsBar
+        metrics={makeMetrics()}
+        storageStatus="available"
+        rateHistory={[{ t: 0, hits: 40, msgs: 8, pos: 2, osky: null }]}
+      />,
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.mouseEnter(screen.getByText("msgs/s:"));
+    expect(screen.getByRole("dialog", { name: /message rate/i })).toBeInTheDocument();
+  });
+
+  it("offers DB history only while storage is available", () => {
+    render(<MetricsBar metrics={makeMetrics()} storageStatus="released" rateHistory={[]} />);
+    fireEvent.mouseEnter(screen.getByText("msgs/s:"));
+    expect(screen.getByRole("radio", { name: /db history/i })).toBeDisabled();
+  });
+
+  it("has no rate popover without a history", () => {
+    render(<MetricsBar metrics={makeMetrics()} />);
+    fireEvent.mouseEnter(screen.getByText("msgs/s:"));
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

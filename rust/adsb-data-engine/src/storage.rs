@@ -31,6 +31,7 @@ mod receivers;
 mod flight_cache;
 
 mod opensky;
+mod rate_stats;
 pub use opensky::OPENSKY_TRACK_SETTLED_S;
 
 /// SQL and parameters for one summary row per aircraft seen in the window,

@@ -9,10 +9,10 @@
 use adsb_data_engine::SharedStorage;
 use adsb_data_engine::{
     AircraftSummary, EventOfInterest, EventOfInterestQuery, FlightSummary, FlightSummaryQuery,
-    HourlyHeatmapCell, HourlyHeatmapQuery, MessageTypeBucket, PositionRecord, Scenario,
-    ScenarioWithTracks, StorageStats, TimeDistributionBucket, TimeDistributionQuery,
-    TrajectoryQuery, WeatherSnapshotKey, WeatherSnapshotMeta, WeatherSnapshotQuery,
-    WeatherSnapshotRecord,
+    HourlyHeatmapCell, HourlyHeatmapQuery, MessageTypeBucket, PositionRecord, RateStats,
+    RateStatsQuery, Scenario, ScenarioWithTracks, StorageStats, TimeDistributionBucket,
+    TimeDistributionQuery, TrajectoryQuery, WeatherSnapshotKey, WeatherSnapshotMeta,
+    WeatherSnapshotQuery, WeatherSnapshotRecord,
 };
 
 /// Returned (and relayed to the agent) when the DuckDB connection is `None`
@@ -80,6 +80,19 @@ pub async fn get_time_distribution(
     s.get_time_distribution(query)
         .await
         .map_err(|e| e.to_string())
+}
+
+/// Get message-rate statistics (mean, σ, percentiles, histogram) for one
+/// stored stream over a time range.
+pub async fn get_rate_stats(
+    storage: &SharedStorage,
+    query: RateStatsQuery,
+) -> Result<RateStats, String> {
+    let guard = storage.read().await;
+    let s = guard
+        .as_ref()
+        .ok_or_else(|| STORAGE_UNAVAILABLE.to_string())?;
+    s.get_rate_stats(query).await.map_err(|e| e.to_string())
 }
 
 /// Get raw-message counts per (time bucket, SBS-1 transmission type).
@@ -205,6 +218,35 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(err, STORAGE_UNAVAILABLE);
+    }
+
+    #[tokio::test]
+    async fn rate_stats_unavailable_when_none() {
+        let err = get_rate_stats(&empty_storage(), RateStatsQuery::default())
+            .await
+            .unwrap_err();
+        assert_eq!(err, STORAGE_UNAVAILABLE);
+    }
+
+    #[tokio::test]
+    async fn rate_stats_against_real_storage() {
+        let handle =
+            adsb_data_engine::StorageHandle::open(adsb_data_engine::StorageConfig::default())
+                .expect("open in-memory storage");
+        let storage: SharedStorage = Arc::new(RwLock::new(Some(handle)));
+        let stats = get_rate_stats(
+            &storage,
+            RateStatsQuery {
+                start_ms: 0,
+                end_ms: 60_000,
+                num_buckets: 1,
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("rate stats");
+        assert_eq!(stats.resolution_s, 1);
+        assert_eq!(stats.summary.offline_seconds, 60);
     }
 
     #[tokio::test]
