@@ -36,7 +36,18 @@ La même API de jobs sert les deux modes.
   - Un `ATTACH` garde un état côté serveur entre les appels.
   - Réglages serveur : `quack_server_max_connections` et `quack_server_stream_buffer_bytes`.
 
-## Phase 0 — Migration DuckDB 2.0.1 (branche `feature/duckdb-2.0.1`, PR séparée)
+## Branches et ordre de fusion
+
+C'est l'utilisateur qui fusionne et qui pousse. Claude se contente de commiter.
+
+0. **Avant la fusion** : recopier ce plan, qui contient maintenant cette section et le nouveau nom de branche, dans `rust/adsb-pulsar-client-desktop/docs/plans/2026-12-05-sql-workbook.md`, puis le commiter sur `feature/duckdb_sql_workbook`.
+1. **`feature/duckdb_sql_workbook` → `main`.** La branche ne contient qu'un commit, ce plan (`5e74e24`), et elle est à jour avec `main`. Cette fusion, uniquement documentaire et sans risque, met le plan sur `main` : la phase 0 pourra s'y référer.
+2. **`feature/duckdb_v2_migration`**, créée depuis le `main` à jour, reçoit la phase 0. Elle passe par sa propre PR et doit être fusionnée avant toute la suite.
+3. **Workbook (phases 1 à 4)** : la branche est recréée depuis `main` après la fusion de la phase 0. Après un *squash merge*, l'ancienne `feature/duckdb_sql_workbook` paraîtrait non fusionnée ; on la supprime et on la recrée.
+
+Nettoyage possible : `feature/duckdb_quack` (locale et distante) a déjà été fusionnée par squash dans la PR #18 (`553834d`). Elle peut être supprimée.
+
+## Phase 0 — Migration DuckDB 2.0.1 (branche `feature/duckdb_v2_migration`, PR séparée)
 
 1. **Montée de version.** `duckdb = "=1.20001.0"`, et `arrow` aligné sur la version majeure dont dépend duckdb (voir `adsb-data-engine/Cargo.toml`). Le commentaire du pin est mis à jour.
 2. **Remise au vert.** `cargo test --workspace`, clippy et fmt doivent passer. Points à surveiller :
@@ -164,7 +175,7 @@ En remote, `stream_arrow` reste poussé vers le serveur : seul le résultat tran
 
 **Refactor à approuver.** `DBHistoryPanel` code le titre en dur (:153, :270). Je propose d'ajouter une prop `title` et de réutiliser ce composant pour le panneau SQL, plutôt que d'en copier les 311 lignes. Le comportement de DB History ne change pas. Je signale sans le corriger un bug existant : le DB History flottant ne reçoit pas `onAddToAnalysis`.
 
-## Ordre TDD (un cycle rouge → vert → refactor par commit, branche `feature/duckdb_sql_workbook`, rebasée sur la phase 0)
+## Ordre TDD (un cycle rouge → vert → refactor par commit, branche `feature/duckdb_sql_workbook` recréée depuis `main` une fois la phase 0 fusionnée)
 
 1. Garde
 2. `clone_connection_sync` + `LocalExecutor` (FIFO, troncature, schéma, durées)
