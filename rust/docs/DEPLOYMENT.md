@@ -27,16 +27,18 @@ own gcc.
 ```bash
 cd rust
 make feed-arm64      # ~19s,    2.1 MB
-make server-arm64    # ~10 min, 38 MB (bundled DuckDB, statically linked)
+make server-arm64    # ~12 min, 50 MB (bundled DuckDB 2.0.1, statically linked)
 make edge-arm64      # both
 ```
 
 Measured on an M-series Mac, 16 CPUs / 7.7 GB Docker VM. Both artifacts were
 verified as `ELF 64-bit LSB pie executable, ARM aarch64` and smoke-tested in an
 `aarch64` Debian container: `adsb-data-server` opens DuckDB, creates the
-database file and starts its MQTT source.
+database file and starts its MQTT source. The DuckDB 2.0.1 build was also run
+on Debian bookworm (glibc 2.36) with Quack sharing on: it shares, and stops
+sharing on exit.
 
-The 38 MB is DuckDB statically linked — budget for it on a small SD card. The
+The 50 MB is mostly DuckDB statically linked (38 MB on DuckDB 1.5.5) — budget for it on a small SD card. The
 feed client, which a 32-bit node runs alone, stays at 2.1 MB.
 
 ### What does not work, and why
@@ -256,6 +258,32 @@ Off by default (`share = false`). Before enabling it:
   that flag is the signal your deployment is missing its proxy.
 
 Treat it as homelab-grade on a trusted LAN. Never port-forward it.
+
+### Upgrading DuckDB (1.5.5 → 2.0.1)
+
+The upgrade is one-way, and Quack does not work across the two versions
+(`adsb-data-engine/docs/DESIGN.md` → DuckDB 2.0). On every node and desktop:
+
+1. **Stop** the recorder and every desktop pointed at it. A clean stop
+   checkpoints, so no WAL is left for the new version to replay.
+2. **Back up** each database: the recorder's `db_path`, and on each desktop
+   `adsb_history.db` and `adsb_local.db` under the app-data directory. These
+   backups are the only way back: files that 2.0.1 creates cannot be opened by
+   1.5.5, and nothing converts them back.
+3. **Check** the backup copies before trusting them:
+   `cargo run --release -p adsb-data-engine --example db_compat_probe -- <copy>`
+   built on the old pin and on the new one; the two outputs must be identical.
+4. **Deploy** the recorder and the desktops together. A remote desktop on the
+   other version shows storage as unavailable until both sides match; it never
+   falls back to its own file.
+5. Any other Quack client (a `duckdb` CLI, notebooks, the webapp attaching the
+   share) needs DuckDB 2.0.1 as well.
+6. **Check the share token is at least 4 characters.** The 2.0.1 Quack server
+   rejects shorter tokens, which 1.5.5 accepted. The recorder does not stop: it
+   keeps recording, logs a WARN (`Quack server token must be at least 4
+   characters long`), and serves nothing, so remote desktops cannot attach.
+7. The 2.0.1 `adsb-data-server` binary is about 50 MB (38 MB before). Check
+   the free space on small SD cards.
 
 ## Pointing a desktop at this node
 

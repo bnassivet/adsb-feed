@@ -218,12 +218,26 @@ See `docs/DEPLOYMENT.md`. The short version:
   `default-features = false` so it does not pull a rustls TLS stack for what is a
   plain-text LAN hop
 - `adsb-data-engine` uses the `duckdb` crate via C FFI — no extra system packages needed beyond the Rust toolchain; DuckDB is statically linked
-- **The `duckdb` version is pinned exactly** (`=1.10505.0`, DuckDB v1.5.5). Not hygiene: the
+- **The `duckdb` version is pinned exactly** (`=1.20001.0`, DuckDB v2.0.1). Not hygiene: the
   `quack` extension is *not* statically linked into the bundled build and is autoinstalled from
   `extensions.duckdb.org` at runtime, and extension binaries are keyed to the exact DuckDB build,
   so version drift invalidates the cached extension. The previous `"1.2"` was a caret requirement
   that had silently resolved to 1.4.4 and would have accepted the 1.105xx line on any `cargo update`.
-- **`arrow` must track the major that `duckdb` depends on** (currently 58). `Statement::query_arrow`
+- **DuckDB upgrades: what the 1.5.5 → 2.0.1 move taught** (engine `docs/DESIGN.md` → DuckDB 2.0):
+  - **Storage is forward-only.** 2.0.1 reads 1.4.4/1.5.5 files identically and keeps their header
+    at storage version 64 after writes; files it *creates* are version 999, which 1.5.5 refuses.
+    `tests/storage_compat.rs` pins the old-file read against a fixture written by 1.5.5; check real
+    files with `examples/db_compat_probe.rs` on **copies**, never on a live database.
+  - **Quack does not cross versions** (either direction): the recorder and every remote desktop
+    upgrade together.
+  - **The debug build of DuckDB asserts on leaks** (`allocation_count == 0`) and aborts the whole
+    test binary, so one bad teardown reads as "all engine tests crashed". Find the culprit with
+    `--test-threads=1`. It caught a real bug (shared storage closed without `quack_stop`).
+  - **Quack teardown order matters**: close clients before the server, and never close a serving
+    database without `quack_stop` (now done in `Storage::drop`), or the client blocks forever.
+  - **Disk**: a debug workspace build with DuckDB 2.0 is ~20 GB of `target/debug`. A full disk
+    surfaces as a bare `ar` failure in `libduckdb-sys`, not as "no space left".
+- **`arrow` must track the major that `duckdb` depends on** (currently 60). `Statement::query_arrow`
   returns duckdb's own `RecordBatch`; a skew resolves *both* arrow versions into the lockfile and
   the types fail to unify — the giveaway is `expected RecordBatch, but it yields RecordBatch`.
 
