@@ -46,7 +46,7 @@ cargo --version  # 1.92 (rust-toolchain.toml)
 ```
 
 No `duckdb` CLI needed — and **do not install one to poke the database**. The
-`duckdb` crate is pinned exactly (`=1.10505.0`); an arbitrary CLI version
+`duckdb` crate is pinned exactly (`=1.20001.0`, DuckDB 2.0.1); an arbitrary CLI version
 opening `adsb_history.db` can migrate its on-disk format irreversibly. Use
 `driver.sh purge`, which goes through the workspace's own pinned build.
 

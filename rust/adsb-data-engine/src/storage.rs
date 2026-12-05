@@ -137,6 +137,21 @@ struct Storage {
     is_remote: bool,
 }
 
+impl Drop for Storage {
+    /// Stop the Quack server before the connection goes. Closing a database
+    /// that is still serving leaves every attached client unable to detach:
+    /// DuckDB 1.5.5 aborted the client process, 2.0.1 blocks it forever. Runs
+    /// for every way storage closes: daemon shutdown, release, swap, mode
+    /// change.
+    fn drop(&mut self) {
+        if let ShareStatus::Active(info) = &self.share_status
+            && let Err(e) = share::stop(&self.conn, &info.listen_uri)
+        {
+            warn!("Could not stop sharing {} on close: {e}", info.listen_uri);
+        }
+    }
+}
+
 /// Tables recorded from a live feed. In remote mode these are not created at
 /// all -- views over the attached daemon's catalog take their place.
 /// Catalog alias for an attached remote daemon.
@@ -9961,6 +9976,59 @@ mod tests {
             seen_by_daemon
         );
         assert_eq!(daemon.list_receivers_sync().unwrap()[0].source_id, "pi-a");
+
+        // DuckDB 2.0.1 / quack: a server that ran `quack_query_by_name` for a
+        // client keeps that client's session, and `quack_stop` does not free
+        // it. Destroying the daemon's instance then trips the debug-build
+        // assertion `allocation_count == 0` (allocator.cpp) and aborts the
+        // whole test binary; release builds only leak at shutdown. Passed on
+        // 1.5.5. Close the client, and never destroy the daemon here, until
+        // upstream frees server sessions on shutdown. Remove the `forget` to
+        // check whether a newer DuckDB has fixed it.
+        drop(client);
+        std::mem::forget(daemon);
+    }
+
+    #[test]
+    fn closing_a_shared_database_lets_attached_clients_close() {
+        // A sharing database closed with a client still attached (daemon
+        // shutdown, release, swap, mode change) must stop its Quack server
+        // first. Otherwise the client cannot detach: on DuckDB 1.5.5 closing
+        // it aborted the process, on 2.0.1 it blocks forever. Measured with
+        // examples/quack_shutdown_probe.rs.
+        use crate::types::RemoteConfig;
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let daemon = StorageHandle::open(share_config_on(port)).unwrap();
+        let Ok(info) = daemon.start_sharing_sync() else {
+            assert!(!quack_available(), "sharing failed with quack available");
+            return;
+        };
+        let client = StorageHandle::open(StorageConfig {
+            remote: Some(RemoteConfig {
+                uri: format!("quack:localhost:{port}"),
+                token: Some(info.token),
+                disable_ssl: None,
+            }),
+            ..test_config()
+        })
+        .expect("attach to the daemon");
+
+        drop(daemon);
+
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            drop(client);
+            let _ = tx.send(());
+        });
+        rx.recv_timeout(Duration::from_secs(10))
+            .expect("the client closes once the daemon is gone");
     }
 
     #[test]
@@ -10002,6 +10070,38 @@ mod tests {
             ShareStatus::Active(first)
         );
         handle.stop_sharing_sync().unwrap();
+    }
+
+    #[test]
+    fn a_share_token_under_four_characters_leaves_the_database_unshared() {
+        // DuckDB 2.0.1's Quack server rejects tokens shorter than 4 characters
+        // (1.5.5 accepted them). A recorder configured that way still records
+        // but serves nothing, and only says so in a WARN line. Pinned so a
+        // DuckDB that changes the rule is noticed; DEPLOYMENT.md documents it.
+        if !quack_available() {
+            return;
+        }
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let mut cfg = share_config_on(port);
+        if let Some(share) = cfg.share.as_mut() {
+            share.token = Some("abc".to_string());
+        }
+        let handle = StorageHandle::open(cfg).unwrap();
+
+        let err = handle.start_sharing_sync().unwrap_err().to_string();
+        assert!(
+            err.contains("at least 4 characters"),
+            "unexpected error: {err}"
+        );
+        assert!(matches!(
+            handle.sharing_status_sync().unwrap(),
+            ShareStatus::Unavailable { .. }
+        ));
+        assert!(handle.get_stats_sync().is_ok(), "storage must keep working");
     }
 
     #[test]

@@ -233,8 +233,8 @@ cargo test -p adsb-data-engine storage        # Storage only
 
 | Crate | Purpose |
 |-------|---------|
-| [duckdb](https://crates.io/crates/duckdb) =1.10505.0 | Embedded OLAP database, DuckDB v1.5.5 (statically linked; pinned exactly — see below) |
-| [arrow](https://crates.io/crates/arrow) 58 | IPC serialization for query results (must track duckdb's major) |
+| [duckdb](https://crates.io/crates/duckdb) =1.20001.0 | Embedded OLAP database, DuckDB v2.0.1 (statically linked; pinned exactly — see below) |
+| [arrow](https://crates.io/crates/arrow) 60 | IPC serialization for query results (must track duckdb's major) |
 | [chrono](https://crates.io/crates/chrono) + chrono-tz | Timezone-aware timestamp conversion |
 | [tokio](https://crates.io/crates/tokio) | Async wrappers via `spawn_blocking` |
 | [uuid](https://crates.io/crates/uuid) | Auto-generated event IDs |

@@ -113,7 +113,8 @@ http_bind = "127.0.0.1"
 share = true
 share_uri = "quack:localhost:9494"
 # Change this. Anyone who can reach the port and knows it has full read AND
-# write on every table.
+# write on every table. At least 4 characters: DuckDB 2.0's Quack server
+# rejects shorter tokens, and the recorder then records without sharing.
 share_token = "dev-token"
 checkpoint_secs = 300
 # 0 keeps everything.
