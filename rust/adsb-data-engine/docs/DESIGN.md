@@ -430,8 +430,8 @@ All storage tests use in-memory DuckDB (`db_path: None`) for speed and isolation
 
 | Dependency | Version | Role |
 |------------|---------|------|
-| `duckdb` | 1.2 (bundled) | Embedded OLAP database; statically linked, no system dependency |
-| `arrow` | 56 | Arrow IPC serialization (`StreamWriter`, `RecordBatch`) for `_arrow` query variants |
+| `duckdb` | =1.20001.0 (DuckDB 2.0.1, bundled) | Embedded OLAP database; statically linked, no system dependency. Pinned exactly, see [DuckDB 2.0](#duckdb-20) |
+| `arrow` | 60 (tracks duckdb's major) | Arrow IPC serialization (`StreamWriter`, `RecordBatch`) for `_arrow` query variants |
 | `tokio` | workspace | Async runtime for `spawn_blocking` wrappers |
 | `serde` / `serde_json` | workspace | Serialization of types for Tauri IPC |
 | `chrono` / `chrono-tz` | workspace | Timezone-aware timestamp parsing |
@@ -591,3 +591,78 @@ write on every table, so this is homelab-grade on a trusted LAN.
 `cargo run -p adsb-data-engine --example remote_probe -- quack:host:9494 TOKEN`
 opens storage in remote mode, reads through the views and confirms the local
 authored tables are still reachable.
+
+## DuckDB 2.0
+
+Pinned at DuckDB 2.0.1 (`duckdb =1.20001.0`, `arrow` 60) since December 2026,
+from 1.5.5. Measured during the migration (phase 0 of
+`adsb-pulsar-client-desktop/docs/plans/2026-12-05-sql-workbook.md`); each
+finding is pinned by a test or reproduced by a probe.
+
+### Storage: forward-only
+
+| Check | Result |
+|---|---|
+| 2.0.1 reads files written by 1.4.4 and 1.5.5 | identical per-column fingerprint (`storage_compat`, and `db_compat_probe` on copies of real files from March, July and November 2026) |
+| The engine opens such a file, migrates the schema, queries, writes, checkpoints | works; the header stays at storage version **64** |
+| A file *created* by 2.0.1 | storage version **999**; DuckDB 1.5.5 refuses to open it |
+
+So an existing database is not converted by the upgrade, and anything 2.0.1
+creates (a new stack, `export_database`, the remote-mode `adsb_local.db`) is
+unreadable by an older DuckDB. Going back means restoring the backup taken
+before the upgrade. Converting an old file to the 2.0 format would be a
+separate, deliberate copy.
+
+The fixture behind `tests/storage_compat.rs` (`tests/fixtures/compat_v1_5_5.db.gz`)
+is synthetic data written by 1.5.5 with `examples/make_compat_fixture.rs`, and
+its expected fingerprint is what 1.5.5 read from it. Never regenerate either
+with a newer DuckDB: the test would then compare the new version with itself.
+For a future upgrade, check real databases with
+`examples/db_compat_probe.rs` built against the old and the new pin, on
+copies (it opens read-only), and diff the outputs. `examples/engine_open_probe.rs`
+then opens a copy the way the app does and writes to it.
+
+### Quack: versions and pushdown
+
+**Client and server must run the same DuckDB.** A 1.5.5 client cannot attach a
+2.0.1 server (deserialization error) and a 2.0.1 client cannot attach a 1.5.5
+one (HTTP 500). Measured with `examples/quack_serve_probe.rs` against
+`remote_probe` built on each version.
+
+**Remote pushdown** (`tests/quack_pushdown.rs`):
+
+| Query | 2.0.1 |
+|---|---|
+| Join of tables named through the attached catalog (`edge.positions JOIN edge.flights`), or unqualified after `USE edge` | pushed to the server as one query (`Quack Query` in `EXPLAIN`) |
+| The same join through the local shadowing views of remote mode | not pushed down: *Multiple streaming scans … not supported* |
+| One remote table joined with a local temp table | works |
+| Pushdown disabled (`SET disabled_optimizers = 'remote_pushdown'`) | one remote table works, a join fails |
+| `SELECT * FROM (<join>) LIMIT n` | pushed down, limit included |
+| `COPY (<remote join>) TO file` | not supported; `COPY` of one remote table works |
+| Temp table created through `quack_query_by_name` | persists across calls of the same client |
+
+The views are why remote mode still cannot join two observed tables: a query
+that wants the pushdown must name the remote catalog itself.
+
+### Quack: closing
+
+Measured with `examples/quack_shutdown_probe.rs` (one process per scenario):
+
+| Closing order | 1.5.5 | 2.0.1 |
+|---|---|---|
+| Client first, then the serving database | clean | clean |
+| Serving database first, client still attached | closing the client **aborts its process** | closing the client **blocks forever** |
+| `quack_stop`, then the serving database, then the client | clean | clean |
+
+`Storage::drop` therefore calls `quack_stop` when sharing is active, so every
+way storage closes (daemon shutdown, release, swap, mode change) stops the
+server before the connection goes (`closing_a_shared_database_lets_attached_clients_close`).
+A client whose server vanished without stopping (crash, network loss) is not
+covered by this.
+
+One upstream defect remains: a 2.0.1 server that ran `quack_query_by_name` for
+a client keeps that session even after the client closes and after
+`quack_stop`. Destroying the server's instance then trips the debug-build
+assertion `allocation_count == 0` and aborts the process; release builds only
+leak at shutdown. The Quack round-trip test leaks its daemon
+(`std::mem::forget`) until this is fixed upstream.

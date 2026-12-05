@@ -9,10 +9,10 @@ authors = ["ADS-B Project Contributors"]
 # Pinned exactly: the `quack` extension is not statically linked into the bundled
 # build and is autoinstalled at runtime, and extension binaries are keyed to the
 # exact DuckDB build — a version drift here invalidates the cached extension.
-duckdb = { version = "=1.10505.0", features = ["bundled"] }
+duckdb = { version = "=1.20001.0", features = ["bundled"] }
 # Must track the `arrow` major that `duckdb` depends on — `Statement::query_arrow`
 # returns duckdb's RecordBatch, and a version skew makes the types fail to unify.
-arrow = { version = "58", default-features = false, features = ["ipc"] }
+arrow = { version = "60", default-features = false, features = ["ipc"] }
 tokio = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -23,5 +23,6 @@ thiserror = { workspace = true }
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+flate2 = "1"
 tokio = { workspace = true, features = ["test-util"] }
 tempfile = "3"
