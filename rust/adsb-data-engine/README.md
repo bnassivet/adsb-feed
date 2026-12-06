@@ -1,19 +1,22 @@
 # ADS-B Data Engine
 
-Shared Rust library providing SBS-1 message parsing, DuckDB persistent storage, and analytical queries for ADS-B aircraft tracking data.
+Shared Rust library providing SBS-1 message parsing, the ingest path, DuckDB persistent storage, analytical queries and the SQL workbook for ADS-B aircraft tracking data.
 
-Used by the [ADS-B Aircraft Tracker](../adsb-pulsar-client-desktop/) desktop app and available as a standalone crate for any Rust application needing ADS-B data persistence.
+Used by the [ADS-B Aircraft Tracker](../adsb-pulsar-client-desktop/) desktop app and by the headless recorder [`adsb-data-server`](../adsb-data-server/). Both run the same code on the data, so they cannot drift. Design notes and invariants: [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Features
 
 - **SBS-1 Parser** - Stateless parser for 22-field CSV messages from dump1090 (MSG types 1-8)
-- **DuckDB Storage** - Embedded OLAP database with 7 tables: positions, raw messages, flights, status events, events of interest, scenarios, scenario tracks
+- **Shared ingest pipeline** - Parse → merge → throttle → persist, used by both the desktop and the recorder; only what happens to a flushed batch differs (`BatchSink`)
+- **DuckDB Storage** - Embedded OLAP database: observed tables (what the receivers saw) and authored tables (what people wrote). See [Database Schema](#database-schema)
 - **Incremental Flight Tracking** - Automatic flight segmentation based on configurable time gaps (default: 1 hour)
 - **Arrow IPC Serialization** - Query results as Apache Arrow for efficient wire transfer (~4x smaller than JSON)
-- **Analytical Queries** - Detection range by azimuth, hourly heatmaps, time distribution histograms, spatial bounding box queries
+- **Analytical Queries** - Detection range by azimuth, hourly heatmaps, time distribution histograms, message-rate statistics, spatial bounding box queries
+- **Receiver location history** - Each receiver's positions as dated periods (SCD2), checked by pure functions and swapped in one transaction
 - **Import / Export** - Merge external databases with deduplication, live export without stopping writes
 - **Live Sharing over Quack** - Expose the running database over DuckDB's client/server
-  protocol so other DuckDB clients can `ATTACH` while recording continues
+  protocol so other DuckDB clients can `ATTACH` while recording continues, with limits that protect a Raspberry Pi
+- **SQL Workbook** - Free-form SQL sessions (one connection and thread each), a guard that refuses writes, queued and cancellable jobs with a timeout, Arrow previews, and exports to CSV, Parquet, Arrow or Avro, embedded or over Quack
 - **Graceful Degradation** - All storage operations return `Result`; callers can run without a database
 
 ## API Overview
@@ -129,8 +132,54 @@ shipping a custom DuckDB extension. The server also does **no TLS** of its own, 
 DuckDB refuses a non-local bind unless `ADSB_SHARE_ALLOW_OTHER_HOSTNAME` is set — anything
 off-host should be fronted by a TLS-terminating reverse proxy. Treat the token as a credential.
 
-> Quack is **beta** until DuckDB 2.0. Keep client and server on the same DuckDB
-> version — the protocol may still change between releases.
+#### Limits
+
+`ShareConfig.limits` (`ShareLimits`) bounds what clients can cost the process that
+shares. The recorder sets them from its `share_*` settings; every field is optional.
+
+| Field | DuckDB setting | Why |
+|-------|----------------|-----|
+| `memory_limit` | `memory_limit` | Bounds the **whole instance**, recording included, so a heavy query spills or fails instead of the process being OOM-killed under systemd `MemoryMax` |
+| `max_connections` | `quack_server_max_connections` | Counts **TCP connections**, not clients: one client opens one per CPU thread, so a small cap locks out a second desktop. Leave it unset unless you know your clients |
+| `stream_buffer_bytes` | `quack_server_stream_buffer_bytes` | Per-stream buffer (default 256 MiB, capped at a quarter of `memory_limit`) |
+| `max_query_seconds` | (none) | A **reaper** thread cancels any client query older than this. Nothing else ends a query whose client died or quit: Quack runs it to the end |
+
+Keep client and server on the same DuckDB version: the Quack protocol can still
+change between releases.
+
+### SQL workbook
+
+```rust
+use adsb_data_engine::workbook::{JobOptions, SessionSource, WorkbookManager, no_events};
+
+// Embedded: sessions clone the storage's connection. Remote: SessionSource::Remote(RemoteConfig).
+// The second argument is where finished jobs are recorded (sql_query_history), if anywhere.
+let manager = WorkbookManager::new(SessionSource::Local(storage.clone()), Some(storage.clone()), no_events());
+let session = manager.open_session("Tab 1")?;
+let job = manager.submit(&session.session_id, "SELECT count(*) FROM positions", JobOptions::default())?;
+// Follow it through the event sink, or poll `manager.job(&job.job_id)`;
+// `manager.cancel(&job.job_id)` stops it. Call `manager.shutdown()` before closing the database.
+```
+
+- **Guard** (`workbook::validate`): one statement per job; read queries, `EXPLAIN`,
+  `CREATE TEMP TABLE|VIEW … AS`, read-only `PRAGMA`s and per-connection `SET` pass;
+  writes, `ATTACH`, `COPY`, `INSTALL`, global settings and functions like
+  `quack_query_by_name` are refused. It prevents mistakes; it is not a security boundary.
+- **Sessions**: a dedicated OS thread per session runs its jobs in order. TEMP objects
+  and settings survive between jobs. In remote mode each session has its own in-memory
+  DuckDB that attaches the recorder, and a query that reads only remote tables is
+  pushed down to it.
+- **Jobs**: `DEFAULT_TIMEOUT` (5 min), a preview of `DEFAULT_MAX_ROWS` (10,000) rows as
+  Arrow IPC, and the last `KEPT_FINISHED_JOBS` finished jobs kept per session. Stopping
+  a remote job interrupts it and sends `quack_cancel`; a lost connection marks the
+  session lost instead of hanging.
+- **Exports** stream the result through Rust writers into `<path>.partial`, renamed
+  once complete.
+- **History and saved queries** (`record_sql_history`, `list_saved_sql_queries`, …)
+  live in local tables, never on the recorder.
+
+The locking rules and what happens when either end dies are in
+[docs/DESIGN.md](docs/DESIGN.md).
 
 ### Key Types
 
@@ -139,7 +188,8 @@ off-host should be fronted by a TLS-terminating reverse proxy. Treat the token a
 | `StorageHandle` | Thread-safe DuckDB wrapper (cloneable `Arc<Mutex>`) |
 | `AircraftPosition` | Parsed SBS-1 message with optional fields |
 | `StorageConfig` | Database path, source ID, gap threshold, optional sharing |
-| `ShareConfig` | Quack bind URI, token, `auto_start` |
+| `ShareConfig` | Quack bind URI, token, `auto_start`, `limits` |
+| `ShareLimits` | Memory, connection, stream-buffer and query-time limits of a share |
 | `ShareInfo` | Live server coordinates: `listen_uri`, `listen_url`, `token` |
 | `ShareStatus` | `Off` / `Active(ShareInfo)` / `Unavailable { reason }` |
 | `BboxQuery` | Spatial + temporal window query |
@@ -148,6 +198,11 @@ off-host should be fronted by a TLS-terminating reverse proxy. Treat the token a
 | `StorageStats` | Row counts, DB size, timestamp bounds |
 | `StatusEvent` | Operational audit trail entry |
 | `EventOfInterest` | User/system annotation with spatial bounds |
+| `IngestPipeline` / `BatchSink` | Shared ingest path; the sink decides what a flushed batch does |
+| `LocationPeriod` | One dated position of a receiver (SCD2) |
+| `RateStats` | Mean, σ, percentiles and histogram of a message rate |
+| `workbook::WorkbookManager` | The open SQL sessions (at most 4) and job lookup by id |
+| `workbook::JobInfo` | A job's state, timings, columns, row count and error |
 
 ## Database Schema
 
@@ -163,6 +218,19 @@ The main tables, with targeted indexes (`storage.rs` `SCHEMA_OBSERVED_SQL` / `SC
 | **events_of_interest** | User annotations | title, description, lat/lon, bbox, category |
 | **scenarios** | Named simulation scenarios | id, name, description, origin, tags |
 | **scenario_tracks** | Tracks within a scenario | scenario_id, hex_ident, callsign, waypoints_json, start_offset_s |
+| **receivers** | Known receivers | source_id, name, first_seen_ms |
+| **receiver_locations** | Receiver positions as dated periods (SCD2) | source_id, valid_from_ms, valid_to_ms, latitude, longitude, origin |
+| **opensky_states** | OpenSky state vectors, never mixed into `positions` | time_position_s, callsign, latitude, longitude, altitude_ft |
+| **opensky_tracks** | Flights fetched from OpenSky `/tracks` | callsign, start_time_s, end_time_s, path_json |
+| **weather_snapshots** | Weather grids received over MQTT | source_id, valid_time_ms, model |
+| **aircraft_info** / **flight_routes** / **airports** | Cache of web flight-info lookups | hex_ident / callsign / icao |
+| **sql_query_history** | Finished SQL workbook jobs | session_title, sql, state, queue_ms, exec_ms, row_count |
+| **sql_saved_queries** | Named SQL workbook queries | name, sql, updated_at_ms |
+
+**Observed** tables (what receivers and services saw) are written by whoever records and
+read through views in remote mode. **Authored** tables (events, scenarios, caches, the
+SQL workbook's) are written by the user's own app and stay local in every mode; in
+remote mode they live in `adsb_local.db`.
 
 All timestamps are stored as UTC epoch milliseconds (`BIGINT`).
 
@@ -178,6 +246,23 @@ All timestamps are stored as UTC epoch milliseconds (`BIGINT`).
 - `get_detection_range` - Signal range by 10-degree azimuth sectors (36 sectors, vectorized in SQL); leaves out decode glitches (speed test, and beyond `MAX_RECEPTION_RANGE_NM` = 500 NM)
 - `get_hourly_heatmap` - Activity grid (day x hour) across positions, messages, and flights
 - `get_time_distribution` - Histogram with selectable metric (Positions, Aircraft, RawMessages, Flights)
+- `get_message_type_distribution` - Message counts by SBS-1 type
+- `get_rate_stats` - Message rate over `raw_messages`, `positions` or `opensky_states`: zero-filled, offline runs excluded, with mean, σ, percentiles and histogram
+
+### Receivers
+- `register_receiver` / `list_receivers` - Known receivers
+- `receiver_locations` / `location_at` - A receiver's periods, and where it was at a given time
+- `apply_receiver_change` / `bootstrap_receiver_location` - Edit the periods in one transaction (run on the recorder in remote mode)
+
+### OpenSky, weather and lookups
+- `insert_opensky_states` / `query_opensky_states_range_arrow` / `upsert_opensky_track` / `find_opensky_track`
+- `insert_weather_snapshot` / `get_weather_snapshot` / `query_weather_snapshots`
+- `get_aircraft_info` / `get_flight_route` / `get_airport` and their `upsert_*`
+
+### SQL workbook tables
+- `record_sql_history` / `list_sql_history` / `delete_sql_history` / `clear_sql_history`
+- `upsert_saved_sql_query` / `list_saved_sql_queries` / `delete_saved_sql_query`
+- `clone_connection` - A new connection to the same database, for a workbook session
 
 ### Audit & Events
 - `query_status_events` - Feed/storage lifecycle events
@@ -192,7 +277,7 @@ All timestamps are stored as UTC epoch milliseconds (`BIGINT`).
 - `move_database_to_snapshot` - Archive current DB as timestamped snapshot
 
 ### Sharing
-- `start_sharing` / `stop_sharing` - Expose or withdraw the database over Quack (idempotent)
+- `start_sharing` / `stop_sharing` - Expose or withdraw the database over Quack (idempotent); starting also applies `ShareLimits` and, with `max_query_seconds`, starts the reaper
 - `sharing_status` - `Off` / `Active(ShareInfo)` / `Unavailable { reason }`
 
 ## Design Decisions
@@ -214,20 +299,26 @@ arrow versions into the lockfile where the types fail to unify.
 
 ## Testing
 
-194 tests covering parsing, storage CRUD, flight tracking, sharing, analytics, and geodesic math:
-
 ```bash
 cargo test -p adsb-data-engine                # All tests
 cargo test -p adsb-data-engine sbs_parser     # Parser only
 cargo test -p adsb-data-engine storage        # Storage only
+cargo test -p adsb-data-engine workbook       # SQL workbook (guard, sessions, manager, exports)
+cargo test -p adsb-data-engine --test workbook_remote   # Workbook over an in-process Quack server
 ```
 
-| Module | Tests | Focus |
-|--------|------:|-------|
-| sbs_parser | 23 | MSG subtypes, edge cases, heartbeat filtering |
-| storage | 154 | CRUD, incremental flights, import/export, analytics, Quack sharing |
-| geo | 16 | Haversine distance, bearing calculation, sector mapping |
-| share | 1 | SQL literal escaping for the Quack URI/token |
+| Module | Focus |
+|--------|-------|
+| sbs_parser | MSG subtypes, edge cases, heartbeat filtering |
+| ingest | Merge, throttle and flush of the shared pipeline |
+| storage | CRUD, incremental flights, import/export, analytics, rate statistics, receivers, OpenSky, Quack sharing and its limits |
+| receiver_history | SCD2 period rules |
+| geo | Haversine distance, bearing calculation, sector mapping |
+| workbook | Guard (accepted / refused statements), FIFO sessions, cancellation, timeouts, exports read back |
+| tests/workbook_remote.rs | Remote sessions through a freezable relay: frozen, restarted and unanswering servers |
+
+Check the exit code, not only the summary: a DuckDB thread still alive when a test
+binary exits can crash it after every test has passed.
 
 ## Dependencies
 

@@ -40,3 +40,14 @@ Element.prototype.getBoundingClientRect = function () {
 afterEach(() => {
   cleanup();
 });
+
+// CodeMirror (SQL editor) measures text through Range rects after focus or a
+// scroll; jsdom has no layout and no Range.getClientRects at all.
+if (typeof Range !== "undefined" && !Range.prototype.getClientRects) {
+  Range.prototype.getClientRects = function () {
+    return { length: 0, item: () => null, [Symbol.iterator]: [][Symbol.iterator] } as unknown as DOMRectList;
+  };
+  Range.prototype.getBoundingClientRect = function () {
+    return { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON: () => ({}) } as DOMRect;
+  };
+}

@@ -20,8 +20,10 @@ adsb-data-engine/src/
 ├── types.rs       Domain types — queries and results
 ├── sbs_parser.rs  SBS-1 CSV parser
 ├── geo.rs         Geodesic math (haversine, bearing, sectors)
-├── share.rs       Quack server — expose the DB to other DuckDB clients
-└── storage.rs     DuckDB backend — schema, inserts, queries
+├── share.rs       Quack server — expose the DB to other DuckDB clients;
+│                  ShareLimits, and the Reaper that cancels over-long queries
+├── storage.rs     DuckDB backend — schema, inserts, queries
+└── workbook/      SQL workbook — free-form queries (guard, session, manager, export)
 ```
 
 > **Sharing the live database.** Embedded DuckDB holds an exclusive file lock, so
@@ -666,3 +668,67 @@ a client keeps that session even after the client closes and after
 assertion `allocation_count == 0` and aborts the process; release builds only
 leak at shutdown. The Quack round-trip test leaks its daemon
 (`std::mem::forget`) until this is fixed upstream.
+
+---
+
+## SQL workbook (`src/workbook/`)
+
+Free-form SQL sessions with asynchronous jobs, used by the desktop's SQL
+panel. It has no Tauri dependency, so the agent can reuse it. What the user
+sees, the Tauri side and the measurements are in the desktop's
+`docs/DESIGN.md` → SQL Workbook. This section keeps the engine's invariants.
+
+| Module | Role |
+|---|---|
+| `guard.rs` | One statement, classified by DuckDB (`json_serialize_sql`), plus a function blacklist. Not a security boundary: a Quack token is read-write |
+| `session.rs` | A session: one connection, one thread, a FIFO of jobs, preview (`LIMIT N + 1` pushed in remote mode), stop, timeout |
+| `manager.rs` | Up to four sessions, events, history rows, `shutdown` |
+| `export.rs` | `stream_arrow` to CSV, Parquet, Arrow or Avro writers, through `<path>.partial` |
+
+**Invariants of `session.rs`.** Each is pinned by a test in
+`tests/workbook_remote.rs`, run through a TCP relay that can freeze or
+"restart" the server:
+
+- **No network call under the job table's lock.** `quack_cancel` waits as
+  long as the server does, and a frozen server never answers. Only the local
+  interrupt, which never blocks, is sent under the lock.
+- **A late cancel cannot reach the next job.** The cancel holds the control
+  connection's lock from its check to its answer, and the session's thread
+  takes that lock (`Stopper::gate`) before starting a job.
+- **"Running" means the thread executes the job** (`Shared::current`), not
+  that its state says so. A job given up on keeps being cancelled until the
+  thread lets go, so a server that wakes up still gets the cancel.
+- **`close()` waits `CLOSE_GRACE` (3 s) at most.** A job still running then
+  ends cancelled ("the server did not answer"), and its thread is left to
+  end with the network wait. `wait_abandoned` lets an orderly shutdown wait
+  for that thread.
+- **A remote session can be lost.** It happens when a job fails on a
+  connection error (server restarted: "Invalid connection id"; server
+  unreachable), or when a stop is unanswered after `STOP_GRACE` (5 s). That
+  job carries `session_lost`, and later submissions fail with `SessionLost`.
+- **A final state is final.** `Shared::update` ignores a job already ended,
+  so a thread returning late changes nothing and writes no second history
+  row.
+
+**Tests and DuckDB threads.** A test that leaves DuckDB threads running at
+exit (a forgotten session, a server still serving) **crashes the test
+process with SIGSEGV after every test has passed**. Thaw the relay, end the
+jobs, and close in order: the client before the server. Check the binary's
+exit code, not only "test result: ok".
+
+### The reaper (`share::Reaper`)
+
+Quack runs a query whose client died or quit to its end: still running 390 s
+later, past its idle and heartbeat timeouts. With
+`ShareLimits::max_query_seconds` set, sharing starts a thread that, every
+quarter of the limit (between 0.2 s and 15 s):
+- reads `quack_active_connections()` (`query_started_at` is UTC);
+- cancels every query older than the limit.
+
+`quack_cancel` takes an attached catalog, so the reaper attaches the server
+to itself (`quack_reaper`) and skips its own connection.
+
+It is stopped before `quack_stop`, in `stop_sharing_sync` and in
+`Storage::drop`. A reaper that cannot start fails the share, as a rejected
+`memory_limit` does.
+

@@ -17,6 +17,7 @@ mod radar;
 mod radar_grid;
 mod radar_history;
 mod seamarks;
+mod sql_workbook;
 mod state;
 mod storage_mode;
 mod terrain;
@@ -220,6 +221,22 @@ pub fn run() {
             commands::set_recording_state,
             commands::get_storage_status,
             commands::release_storage,
+            commands::sql_open_session,
+            commands::sql_close_session,
+            commands::sql_list_sessions,
+            commands::sql_submit,
+            commands::sql_cancel,
+            commands::sql_job,
+            commands::sql_jobs,
+            commands::sql_job_result_arrow,
+            commands::sql_export,
+            commands::sql_schema,
+            commands::sql_history,
+            commands::sql_history_delete,
+            commands::sql_history_clear,
+            commands::sql_saved_list,
+            commands::sql_saved_upsert,
+            commands::sql_saved_delete,
             commands::reclaim_storage,
             commands::export_database,
             commands::start_sharing,
@@ -269,8 +286,18 @@ pub fn run() {
             commands::get_opensky_credits,
             commands::get_opensky_track,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                // A remote query left running would go on on the recorder
+                // after we are gone (measured: hours). Closing the sessions
+                // cancels it there; CLOSE_GRACE bounds the wait.
+                if let Some(state) = app.try_state::<AppState>() {
+                    state.workbook.shutdown();
+                }
+            }
+        });
 }
 
 /// Load config from the Tauri store, falling back to defaults.
@@ -411,6 +438,8 @@ fn build_share_config(
         token: token.map(str::to_string).filter(|t| !t.trim().is_empty()),
         allow_other_hostname: truthy(allow_other_hostname),
         auto_start: truthy(auto_start),
+        // The desktop's own share serves one person's tools; no limits.
+        ..defaults
     })
 }
 

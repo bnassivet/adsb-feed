@@ -40,6 +40,7 @@
 37. [Observability (Prometheus)](#observability-prometheus)
 38. [Track Table (DataGrid)](#track-table-datagrid)
 39. [Message Rate History & Statistics](#message-rate-history--statistics)
+40. [SQL Workbook](#sql-workbook)
 
 ---
 
@@ -7355,4 +7356,196 @@ name cannot collide.
 Histogram bins span [0, P99] (24 by default), and the last bin also takes
 everything above P99. A bin is never narrower than one event per unit: counts
 are whole numbers, so a finer bin would only add empty bars.
+
+---
+
+## SQL Workbook
+
+Free-form SQL on the history database, in a **SQL** panel: tabs, one DuckDB
+session each, with asynchronous jobs, a result preview, exports, history and
+saved queries. Plans: `docs/plans/2026-12-05-sql-workbook.md` (this lot) and
+`docs/plans/2026-12-06-sql-detached-jobs.md` (detached mode, not built).
+
+The guiding rule is **run where the data lives**. In embedded mode a session
+runs on this computer. In remote mode its queries are pushed to the recorder,
+and only results travel.
+
+| Layer | Where | Role |
+|---|---|---|
+| Engine | `adsb-data-engine/src/workbook/` (`guard`, `session`, `manager`, `export`) | Sessions, the guard, jobs, exports. No Tauri, so the agent can reuse it |
+| Recorder | `adsb-data-engine/src/share.rs` (`ShareLimits`, `Reaper`) | Limits on what clients run over Quack |
+| Tauri | `src-tauri/src/sql_workbook.rs`, `commands.rs` (`sql_*`) | `WorkbookSlot`, commands, events, teardown |
+| Front | `src/lib/sql-workbook/`, `src/hooks/useSqlWorkbook.ts`, `useSqlLibrary.ts`, `src/components/sql-workbook/` | Statements, Arrow decoding, completion, panel |
+
+### Sessions
+
+| | Embedded | Remote |
+|---|---|---|
+| Connection | `StorageHandle::clone_connection_sync` (`try_clone`): same instance as ingestion | Its **own in-memory instance** (`memory_limit` 1 GB), `ATTACH` the recorder as `edge`, then `USE edge` |
+| Where a query runs | here | On the recorder when it reads only `edge` tables (DuckDB 2.0 remote pushdown, joins included); here with **Local**, which sets `disabled_optimizers = 'remote_pushdown'` for that job (one remote table only) |
+| TEMP tables, SET | per session | per session, **on the desktop**. A TEMP table joined to two remote tables fails ("Multiple streaming scans"); the error says to materialise the remote part first |
+| Preview | first 10,000 rows (N + 1 read, no COUNT) | the same, with the query wrapped in `LIMIT N + 1` so the limit is pushed and the recorder sends no more |
+
+Each tab has its own session, up to **four** (`TooManySessions`). TEMP tables
+and settings survive between queries. Tabs, their text and their Server/Local
+choice are kept in `localStorage` (`adsb-sql-tabs`). Sessions are not: after a
+restart, a tab that had run something shows that its TEMP tables and settings
+are gone.
+
+### The guard
+
+One statement per job, checked **on the desktop** before it is queued
+(`workbook/guard.rs`). Accepted:
+- queries, recognised as such by DuckDB itself (`json_serialize_sql`);
+- `EXPLAIN [ANALYZE]`, `DESCRIBE`, `SHOW`, `SUMMARIZE`;
+- `CREATE [OR REPLACE] TEMP TABLE|VIEW` with an unqualified name;
+- read-only `PRAGMA`s, rewritten to their table function;
+- `SET` / `RESET` of per-connection settings, to a literal value.
+
+Every function call in the query tree is then checked against a blacklist
+(`quack_*`, `query`, `write_*`, checkpoints…).
+
+**The guard is not a security boundary.** A Quack token grants read *and*
+write on every table of the recorder (Quack's authorization hook is a SQL
+macro, which cannot run DML), and anything holding the token can bypass the
+desktop. The guard keeps the SQL tab from writing by accident.
+
+### Jobs
+
+Each session runs its jobs on **one OS thread**, in submission order. A job is
+`queued`, `running`, then `succeeded`, `failed`, `cancelled` or `timed_out`,
+timed as `queue_ms` and `exec_ms`. Every change is an `adsb:sql-job` event.
+A session keeps its last five finished jobs and their previews.
+
+- **Stop and timeout** (5 min by default, a per-job watchdog) interrupt the
+  connection. In remote mode they also send `quack_cancel`: the interrupt
+  alone does not reach a query running on the recorder.
+- **`quack_cancel` is a network call, never made under the job table's
+  lock.** It is sent by a stopping thread, under the control connection's
+  lock. The session's thread takes that lock before starting a job, so a
+  late cancel cannot reach the next job.
+- A job "runs" while the session's thread executes it, not while its state
+  says so (`Shared::current`). A job given up on keeps being cancelled until
+  the thread lets go of it.
+
+### Exports
+
+CSV, Parquet, Arrow IPC (file format) and Avro (deflate). Every format and
+both modes take **one path**: the query is streamed with `stream_arrow` and
+written by Rust writers. `COPY … TO` cannot export a join of remote tables.
+
+An export is a job like any other: queued, timed, cancellable, guarded. It
+writes all rows, not the preview, to `<path>.partial`, renamed once complete:
+a cancelled, failed or killed export never leaves a truncated file under the
+chosen name. The destination comes from the save dialog. Rust writes it, so
+the webview needs no file-system permission.
+
+### History and saved queries
+
+`sql_query_history` (one row per finished job, written from the job event)
+and `sql_saved_queries` are **authored** tables, local even in remote mode,
+like scenarios and events. The History and Saved panes put a query in the
+editor; nothing runs until Run.
+
+### Tauri
+
+- `WorkbookSlot` (`AppState.workbook`) starts the `WorkbookManager` on the
+  first `sql_open_session`. It picks embedded or remote from the storage
+  mode, and history always goes to the local file.
+- Commands: `sql_open_session`, `sql_close_session`, `sql_list_sessions`,
+  `sql_submit`, `sql_cancel`, `sql_job`, `sql_jobs`, `sql_job_result_arrow`
+  (an Arrow IPC `Response`), `sql_export`, `sql_schema` (completion, answered
+  while a job runs), `sql_history*`, `sql_saved_*`.
+- **Teardown before the database closes.** Embedded sessions hold clones of
+  the storage connection. So `release_storage`, `swap_database` and
+  `set_storage_mode` shut the workbook down **under the storage write lock**,
+  and emit `adsb:sql-sessions-reset`: every tab reopens with a notice.
+  `StorageHandle::holders()` pins that nothing but the app holds the database
+  afterwards (DuckDB lets one process open a file twice, so "it reopened"
+  would prove nothing).
+- **On exit** (`RunEvent::Exit`) the app shuts the workbook down too. That
+  cancels its remote queries on the recorder; otherwise they would run on
+  after the app is gone.
+
+### Frontend
+
+- **Placement.** Docked on the right, floating, or as a **SQL tab beside
+  Live and Analysis**. The tab shows the workbook in the table's place, with
+  the editor beside the result (`layout="side"`), and leaves the map's mode
+  alone (`adsb-sql-dock`, `adsb-sql-tab-selected`).
+  - The hooks live in `page.tsx`, so sessions outlive a closed or moved panel.
+  - Sessions open the first time the panel is shown.
+- **Editor**: CodeMirror 6. Cmd/Ctrl+Enter runs the selection or the
+  statement under the cursor (`statementAt`, a lexer that mirrors the guard's
+  rules for quotes, comments and dollar quoting). Completion comes from the
+  session's `duckdb_columns()`.
+- **Result**: the shared `DataGrid` in `columnWidths="scroll"` mode.
+  - Columns are sized from their header and first 200 values, and keep that
+    width, so a wide result scrolls sideways.
+  - Double-click a cell, or use its ⤢ button, to read the whole value. Line
+    breaks are kept (EXPLAIN plans) and nested values are indented.
+- **Arrow decoding** (`result.ts`), pinned by a fixture written by a real
+  session. Read naively, apache-arrow shows three DuckDB types wrong:
+
+  | DuckDB | apache-arrow gives | Shown |
+  |---|---|---|
+  | DECIMAL(p,s) | the unscaled digits | 12.345, not 12345 |
+  | INTERVAL | four raw int32 | `1 month 2 days 01:30:00` |
+  | TIME | bigint µs | `12:34:56` |
+
+  BIGINT and HUGEINT stay exact (bigint, never rounded through a number).
+- **A page reload leaks no session.** Sessions live in the Rust process, which
+  outlives a reload of the webview, while the page forgets them. Before its
+  first open, each page load closes every existing session, once. The promise
+  is kept on `globalThis`, which Fast Refresh keeps and a reload replaces.
+
+### When one end dies
+
+Measured on DuckDB 2.0.1 with real processes
+(`adsb-data-engine/examples/workbook_kill_probe.rs`). Each finding below has a
+test, through a TCP relay that can freeze or "restart"
+(`tests/workbook_remote.rs`).
+
+| Event | Measured | Handling |
+|---|---|---|
+| Desktop killed, or quit while a query runs | The recorder **runs the query to its end**: still at 100% CPU after 390 s. Neither the 300 s idle timeout nor the 60 s heartbeat lease (even with `quack_enable_reconnects`) stops it | A clean quit cancels (`RunEvent::Exit`). For the rest, the recorder's **reaper** cancels any query older than `share_max_query_seconds` (600 in the templates) |
+| Recorder killed | The job fails in 0.3 s ("Could not connect") | The session is **lost** (`JobInfo.session_lost`). The tab closes it and opens a new one, keeping its jobs to read |
+| Recorder restarted | Every later query fails with "Invalid connection id" | Same: lost, reopened |
+| Recorder frozen (or link dropped; no FIN) | The job stays `running` past its timeout, and `quack_cancel` never answers. It used to hold the job table's lock, which hung `job()`, `submit()` and `close()`: a database release would have hung under the storage write lock | The cancel is off the lock. `close()` waits `CLOSE_GRACE` (3 s), then gives up on the job ("the server did not answer"). A stop unanswered after `STOP_GRACE` (5 s) loses the session |
+
+How the reaper cancels: `quack_cancel(catalog, connection_id)` is a client
+function. So the recorder attaches **itself** as a client and cancels other
+clients' queries through that catalog. It reads ages from
+`quack_active_connections().query_started_at`, which is UTC. The reaper is
+stopped before `quack_stop`, as any client must be. A query the recorder
+cancelled reaches the desktop as "Interrupted: query was cancelled", followed
+by an explanation that names the limit.
+
+A detached mode is **not** possible on Quack alone. A new process with the
+same `client_id` cannot fetch a result computed after the first one died
+(measured: it recomputes). See the detached-jobs plan.
+
+### Limits on the recorder
+
+`ShareLimits`, applied when sharing starts (`rust/docs/DEPLOYMENT.md` →
+Limits for what clients run): `memory_limit` (384 MB, under the unit's
+`MemoryMax`), `quack_server_stream_buffer_bytes` (32 MiB), the connection cap
+(left unset: it counts TCP connections, about one per CPU thread of each
+desktop) and `share_max_query_seconds`.
+
+A limit that cannot be applied leaves the database **unshared**, while
+recording goes on.
+
+**Known upstream issue, not reported:** a Quack server that has served a
+pushed-down `list()` or `string_agg()` leaks allocations when it closes. The
+debug build aborts on it, so tests against a Quack server avoid those
+aggregates.
+
+### Not in this lot
+
+- **Detached jobs**: see the plan.
+- **A2UI**: the agent generating result views. The engine API is built for
+  it: jobs addressed by id, with a typed schema apart from the rows.
+- **A read-only token** for clients: it needs a Quack authorization hook
+  able to restrict DML.
 

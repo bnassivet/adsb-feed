@@ -70,6 +70,10 @@ import {
 } from "@/lib/weather-history";
 import { DBHistoryPanel } from "@/components/DBHistoryPanel";
 import { DBHistoryContent } from "@/components/DBHistoryContent";
+import { SqlWorkbookPanel, SqlTabControls, type SqlDock } from "@/components/sql-workbook/SqlWorkbookPanel";
+import { SqlWorkbookContent } from "@/components/sql-workbook/SqlWorkbookContent";
+import { useSqlWorkbook } from "@/hooks/useSqlWorkbook";
+import { useSqlLibrary } from "@/hooks/useSqlLibrary";
 import { AIChatPanel } from "@/components/AIChatPanel";
 import { AIChatContent } from "@/components/AIChatContent";
 import { useChatThreadId } from "@/hooks/useChatThreadId";
@@ -278,6 +282,26 @@ export default function Dashboard() {
   const [dbHistoryFloatY, setDbHistoryFloatY] = useLocalStorage<number>("adsb-dbhistory-float-y", 80);
   const [dbHistoryFloatW, setDbHistoryFloatW] = useLocalStorage<number>("adsb-dbhistory-float-w", 400);
   const [dbHistoryFloatH, setDbHistoryFloatH] = useLocalStorage<number>("adsb-dbhistory-float-h", 600);
+  // SQL panel (docs/plans/2026-12-05-sql-workbook.md). Its sessions open the
+  // first time it is shown and stay open, panel closed or not.
+  const [sqlOpen, setSqlOpen] = useLocalStorage<boolean>("adsb-sql-open", false);
+  const [sqlDockedExpanded, setSqlDockedExpanded] = useLocalStorage<boolean>("adsb-sql-docked-expanded", true);
+  const [sqlWidth, setSqlWidth] = useLocalStorage<number>("adsb-sql-width", 560);
+  const [sqlFloating, setSqlFloating] = useLocalStorage<boolean>("adsb-sql-floating", false);
+  // Docked right of the map, or as a tab beside Live and Analysis, shown in the table's place
+  // while selected (the map keeps its mode).
+  const [sqlDock, setSqlDock] = useLocalStorage<SqlDock>("adsb-sql-dock", "right");
+  const [sqlTabSelected, setSqlTabSelected] = useLocalStorage<boolean>("adsb-sql-tab-selected", false);
+  const sqlInTab = sqlOpen && !sqlFloating && sqlDock === "bottom";
+  const sqlTabShown = sqlInTab && sqlTabSelected;
+  const [sqlFloatX, setSqlFloatX] = useLocalStorage<number>("adsb-sql-float-x", 120);
+  const [sqlFloatY, setSqlFloatY] = useLocalStorage<number>("adsb-sql-float-y", 80);
+  const [sqlFloatW, setSqlFloatW] = useLocalStorage<number>("adsb-sql-float-w", 760);
+  const [sqlFloatH, setSqlFloatH] = useLocalStorage<number>("adsb-sql-float-h", 620);
+  const [sqlShown, setSqlShown] = useState(sqlOpen);
+  if (sqlOpen && !sqlShown) setSqlShown(true);
+  const sqlWorkbook = useSqlWorkbook({ enabled: sqlShown });
+  const sqlLibrary = useSqlLibrary({ enabled: sqlOpen });
   const [showDbHistory] = useLocalStorage<boolean>("adsb-show-dbhistory", true);
 
   // Events of Interest state
@@ -1892,6 +1916,16 @@ export default function Dashboard() {
             DB History
           </button>
           <button
+            onClick={() => {
+              if (!sqlOpen && sqlDock === "bottom") setSqlTabSelected(true);
+              setSqlOpen((prev: boolean) => !prev);
+            }}
+            className={`px-2 py-1 text-xs rounded transition ${sqlOpen ? "bg-cyan-800/40 text-cyan-200 border border-cyan-700/30" : "text-slate-400 hover:text-slate-200 hover:bg-slate-700"}`}
+            title={sqlOpen ? "Hide SQL panel" : "Show SQL panel: free-form queries on the database"}
+          >
+            SQL
+          </button>
+          <button
             onClick={() => setEventsOpen((prev: boolean) => !prev)}
             className={`px-2 py-1 text-xs rounded transition ${eventsOpen ? "bg-amber-800/40 text-amber-200 border border-amber-700/30" : "text-slate-400 hover:text-slate-200 hover:bg-slate-700"}`}
             title={eventsOpen ? "Hide Events panel" : "Show Events panel"}
@@ -2253,6 +2287,29 @@ export default function Dashboard() {
                 />
               </DBHistoryPanel>
             )}
+            {/* SQL panel — docked mode (in flex row) */}
+            {sqlOpen && !sqlFloating && sqlDock === "right" && (
+              <SqlWorkbookPanel
+                isOpen={sqlOpen}
+                onToggle={() => setSqlOpen(false)}
+                width={sqlWidth}
+                onWidthChange={setSqlWidth}
+                dockedExpanded={sqlDockedExpanded}
+                onDockedExpandedChange={setSqlDockedExpanded}
+                floating={false}
+                onFloatingChange={setSqlFloating}
+                dock={sqlDock}
+                onDockChange={(dock) => { setSqlDock(dock); if (dock === "bottom") setSqlTabSelected(true); }}
+                floatX={sqlFloatX}
+                floatY={sqlFloatY}
+                floatW={sqlFloatW}
+                floatH={sqlFloatH}
+                onFloatPosChange={(x, y) => { setSqlFloatX(x); setSqlFloatY(y); }}
+                onFloatSizeChange={(w, h) => { setSqlFloatW(w); setSqlFloatH(h); }}
+              >
+                <SqlWorkbookContent workbook={sqlWorkbook} library={sqlLibrary} />
+              </SqlWorkbookPanel>
+            )}
             {/* AI Chat panel — docked mode (in flex row) */}
             {aiChatOpen && !aiChatFloating && (
               <AIChatPanel
@@ -2315,7 +2372,7 @@ export default function Dashboard() {
           {/* Mode tabs */}
           <ModeTabs
             activeMode={activeMode}
-            onModeChange={setActiveMode}
+            onModeChange={(mode) => { setActiveMode(mode); setSqlTabSelected(false); }}
             liveCount={liveShownCount}
             liveTotal={liveTotalCount}
             analysisCount={analysisShownCount}
@@ -2324,13 +2381,27 @@ export default function Dashboard() {
               clearAnalysis();
               setHiddenSections(prev => { const n = new Map(prev); n.delete("analysis"); return n; });
             }}
+            sqlTab={sqlInTab ? {
+              active: sqlTabSelected,
+              onSelect: () => setSqlTabSelected(true),
+              controls: (
+                <SqlTabControls
+                  onDockRight={() => setSqlDock("right")}
+                  onFloat={() => setSqlFloating(true)}
+                  onClose={() => setSqlOpen(false)}
+                />
+              ),
+            } : undefined}
           />
 
-          {/* Table — explicit height, resizable */}
+          {/* Table — explicit height, resizable; the SQL tab's panel in its place while selected */}
           <div
             className="bg-slate-900 overflow-hidden flex-shrink-0"
             style={{ height: tableHeight }}
           >
+            {sqlTabShown ? (
+              <SqlWorkbookContent workbook={sqlWorkbook} library={sqlLibrary} layout="side" />
+            ) : (
             <Profiler id="table" onRender={onPerfRender}>
             <AircraftTable
               tracks={tableTracks}
@@ -2350,6 +2421,7 @@ export default function Dashboard() {
               onTrackContextMenu={handleTrackContextMenu}
             />
             </Profiler>
+            )}
           </div>
         </main>
       </div>
@@ -2415,6 +2487,33 @@ export default function Dashboard() {
             onRejectedShownChange={setRejectedOnMap}
           />
         </DBHistoryPanel>
+      )}
+
+      {/* SQL panel — floating mode (portal-like, fixed position) */}
+      {sqlOpen && sqlFloating && (
+        <SqlWorkbookPanel
+          isOpen={sqlOpen}
+          onToggle={() => setSqlOpen(false)}
+          width={sqlWidth}
+          onWidthChange={setSqlWidth}
+          dockedExpanded={sqlDockedExpanded}
+          onDockedExpandedChange={setSqlDockedExpanded}
+          floating={true}
+          onFloatingChange={(floating) => {
+            setSqlFloating(floating);
+            if (!floating && sqlDock === "bottom") setSqlTabSelected(true);
+          }}
+          dock={sqlDock}
+          onDockChange={(dock) => { setSqlDock(dock); if (dock === "bottom") setSqlTabSelected(true); }}
+          floatX={sqlFloatX}
+          floatY={sqlFloatY}
+          floatW={sqlFloatW}
+          floatH={sqlFloatH}
+          onFloatPosChange={(x, y) => { setSqlFloatX(x); setSqlFloatY(y); }}
+          onFloatSizeChange={(w, h) => { setSqlFloatW(w); setSqlFloatH(h); }}
+        >
+          <SqlWorkbookContent workbook={sqlWorkbook} library={sqlLibrary} />
+        </SqlWorkbookPanel>
       )}
 
       {/* Events panel — floating mode (portal-like, fixed position) */}

@@ -211,3 +211,25 @@ describe("DataGrid columns and groups", () => {
   });
 });
 
+describe("DataGrid column widths", () => {
+  const wide: GridColumn<Plane>[] = [
+    { ...columns[0], size: 300 },
+    { ...columns[1], size: 120 },
+  ];
+
+  function header(): HTMLElement {
+    return screen.getAllByRole("row")[0];
+  }
+
+  it("shares the width by default, shrinking columns down to their minimum", () => {
+    renderGrid({ columns: wide });
+    expect(header().style.gridTemplateColumns).toBe("minmax(44px, 300fr) minmax(44px, 120fr)");
+  });
+
+  it("keeps each column at its size and scrolls sideways when asked to", () => {
+    renderGrid({ columns: wide, columnWidths: "scroll" });
+    expect(header().style.gridTemplateColumns).toBe("minmax(300px, 300fr) minmax(120px, 120fr)");
+    expect(screen.getByRole("grid").firstElementChild).toHaveStyle({ minWidth: "420px" });
+  });
+});
+

@@ -63,5 +63,11 @@ http_port = 8787
 share = false
 share_uri = "quack:0.0.0.0:9494"
 # share_token = "change-me"   # unset lets DuckDB generate one at serve time
+# Applied before serving; unset leaves DuckDB's defaults. memory_limit bounds
+# the whole instance, recording included (keep it under the unit's MemoryMax).
+# share_memory_limit = "384MB"
+# share_stream_buffer_bytes = 33554432
+# share_max_connections = 256   # TCP connections, not clients
+# share_max_query_seconds = 600  # cancels queries older than this (a gone client's)
 
 log_level = "info"

@@ -544,6 +544,15 @@ Requires `adsb-agent` (:8000) and `adsb-simulation-agent` (:8300) running; witho
   - Frame-time metrics measure the **display** as much as the code. On this machine the display sleeps after 10 min, and the 4K monitor runs at 30 Hz. Halfway through, every variant dropped together from 432 to 35 frames per gesture. A shift that hits all variants at once is the environment. Trust frame numbers only when each result's `idleHz` is ≥ 45. The driver logs a `⚠` below that and holds `caffeinate` for the whole run.
   - **p95 hides freeze-type costs.** The old `DotsLayer` rebuilt every marker on `moveend`, which showed up as one 2.4 s frame at 1M points while p95 stays at 10 ms. Read the worst frame and the settle time too.
 - **The big dot set on the map is *history*, not DB History.** At startup, `AircraftTrackingContext` preloads `trackHistoryHours` (default 24 h, about 200k points on real data) through `preloadHistory` (`lib/history-preload.ts`: Arrow, one shared request for StrictMode's two mounts) into `historyTracks`. Never move it back to the JSON `queryBbox`: at its 1M-row limit that built 1M records plus 218 MB of JSON in the Rust process. Only the DB History panel's *Load* fills `dbHistoryTracks`. Any map-rendering change must therefore cover all four dot sets, or it misses the main case. Measure real view sizes over Quack (`ATTACH 'quack:localhost:9494' (TYPE quack, TOKEN …, READ_ONLY)`). Since DuckDB 2.0 a query that names *only* the attached catalog (`edge.positions JOIN edge.flights`, or after `USE edge`) is pushed to the server whole and may join; one that goes through the local shadowing views, or mixes in local tables beyond one remote scan, still fails with *"Multiple streaming scans … not supported"*, so copy each slice locally first (`adsb-data-engine/tests/quack_pushdown.rs`).
+- **SQL workbook** (DESIGN.md → SQL Workbook): free-form sessions in `adsb-data-engine/src/workbook/`.
+  - **Sessions live in the Rust process, which outlives a webview reload.** `useSqlWorkbook`
+    closes every existing session once per page load. The promise is kept on `globalThis`, not in a
+    module variable, which Fast Refresh would reset, killing the live page's own sessions.
+  - **Embedded sessions hold clones of the storage connection.** Anything that closes the database
+    shuts the workbook down first, under the storage write lock: `WorkbookSlot::shutdown`, already
+    in `release_storage`, `swap_database`, `set_storage_mode` and `RunEvent::Exit`. A new path that
+    closes storage must do the same.
+  - **The guard is not a security boundary.** The Quack token is read-write.
 - **The track table is a `DataGrid`** (`src/components/data-grid/`, DESIGN.md → Track Table).
   Three things to keep: rows are memoized on `getRowVersion`, because live tracks are mutated
   in place, so column definitions must not depend on the data (anything that does goes through

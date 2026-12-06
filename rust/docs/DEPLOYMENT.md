@@ -259,6 +259,25 @@ Off by default (`share = false`). Before enabling it:
 
 Treat it as homelab-grade on a trusted LAN. Never port-forward it.
 
+### Limits for what clients run
+
+A desktop's SQL tab runs free-form queries **on the recorder** (pushdown). The
+recorder applies three settings before it starts serving
+(`ShareLimits`, `share::start`), and enforces a fourth itself. Set them in `[nodes.recorder]` of
+`fleet-template.toml` or in `[storage]` of `adsb-stack.toml`:
+
+| Setting | DuckDB setting | Template | Why |
+|---|---|---|---|
+| `share_memory_limit` | `memory_limit` | `"384MB"` | Under `MemoryMax=512M`: a heavy query spills to `<db>.tmp` or fails with *Out of Memory* instead of the kernel killing the recorder. Bounds the **whole instance**, recording included. DuckDB's default is 80% of RAM, above `MemoryMax` on a Pi |
+| `share_stream_buffer_bytes` | `quack_server_stream_buffer_bytes` | 32 MiB | Per-stream buffer (default 256 MiB, capped by DuckDB at a quarter of the memory limit) |
+| `share_max_connections` | `quack_server_max_connections` | unset (1024) | Counts **TCP connections, not clients**. A client opens one per CPU thread for read-ahead and the server keeps idle ones 300 s: with a cap of 32, one 16-core desktop locked out the next. Leave unset unless measured |
+| `share_max_query_seconds` | none: the recorder's own reaper (`share::Reaper`) | 600 | Cancels any client query older than this. A query whose desktop was killed, or quit while it ran, otherwise **runs to its end** on the recorder: measured still at 100% CPU 390 s later, past Quack's 300 s idle timeout and 60 s heartbeat lease. The desktop cancels its own queries when it quits cleanly; this covers the rest |
+
+An invalid value (`share_memory_limit = "lots"`) leaves the database
+**unshared**, with the reason in a WARN line; recording continues. An existing
+`adsb-stack.toml` predates these keys (`make config` never overwrites): add them
+by hand, or the recorder keeps DuckDB's defaults.
+
 ### Upgrading DuckDB (1.5.5 → 2.0.1)
 
 The upgrade is one-way, and Quack does not work across the two versions

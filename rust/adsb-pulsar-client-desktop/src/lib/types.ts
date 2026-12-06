@@ -1043,3 +1043,97 @@ export interface FlightInfo {
   /** Every source asked for this answer ("adsbdb", "hexdb"), whether or not it knew. */
   sources?: string[];
 }
+
+// ---------------------------------------------------------------------------
+// SQL workbook (adsb-data-engine/src/workbook, src-tauri/src/sql_workbook.rs)
+// ---------------------------------------------------------------------------
+
+export type SqlJobState = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "timed_out";
+
+/** Where a remote session runs a query: pushed to the recorder, or pulled here. */
+export type SqlExecution = "server" | "local";
+
+export type SqlExportFormat = "csv" | "parquet" | "arrow" | "avro";
+
+export type SqlJobKind = { kind: "query" } | { kind: "export"; format: SqlExportFormat; path: string };
+
+/** A result column, typed by Arrow (e.g. `Int64`, `Utf8`). */
+export interface SqlColumnInfo {
+  name: string;
+  data_type: string;
+}
+
+/** Everything known about a job, without its rows (Rust `JobInfo`). */
+export interface SqlJobInfo {
+  job_id: string;
+  session_id: string;
+  kind: SqlJobKind;
+  sql: string;
+  state: SqlJobState;
+  execution: SqlExecution;
+  submitted_at_ms: number;
+  started_at_ms: number | null;
+  finished_at_ms: number | null;
+  queue_ms: number | null;
+  exec_ms: number | null;
+  /** Rows in the preview. */
+  row_count: number | null;
+  /** The result had more rows than the preview keeps. */
+  truncated: boolean;
+  columns: SqlColumnInfo[];
+  /** Size of the written file, for a succeeded export. */
+  output_bytes: number | null;
+  error: string | null;
+  /**
+   * The remote session's connection was found gone (server restarted, out of
+   * reach, or a stop it never answered): the session takes no further job.
+   */
+  session_lost: boolean;
+}
+
+export interface SqlSessionInfo {
+  session_id: string;
+  title: string;
+  opened_at_ms: number;
+  /** Runs against the recorder over Quack, not the embedded file. */
+  remote: boolean;
+}
+
+/** A column a session can query, for completion. */
+export interface SchemaColumn {
+  database: string;
+  schema: string;
+  table: string;
+  column: string;
+  data_type: string;
+}
+
+export interface SqlHistoryEntry {
+  id: string;
+  session_title: string;
+  sql: string;
+  kind: string;
+  execution: string;
+  state: string;
+  submitted_at_ms: number;
+  queue_ms: number | null;
+  exec_ms: number | null;
+  row_count: number | null;
+  truncated: boolean;
+  error: string | null;
+}
+
+export interface SavedSqlQuery {
+  id: string;
+  name: string;
+  sql: string;
+  created_at_ms: number;
+  updated_at_ms: number;
+}
+
+/** Creates a saved query without `id`, or renames / rewrites one. */
+export interface UpsertSavedSqlQuery {
+  id?: string;
+  name: string;
+  sql: string;
+}

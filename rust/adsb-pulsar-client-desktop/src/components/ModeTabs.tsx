@@ -1,4 +1,5 @@
 "use client";
+import type { ReactNode } from "react";
 import type { ActiveMode } from "@/lib/types";
 
 interface Props {
@@ -11,6 +12,11 @@ interface Props {
   liveTotal?: number;
   analysisTotal?: number;
   onClearAnalysis: () => void;
+  /**
+   * A third tab showing the SQL panel in place of the table, when the panel is
+   * docked here. It changes what the bottom area shows, not the map's mode.
+   */
+  sqlTab?: { active: boolean; onSelect: () => void; controls?: ReactNode };
 }
 
 function countLabel(shown: number, total: number | undefined): string {
@@ -21,7 +27,18 @@ function countTitle(shown: number, total: number | undefined): string | undefine
   return total === undefined ? undefined : `${shown} aircraft shown out of ${total} (filters)`;
 }
 
-export function ModeTabs({ activeMode, onModeChange, liveCount, analysisCount, liveTotal, analysisTotal, onClearAnalysis }: Props) {
+export function ModeTabs({
+  activeMode,
+  onModeChange,
+  liveCount,
+  analysisCount,
+  liveTotal,
+  analysisTotal,
+  onClearAnalysis,
+  sqlTab,
+}: Props) {
+  const sqlShown = sqlTab?.active ?? false;
+  const shownMode = sqlShown ? null : activeMode;
   return (
     <div className="flex items-center gap-0.5 px-2 bg-slate-900 border-b border-slate-800" data-testid="mode-tabs">
       <button
@@ -29,7 +46,7 @@ export function ModeTabs({ activeMode, onModeChange, liveCount, analysisCount, l
         data-testid="mode-tab-live"
         title={countTitle(liveCount, liveTotal)}
         className={`px-3 py-1.5 text-xs font-medium transition-colors border-b-2 ${
-          activeMode === "live"
+          shownMode === "live"
             ? "text-blue-300 border-blue-400"
             : "text-slate-500 border-transparent hover:text-slate-300"
         }`}
@@ -41,14 +58,27 @@ export function ModeTabs({ activeMode, onModeChange, liveCount, analysisCount, l
         data-testid="mode-tab-analysis"
         title={countTitle(analysisCount, analysisTotal)}
         className={`px-3 py-1.5 text-xs font-medium transition-colors border-b-2 ${
-          activeMode === "analysis"
+          shownMode === "analysis"
             ? "text-cyan-300 border-cyan-400"
             : "text-slate-500 border-transparent hover:text-slate-300"
         }`}
       >
         Analysis ({countLabel(analysisCount, analysisTotal)})
       </button>
-      {activeMode === "analysis" && analysisCount > 0 && (
+      {sqlTab && (
+        <button
+          onClick={sqlTab.onSelect}
+          data-testid="mode-tab-sql"
+          title="Free-form SQL on the database"
+          className={`px-3 py-1.5 text-xs font-medium transition-colors border-b-2 ${
+            sqlShown ? "text-emerald-300 border-emerald-400" : "text-slate-500 border-transparent hover:text-slate-300"
+          }`}
+        >
+          SQL
+        </button>
+      )}
+      {sqlShown && sqlTab?.controls && <div className="ml-auto flex items-center gap-1">{sqlTab.controls}</div>}
+      {shownMode === "analysis" && analysisCount > 0 && (
         <button
           onClick={onClearAnalysis}
           data-testid="mode-tabs-clear-analysis"
