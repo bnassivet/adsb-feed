@@ -996,6 +996,9 @@ fn run_job(
         work()
     }
     .map_err(explain_error);
+    if backend.remote && outcome.as_ref().is_err_and(|e| !is_connection_lost(e)) {
+        end_aborted_server_transaction(conn);
+    }
     let exec_ms = started.elapsed().as_millis() as u64;
     drop(done);
     if let Some(watchdog) = watchdog {
@@ -1039,6 +1042,24 @@ fn run_job(
     if let Ok(mut current) = shared.current.lock() {
         current.take();
     }
+}
+
+/// Ends the server-side transaction a stopped or failed remote job can
+/// leave behind.
+///
+/// A remote query stopped at the wrong moment (measured: under load, about
+/// one stop in three) leaves the session's connection **on the server**
+/// inside an aborted transaction. Every later job of the session then fails
+/// with "Current transaction is aborted (please ROLLBACK)", and a ROLLBACK
+/// on the local connection does not reach it: it has to run on the server,
+/// as `storage::receivers` does after a failed write. With no transaction
+/// open there, the ROLLBACK fails harmlessly ("no transaction is active"),
+/// so its error is ignored. The guard refuses BEGIN, so this never rolls
+/// back work a user meant to keep.
+fn end_aborted_server_transaction(conn: &Connection) {
+    let _ = conn.execute_batch(&format!(
+        "SELECT * FROM quack_query_by_name('{REMOTE_CATALOG}', 'ROLLBACK')"
+    ));
 }
 
 /// Runs the statement and keeps at most `max_rows` rows. The result is

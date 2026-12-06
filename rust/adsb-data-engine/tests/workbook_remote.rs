@@ -249,6 +249,22 @@ fn server_states(server: &Connection) -> Vec<String> {
         .collect()
 }
 
+/// Waits until the server itself runs a query. `Running` only says the
+/// session's thread took the job: the query may not have reached the server
+/// yet, and freezing the relay then tests nothing (a local interrupt ends a
+/// job the server never saw, without any quack_cancel).
+fn wait_on_server(server: &Connection) {
+    let deadline = std::time::Instant::now() + WAIT;
+    while !server_states(server).iter().any(|st| st == "active") {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the query never reached the server: {:?}",
+            server_states(server)
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 #[test]
 fn the_schema_lists_the_server_s_tables_while_a_query_runs_there() {
     // The catalog connection shares the session's Quack connection: a
@@ -275,7 +291,8 @@ fn the_schema_lists_the_server_s_tables_while_a_query_runs_there() {
     s.cancel(&job.job_id).unwrap();
     let done = s.wait(&job.job_id, WAIT).unwrap();
     assert_eq!(done.state, JobState::Cancelled, "{:?}", done.error);
-    assert_eq!(run(&s, JOIN, on_server()).state, JobState::Succeeded);
+    let next = run(&s, JOIN, on_server());
+    assert_eq!(next.state, JobState::Succeeded, "{next:?}");
 
     drop(s);
     drop(server);
@@ -310,7 +327,8 @@ fn cancelling_a_pushed_down_query_stops_it_on_the_server() {
         "the server stopped too: {:?}",
         server_states(&server)
     );
-    assert_eq!(run(&s, JOIN, on_server()).state, JobState::Succeeded);
+    let next = run(&s, JOIN, on_server());
+    assert_eq!(next.state, JobState::Succeeded, "{next:?}");
 
     drop(s);
     drop(server);
@@ -593,6 +611,7 @@ fn a_frozen_server_leaves_the_session_s_jobs_readable_and_cancellable() {
     };
     let job = s.submit(ENDLESS, options).unwrap();
     wait_running(&s, &job.job_id);
+    wait_on_server(&server);
     relay.freeze();
     std::thread::sleep(Duration::from_secs(1)); // past the timeout: the stop is under way
 
@@ -631,6 +650,7 @@ fn closing_a_session_whose_server_froze_returns_and_ends_its_job() {
         std::sync::Arc::new(Session::remote(&relay.config(&config), "r1", no_events()).unwrap());
     let job = s.submit(ENDLESS, on_server()).unwrap();
     wait_running(&s, &job.job_id);
+    wait_on_server(&server);
     relay.freeze();
 
     let s1 = s.clone();
@@ -699,6 +719,7 @@ fn a_stop_the_frozen_server_never_answers_gives_up_on_the_job_and_the_session() 
     let s = Session::remote(&relay.config(&config), "r1", no_events()).unwrap();
     let job = s.submit(ENDLESS, on_server()).unwrap();
     wait_running(&s, &job.job_id);
+    wait_on_server(&server);
     relay.freeze();
     s.cancel(&job.job_id).unwrap();
 
@@ -733,5 +754,29 @@ fn a_stop_the_frozen_server_never_answers_gives_up_on_the_job_and_the_session() 
         "{:?}",
         t0.elapsed()
     );
+    drop(server);
+}
+
+#[test]
+fn the_job_after_a_stop_always_runs_whenever_the_stop_lands() {
+    // A stop can land anywhere in a job's life: before the query reaches the
+    // server, while it runs there, as it ends. Wherever it lands, the
+    // session's next job must run (seen in CI: "Current transaction is
+    // aborted (please ROLLBACK)" on the job after a cancel: the server's
+    // session was left in an aborted transaction). Red under load only, as
+    // in CI: about one run in three with two copies of this suite at once.
+    let Some((server, config)) = server() else {
+        return;
+    };
+    let s = Session::remote(&config, "r1", no_events()).unwrap();
+    for i in 0..24u64 {
+        let job = s.submit(ENDLESS, on_server()).unwrap();
+        std::thread::sleep(Duration::from_millis(i % 12 * 25));
+        s.cancel(&job.job_id);
+        s.wait(&job.job_id, WAIT).unwrap();
+        let next = run(&s, "SELECT count(*) FROM flights", on_server());
+        assert_eq!(next.state, JobState::Succeeded, "stop #{i}: {next:?}");
+    }
+    drop(s);
     drop(server);
 }
