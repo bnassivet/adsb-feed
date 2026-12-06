@@ -463,6 +463,50 @@ class ServerBind(unittest.TestCase):
         self.assertEqual(recorder["http_bind"], "127.0.0.1")
 
 
+class ServerShareLimits(unittest.TestCase):
+    """Limits the recorder applies before serving Quack (SQL workbook, phase 2)."""
+
+    LIMITS = {"share_memory_limit": "384MB", "share_max_connections": 64,
+              "share_stream_buffer_bytes": 33554432, "share_max_query_seconds": 600}
+
+    def test_limits_reach_the_recorder(self):
+        cfg = dict(STACK, storage=dict(STACK["storage"], **self.LIMITS))
+        recorder = parse(rc.render_server(cfg, REPO / ".run"))
+        for key, value in self.LIMITS.items():
+            self.assertEqual(recorder[key], value)
+
+    def test_limits_reach_a_fleet_recorder(self):
+        nodes = dict(FLEET["nodes"],
+                     recorder=dict(FLEET["nodes"]["recorder"], **self.LIMITS))
+        f = dict(FLEET, nodes=nodes)
+        recorder = parse(rc.render_fleet_server(f))
+        for key, value in self.LIMITS.items():
+            self.assertEqual(recorder[key], value)
+
+    def test_unset_limits_are_left_to_duckdb(self):
+        # An adsb-stack.toml from before the settings renders unchanged.
+        recorder = parse(rc.render_server(STACK, REPO / ".run"))
+        for key in self.LIMITS:
+            self.assertNotIn(key, recorder)
+
+    def test_the_template_bounds_memory_under_the_unit_s_memory_max(self):
+        template = tomllib.loads((REPO / "adsb-stack-template.toml").read_text())
+        self.assertEqual(template["storage"]["share_memory_limit"], "384MB")
+        # A cap counts TCP connections, and one desktop opens many: unset.
+        self.assertNotIn("share_max_connections", template["storage"])
+        fleet = tomllib.loads((REPO / "deploy" / "fleet-template.toml").read_text())
+        recorder = fleet["nodes"]["recorder"]
+        self.assertEqual(recorder["share_memory_limit"], "384MB")
+        self.assertNotIn("share_max_connections", recorder)
+
+    def test_the_templates_cancel_queries_left_running_by_a_gone_client(self):
+        # Quack runs a dead client's query to the end; only this ends it.
+        template = tomllib.loads((REPO / "adsb-stack-template.toml").read_text())
+        self.assertEqual(template["storage"]["share_max_query_seconds"], 600)
+        fleet = tomllib.loads((REPO / "deploy" / "fleet-template.toml").read_text())
+        self.assertEqual(fleet["nodes"]["recorder"]["share_max_query_seconds"], 600)
+
+
 class ServerRecordsOpenSky(unittest.TestCase):
     """The recorder stores what the OpenSky service publishes, on its topic."""
 

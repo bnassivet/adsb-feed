@@ -898,6 +898,35 @@ pub struct ShareConfig {
     pub allow_other_hostname: bool,
     /// Begin sharing as soon as storage opens.
     pub auto_start: bool,
+    /// Limits applied to the instance just before it starts serving.
+    #[serde(default)]
+    pub limits: ShareLimits,
+}
+
+/// Limits a shared instance applies before `quack_serve`, so that what remote
+/// clients run (the desktop's SQL workbook) cannot take the recorder down.
+///
+/// `None` leaves DuckDB's default. Each becomes a `SET GLOBAL`, which DuckDB
+/// accepts before and after serving.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShareLimits {
+    /// `memory_limit`, e.g. `"384MB"`. Bounds the **whole instance**,
+    /// recording included: beyond it DuckDB spills to disk or fails the query,
+    /// instead of the process being OOM-killed under a systemd `MemoryMax`.
+    pub memory_limit: Option<String>,
+    /// `quack_server_max_connections` (DuckDB default 1024). Counts **TCP
+    /// connections**, not clients: a client opens one per CPU thread for
+    /// read-ahead and the server keeps idle ones 300 s, so a small cap locks
+    /// out a second desktop. Measured: 32 refused one after a 16-core client.
+    pub max_connections: Option<u64>,
+    /// `quack_server_stream_buffer_bytes` (default 256 MiB), the per-stream
+    /// budget. DuckDB caps it at a quarter of `memory_limit`.
+    pub stream_buffer_bytes: Option<u64>,
+    /// Longest a client's query may run here, in seconds; older ones are
+    /// cancelled by the server itself. Nothing else ends a query whose client
+    /// died or quit: Quack runs it to the end (measured: still running after
+    /// 390 s, past its idle and heartbeat timeouts). `None`: no limit.
+    pub max_query_seconds: Option<u64>,
 }
 
 impl Default for ShareConfig {
@@ -907,6 +936,7 @@ impl Default for ShareConfig {
             token: None,
             allow_other_hostname: false,
             auto_start: false,
+            limits: ShareLimits::default(),
         }
     }
 }
@@ -998,4 +1028,45 @@ pub struct FlightRoute {
     #[serde(default)]
     pub provider: Option<String>,
     pub fetched_at_ms: i64,
+}
+
+/// One finished SQL workbook job, kept so it can be found and run again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SqlHistoryEntry {
+    /// The job's id.
+    pub id: String,
+    /// Title of the tab (session) it ran in.
+    pub session_title: String,
+    pub sql: String,
+    /// `query` (a preview); `export` once exports exist.
+    pub kind: String,
+    /// `server` or `local` (see `workbook::Execution`).
+    pub execution: String,
+    /// Final job state: `succeeded`, `failed`, `cancelled`, `timed_out`.
+    pub state: String,
+    pub submitted_at_ms: i64,
+    pub queue_ms: Option<i64>,
+    pub exec_ms: Option<i64>,
+    pub row_count: Option<i64>,
+    pub truncated: bool,
+    pub error: Option<String>,
+}
+
+/// A named SQL workbook query.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedSqlQuery {
+    pub id: String,
+    pub name: String,
+    pub sql: String,
+    pub created_at_ms: i64,
+    pub updated_at_ms: i64,
+}
+
+/// Creates a saved query (no `id`) or replaces the name and SQL of one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpsertSavedSqlQuery {
+    #[serde(default)]
+    pub id: Option<String>,
+    pub name: String,
+    pub sql: String,
 }

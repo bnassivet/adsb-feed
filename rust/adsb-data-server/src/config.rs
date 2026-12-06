@@ -1,5 +1,6 @@
 //! Layered configuration: defaults < TOML file < environment < CLI flags.
 
+use adsb_data_engine::types::ShareLimits;
 use adsb_data_engine::{ShareConfig, StorageConfig};
 use clap::Parser;
 use serde::{Deserialize, Serialize};
@@ -134,6 +135,32 @@ pub struct ServerConfig {
     #[arg(long, env = "ADSB_SHARE_TOKEN")]
     #[serde(default)]
     pub share_token: Option<String>,
+
+    /// DuckDB `memory_limit` applied before serving, e.g. `384MB`. Bounds the
+    /// whole instance, recording included: keep it under the unit's
+    /// `MemoryMax`. Unset leaves DuckDB's default (80% of RAM).
+    #[arg(long, env = "ADSB_SHARE_MEMORY_LIMIT")]
+    #[serde(default)]
+    pub share_memory_limit: Option<String>,
+
+    /// `quack_server_max_connections`. TCP connections, not clients: a
+    /// desktop opens one per CPU thread. Unset leaves DuckDB's 1024.
+    #[arg(long, env = "ADSB_SHARE_MAX_CONNECTIONS")]
+    #[serde(default)]
+    pub share_max_connections: Option<u64>,
+
+    /// `quack_server_stream_buffer_bytes`, the server's per-stream budget.
+    /// Unset leaves DuckDB's 256 MiB, capped at a quarter of the memory limit.
+    #[arg(long, env = "ADSB_SHARE_STREAM_BUFFER_BYTES")]
+    #[serde(default)]
+    pub share_stream_buffer_bytes: Option<u64>,
+
+    /// Longest a client's query may run over Quack, in seconds; the recorder
+    /// cancels older ones. Nothing else ends the query of a desktop that died
+    /// or quit. Unset: no limit.
+    #[arg(long, env = "ADSB_SHARE_MAX_QUERY_SECONDS")]
+    #[serde(default)]
+    pub share_max_query_seconds: Option<u64>,
 
     /// Receiver antenna latitude. With the longitude, enables the reception-
     /// range check that quarantines decode glitches; without, only the speed
@@ -298,6 +325,26 @@ impl ServerConfig {
         {
             self.share_token = Some(t.to_string());
         }
+        if self.share_memory_limit.is_none() {
+            self.share_memory_limit = file
+                .get("share_memory_limit")
+                .and_then(|v| v.as_str())
+                .map(String::from);
+        }
+        let count = |key: &str| {
+            file.get(key)
+                .and_then(|v| v.as_integer())
+                .and_then(|i| u64::try_from(i).ok())
+        };
+        if self.share_max_connections.is_none() {
+            self.share_max_connections = count("share_max_connections");
+        }
+        if self.share_stream_buffer_bytes.is_none() {
+            self.share_stream_buffer_bytes = count("share_stream_buffer_bytes");
+        }
+        if self.share_max_query_seconds.is_none() {
+            self.share_max_query_seconds = count("share_max_query_seconds");
+        }
         // No clap default, so unset means "not given on the command line".
         let degrees = |v: &toml::Value| v.as_float().or_else(|| v.as_integer().map(|i| i as f64));
         if self.receiver_latitude.is_none() {
@@ -357,6 +404,12 @@ impl ServerConfig {
                 // off-host belongs behind a reverse proxy on an untrusted net.
                 allow_other_hostname: true,
                 auto_start: true,
+                limits: ShareLimits {
+                    memory_limit: self.share_memory_limit.clone(),
+                    max_connections: self.share_max_connections,
+                    stream_buffer_bytes: self.share_stream_buffer_bytes,
+                    max_query_seconds: self.share_max_query_seconds,
+                },
             }),
             // The daemon is always the owner of its database; only the desktop
             // app attaches to someone else's.
@@ -756,6 +809,45 @@ mod tests {
         let mut cfg = defaults();
         cfg.overlay_file(&file("http_bind = 'localhost'"), &all_defaulted);
         assert!(cfg.http_bind_addr().is_none());
+    }
+
+    #[test]
+    fn share_limits_are_unset_by_default() {
+        let mut cfg = defaults();
+        cfg.share = true;
+        let share = cfg.storage_config().share.expect("share config");
+        assert_eq!(
+            share.limits,
+            adsb_data_engine::types::ShareLimits::default()
+        );
+    }
+
+    #[test]
+    fn share_limits_come_from_the_file_and_reach_the_share_config() {
+        // The overlay regression guard again: a key read by nothing is
+        // ignored with no error, and the recorder serves unprotected.
+        let mut cfg = defaults();
+        cfg.overlay_file(
+            &file(
+                "share = true\nshare_memory_limit = '384MB'\n\
+                 share_max_connections = 256\nshare_stream_buffer_bytes = 33554432\n\
+                 share_max_query_seconds = 600",
+            ),
+            &all_defaulted,
+        );
+        let limits = cfg.storage_config().share.expect("share config").limits;
+        assert_eq!(limits.memory_limit.as_deref(), Some("384MB"));
+        assert_eq!(limits.max_connections, Some(256));
+        assert_eq!(limits.stream_buffer_bytes, Some(33_554_432));
+        assert_eq!(limits.max_query_seconds, Some(600));
+    }
+
+    #[test]
+    fn a_share_limit_flag_beats_the_file() {
+        let mut cfg =
+            ServerConfig::parse_from(["adsb-data-server", "--share-memory-limit", "256MB"]);
+        cfg.overlay_file(&file("share_memory_limit = '384MB'"), &all_defaulted);
+        assert_eq!(cfg.share_memory_limit.as_deref(), Some("256MB"));
     }
 
     #[test]

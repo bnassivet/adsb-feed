@@ -123,6 +123,10 @@ pub struct AppState {
     /// The last OpenSky poll and what the OpenSky service last reported.
     /// Outlives a feed restart like `weather`. Never recorded.
     pub opensky: crate::opensky::OpenSkyShared,
+    /// The SQL workbook, started by the first `sql_open_session`. Shut down
+    /// before the database is released, swapped or reopened in another mode:
+    /// its sessions hold the database open.
+    pub workbook: Arc<crate::sql_workbook::WorkbookSlot>,
 }
 
 impl AppState {
@@ -159,6 +163,7 @@ impl AppState {
             weather_service: Arc::new(std::sync::RwLock::new(Default::default())),
             receiver_weather: Arc::new(std::sync::RwLock::new(Default::default())),
             opensky: Default::default(),
+            workbook: Default::default(),
         }
     }
 }

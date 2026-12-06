@@ -1,20 +1,28 @@
 # ADS-B Pulsar Client (Rust)
 
 High-performance ADS-B feed client written in Rust. Connects to a dump1090 TCP socket and fans
-SBS-1 messages out to one or more pluggable forwarding backends simultaneously (Apache Pulsar,
-local file, or custom implementations).
+SBS-1 messages out to one or more pluggable forwarding backends simultaneously (MQTT, Apache
+Pulsar, local file, or custom implementations).
+
+The name predates the transport split: in the stack, the live path is **MQTT** (this client →
+a broker → `adsb-data-server` and the desktop app), and Pulsar is an optional extra leg for
+the Spark/Delta pipeline. The crate is also a library: the desktop app uses it with
+`default-features = false, features = ["mqtt"]` to read dump1090 directly or subscribe to the
+broker.
 
 ## Features
 
 - ⚡ **High Performance**: Async/await with Tokio, ~50k msg/s on Raspberry Pi 4
-- 🔌 **Pluggable Backends**: Apache Pulsar, file output, or custom `MessageForwarder` implementations
-- 🔀 **Multi-Forwarder Fan-out**: Forward to several backends simultaneously (e.g., Pulsar + file)
+- 🔌 **Pluggable Backends**: MQTT, Apache Pulsar, file output, or custom `MessageForwarder` implementations
+- 🔀 **Multi-Forwarder Fan-out**: Forward to several backends simultaneously (e.g., MQTT + Pulsar + file)
+- 📡 **Receiver identity on the bus**: per-receiver topics, a retained location announcement, and `online` / `offline` availability (last will)
 - 🔄 **Independent Failure Handling**: Each backend has its own retry queue; one failure doesn't affect others
 - 💾 **Per-Forwarder Retry Queue**: Prevents data loss during transient backend failures
 - 🔒 **Type Safety**: Leverages Rust's type system for correctness
-- 📊 **Comprehensive Metrics**: Throughput, error rates, queue sizes (lock-free atomics)
+- 📊 **Comprehensive Metrics**: Throughput, error rates, queue sizes (lock-free atomics), optionally served to Prometheus
 - 🎯 **Zero-Copy Operations**: Efficient memory usage with `bytes` crate
 - 🛡️ **Graceful Shutdown**: Handles SIGINT/SIGTERM signals properly
+- 💓 **Stale-connection detection**: dump1090 heartbeats and a read inactivity timeout trigger a reconnect
 - 🧪 **Test Mode**: Run without any backend for development
 - 📝 **Structured Logging**: Using `tracing` for performance and clarity
 
@@ -35,8 +43,8 @@ local file, or custom implementations).
 ### Prerequisites
 
 - Rust 1.75+ ([install from rustup.rs](https://rustup.rs/))
-- **Protocol Buffers compiler (`protoc`)** - Required for building
-- Apache Pulsar broker (for production use)
+- **Protocol Buffers compiler (`protoc`)** - Required only for the `pulsar` feature (on by default); see [Building without Pulsar](#mqtt-when---forwarder-mqtt)
+- An MQTT broker (Mosquitto) for the usual deployment, or an Apache Pulsar broker for the Pulsar leg
 
 #### Install Protocol Buffers Compiler
 
@@ -71,7 +79,7 @@ protoc --version
 ### Build from Source
 
 ```bash
-cd src/rust/adsb-pulsar-client
+cd adsb-feed/rust/adsb-pulsar-client
 
 # Development build
 cargo build
@@ -92,7 +100,23 @@ cargo install --path .
 
 ## Usage
 
-### Basic Usage — Pulsar (default)
+### Basic Usage — MQTT
+
+```bash
+# Connect to dump1090 and publish to a local MQTT broker (no Pulsar)
+adsb-pulsar-client \
+  --forwarder mqtt \
+  --source-id raspberry-pi-01 \
+  --socket-host 192.168.1.100 \
+  --socket-port 30003 \
+  --mqtt-broker 127.0.0.1 \
+  --mqtt-topic adsb/prod/sbs/raw
+```
+
+In the stack, `make up` from `adsb-feed/` renders this client's configuration from
+`adsb-stack.toml` and starts it after the broker and the recorder.
+
+### Pulsar (the CLI's default forwarder)
 
 ```bash
 # Connect to dump1090 and forward to Apache Pulsar
@@ -168,7 +192,7 @@ adsb-pulsar-client \
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `--forwarder` | `pulsar` | Backend to use: `pulsar`, `mqtt`, `file`, `noop`. Repeat for multiple backends. |
+| `--forwarder` | `pulsar` | Backend to use: `pulsar`, `mqtt`, `file`, `noop`. Repeat for multiple backends. `feed.example.toml` and the stack use `["mqtt"]` |
 | `--file-path` | `adsb_messages_<timestamp>.sbs` | Output file path (used when `--forwarder file`) |
 
 ### Source and Socket
@@ -179,6 +203,10 @@ adsb-pulsar-client \
 | `--socket-host` | `10.0.0.200` | dump1090 host address |
 | `--socket-port` | `30003` | dump1090 SBS-1 port |
 | `--connection-mode` | `client` | TCP mode: `client` (connect out) or `server` (accept in) |
+
+The receiver's position (`receiver_latitude`, `receiver_longitude`, `receiver_altitude`) is set
+in the TOML file only (no flag). With `--forwarder mqtt` it is announced, retained, so the
+recorder can keep each receiver's location history.
 
 ### Pulsar (when `--forwarder pulsar`)
 
@@ -202,6 +230,15 @@ yields a deployment with no Apache Pulsar at all.
 | `--mqtt-topic` | `adsb/sbs/raw` | `ADSB_MQTT_TOPIC` | Topic carrying raw SBS-1 lines |
 | `--mqtt-client-id` | *(source-id)* | `ADSB_MQTT_CLIENT_ID` | MQTT client id. Must be unique per node — brokers evict an existing session when a second client connects with the same id. |
 | `--mqtt-qos` | `0` | `ADSB_MQTT_QOS` | QoS level: `0`, `1` or `2` |
+| `--mqtt-per-receiver-topic` | `false` | `ADSB_MQTT_PER_RECEIVER_TOPIC` | Publish to `<mqtt-topic>/<source-id>` instead of `<mqtt-topic>`, so a recorder that serves several receivers stores each line under the one that heard it. Off by default because a recorder older than this listens to `<mqtt-topic>` only |
+
+Besides the SBS-1 lines, the MQTT forwarder publishes, retained, the receiver's location on
+`adsb/<stage>/receiver/<source-id>` (for the usual `adsb/<stage>/sbs/raw`; otherwise
+`<mqtt-topic>/receiver/<source-id>`), and `online` on `.../receiver/<source-id>/availability`,
+with `offline` as its last will. The weather service and the recorder use them.
+
+`--mqtt-topic` stays the **base** topic even with per-receiver topics: weather, OpenSky and
+every subscription derive from it, so do not append the id to it.
 
 ```bash
 # Publish to both Pulsar and MQTT
@@ -253,7 +290,10 @@ adsb-pulsar-client --config /etc/adsb/feed.toml --print-config
 | Option | Default | Description |
 |--------|---------|-------------|
 | `--recv-buffer-size` | `65536` | Socket receive buffer (bytes) |
-| `--socket-timeout-secs` | `30` | Socket read timeout |
+| `--socket-timeout-secs` | `30` | dump1090 connect timeout; also the MQTT keep-alive |
+| `--socket-read-timeout-secs` | `75` | Reconnect when nothing at all is read for this long (0 disables) |
+| `--heartbeat-timeout-secs` | `90` | Reconnect when no data line (heartbeats excluded) arrives for this long: 1.5× dump1090's 60 s heartbeat |
+| `--heartbeat-pattern` | `,000000,` | What marks a dump1090 heartbeat line; empty counts every line as data |
 | `--initial-retry-delay-secs` | `1` | Initial reconnect backoff delay |
 | `--max-retry-delay-secs` | `60` | Maximum reconnect backoff delay |
 | `--max-retry-queue-size` | `1000` | Max messages in per-forwarder retry queue |
@@ -298,65 +338,33 @@ adsb-pulsar-client \
 
 ## Running as a Systemd Service
 
-Create `/etc/systemd/system/adsb-pulsar-client.service`:
-
-```ini
-[Unit]
-Description=ADS-B Pulsar Feed Client
-After=network.target
-
-[Service]
-Type=simple
-User=adsb
-ExecStart=/usr/local/bin/adsb-pulsar-client \
-  --source-id raspberry-pi-01 \
-  --socket-host 127.0.0.1 \
-  --socket-port 30003 \
-  --pulsar-broker pulsar://pulsar.example.com:6650 \
-  --pulsar-topic persistent://kradsb/adsb/sbs-topic
-Restart=always
-RestartSec=10
-
-[Install]
-WantedBy=multi-user.target
-```
-
-Enable and start:
+The unit [`adsb-pulsar-client.service`](adsb-pulsar-client.service) is in this directory. It
+reads every setting from `/etc/adsb/feed.toml` (start from [`feed.example.toml`](feed.example.toml)),
+and `/etc/adsb/feed.env` can override single values through their environment variables. It
+starts after dump1090 and, when co-located, after `adsb-data-server`: MQTT here is QoS 0 with
+no persistence, so lines published before the recorder subscribes are lost.
 
 ```bash
+sudo cp adsb-pulsar-client.service /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable adsb-pulsar-client
-sudo systemctl start adsb-pulsar-client
-sudo systemctl status adsb-pulsar-client
-```
-
-View logs:
-
-```bash
+sudo systemctl enable --now adsb-pulsar-client
 sudo journalctl -u adsb-pulsar-client -f
 ```
 
-## Cross-Compilation for Raspberry Pi
+## Building for Raspberry Pi
 
-### For Raspberry Pi (ARM 32-bit)
-
-```bash
-# Install cross-compilation tools
-rustup target add armv7-unknown-linux-gnueabihf
-
-# Build
-cargo build --release --target armv7-unknown-linux-gnueabihf
-
-# Binary will be at:
-# target/armv7-unknown-linux-gnueabihf/release/adsb-pulsar-client
-```
-
-### For Raspberry Pi (ARM 64-bit)
+Pi builds are **native arm64 Docker builds** on Apple Silicon, plus an armv7 build for 32-bit
+nodes, all from `adsb-feed/rust/`:
 
 ```bash
-rustup target add aarch64-unknown-linux-gnu
-cargo build --release --target aarch64-unknown-linux-gnu
+make feed-arm64          # MQTT + metrics, no Pulsar, no protoc (~2 MB)
+make feed-arm64-pulsar   # with Pulsar (installs protoc in the container)
+make feed-armv7          # 32-bit Raspberry Pi OS
 ```
+
+The feed client runs on every node, 32-bit included; the recorder (`adsb-data-server`, DuckDB)
+only on 64-bit ones. Installation, systemd and fleet configuration:
+[`../docs/DEPLOYMENT.md`](../docs/DEPLOYMENT.md).
 
 ## Logging
 
@@ -386,15 +394,18 @@ The client logs periodic statistics:
 Statistics: Messages: 15234, Errors: 2, Queue: 0, Throughput: 1523.4 msg/s, Sent: 3.45 MB, Received: 3.52 MB
 ```
 
-### Prometheus Metrics (Optional Feature)
+### Prometheus Metrics
 
-Build with metrics support:
+The `metrics` feature is on by default (the edge build names it explicitly). The endpoint is
+off until a port is set:
 
-```bash
-cargo build --release --features metrics
-```
+| Option | Default | Environment Variable | Description |
+|--------|---------|----------------------|-------------|
+| `--metrics-port` | `0` (off) | `ADSB_METRICS_PORT` | Serve `/metrics` on this port; the stack uses 8790 |
+| `--metrics-bind` | `127.0.0.1` | `ADSB_METRICS_BIND` | Address it binds |
 
-Metrics will be available on `http://localhost:9090/metrics`.
+`adsb_feed_messages_received_total` and `last_meaningful_message_seconds` tell whether data is
+flowing better than a few seconds of row counts on a sparse receiver.
 
 ## Troubleshooting
 
@@ -444,11 +455,11 @@ interface documentation and the custom forwarder guide.
 ### Run Tests
 
 ```bash
-# All tests in this crate (unit + integration + doc-tests, ~77 total)
+# All tests in this crate (unit + integration + doc-tests)
 cargo test -p adsb-pulsar-client
 
-# Verify no-Pulsar build still compiles and passes
-cargo test -p adsb-pulsar-client --no-default-features --features cli
+# Verify the edge build (no Pulsar) still compiles and passes
+cargo test -p adsb-pulsar-client --no-default-features --features cli,mqtt,metrics
 ```
 
 ### Format and Lint
@@ -486,10 +497,10 @@ cargo doc --no-deps --open
 └─────────────────────────────────────┼──────────────┼──────┘
                                       ▼              ▼
                               Forwarder #0     Forwarder #N
-                           (PulsarForwarder) (FileForwarder / …)
+                           (MqttForwarder)  (PulsarForwarder / FileForwarder / …)
                                       │              │
                                       ▼              ▼
-                              Apache Pulsar     /var/log/…
+                                MQTT broker     Apache Pulsar, /var/log/…
 ```
 
 Each forwarder manages its own connection lifecycle and retry queue. A failure in one backend does

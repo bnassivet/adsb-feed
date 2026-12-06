@@ -2,7 +2,7 @@
 
 A desktop application for real-time aircraft tracking and historical analysis, built with **Tauri v2**, **Next.js 16**, and **DuckDB**.
 
-Connects to a [dump1090](https://github.com/flightaware/dump1090) receiver — directly over TCP, or over an [MQTT](https://mosquitto.org/) broker when the receiver lives on another machine — displays live aircraft positions on an interactive map, and persists every data point to a local DuckDB database for later exploration.
+Connects to a [dump1090](https://github.com/flightaware/dump1090) receiver — directly over TCP, or over an [MQTT](https://mosquitto.org/) broker when the receiver lives on another machine — displays live aircraft positions on an interactive map, and keeps every data point for later exploration: in its own DuckDB database (**embedded**), or in a recorder (`adsb-data-server`) that it reads over DuckDB's Quack protocol (**remote**).
 
 ## Overview
 
@@ -23,11 +23,28 @@ Connects to a [dump1090](https://github.com/flightaware/dump1090) receiver — d
 - Metrics dashboard: messages/sec, throughput, queue depth, error rate, uptime
 
 ### Historical Analysis
-- Every position automatically persisted to a local DuckDB database
+- Every position recorded, by the app itself (embedded) or by a recorder on another machine (remote, read over Quack); the panels work the same in both modes
 - Browse flights by date range with virtualized scrolling
 - Batch-load flights into a dedicated **Analysis mode** for side-by-side comparison
 - Spatial queries (bounding box), trajectory reconstruction, flight summaries
 - Detection range radar, hourly heatmap, and time distribution charts
+
+### SQL Workbook
+Free SQL over the recorded history, for what the panels don't ask.
+
+- **Where**: docked on the right, floating, or as a **SQL** tab beside Live and Analysis to use the full width
+- **Sessions**: one DuckDB session per editor tab (4 at most), so `CREATE TEMP TABLE` and `SET` carry over from one query to the next
+- **Jobs**: each query runs in the background, with queue and run time, **Stop**, and a 5-minute timeout
+- **Results**: a 10,000-row preview with horizontal scroll; double-click a cell (or ⤢) to read a long value whole
+- **Export**: the full result to CSV, Parquet, Avro or Arrow, written by the Rust side
+- **History and saved queries**, kept in the local database
+- **Guard**: only read statements and `CREATE TEMP` pass; writes, `ATTACH`, `COPY`, `INSTALL` and the like are refused. It prevents mistakes; it is not a security boundary
+- **Remote mode**: queries that read only the recorder's tables run on the recorder (Quack pushdown), and only the result crosses the network. A per-query switch runs them locally instead. Quitting the app, closing a tab or losing the recorder cancels what is running; a tab whose connection was lost reopens its session and says so
+
+See [docs/DESIGN.md → SQL Workbook](docs/DESIGN.md#sql-workbook).
+
+### OpenSky Gap Filling
+Optional. When a **followed** aircraft drops out of local reception, or over an area you draw on a blind sector, the app asks the OpenSky Network through `adsb-opensky-server` and draws the answer beside the local tracks, within OpenSky's daily credit budget. See [docs/DESIGN.md → OpenSky Gap Filling](docs/DESIGN.md#opensky-gap-filling).
 
 ### Storage Management
 - **Release / Reclaim** the database connection for external tool access
@@ -123,7 +140,8 @@ endpoint: [docs/map-layers-external-endpoints.svg](../../docs/map-layers-externa
 │  │       │               │    │              ──► Charts     │ │
 │  │       ▼               │    │                            │ │
 │  │  DuckDB  ◄──────────────── Tauri Commands (IPC)        │ │
-│  │  (adsb_history.db)    │    │  (queries, storage mgmt)   │ │
+│  │  (adsb_history.db,    │    │  (queries, storage mgmt,   │ │
+│  │   or remote: Quack)   │    │   SQL workbook jobs)       │ │
 │  └──────────────────────┘    └────────────────────────────┘ │
 └─────────────────────────────────────────────────────────────┘
 ```
@@ -132,6 +150,7 @@ endpoint: [docs/map-layers-external-endpoints.svg](../../docs/map-layers-externa
 - The **frontend** renders tracks on the map and queries historical data via Tauri IPC commands
 - **Arrow IPC** wire format for large query results (~4x smaller, ~5x faster than JSON)
 - **Graceful degradation**: app runs in real-time-only mode if DuckDB is unavailable
+- **Storage mode**: embedded (the app records) or remote (a recorder records, the app attaches it over Quack). It is set separately from the message source below
 
 ### Message source: socket or MQTT
 
@@ -229,6 +248,7 @@ those hosts anyway.
 | [QUICKSTART.md](QUICKSTART.md) | Prerequisites, installation, and first run |
 | [docs/DESIGN.md](docs/DESIGN.md) | Architecture deep-dive: IPC flow, track lifecycle, state management, feature design decisions |
 | [docs/DOCUMENTATION.md](docs/DOCUMENTATION.md) | Developer guide: patterns, conventions, performance guidelines |
+| [docs/DESIGN.md → SQL Workbook](docs/DESIGN.md#sql-workbook) | Sessions, guard, jobs and cancellation, exports, what happens when the app or the recorder dies |
 | [docs/DESIGN.md → Map Layers](docs/DESIGN.md#map-layers-overview) | The map layers together: panel, drawing order, endpoints, caches; one section per layer after it |
 | [docs/MAP_ENGINES.md](docs/MAP_ENGINES.md) | Leaflet, OpenLayers, Cesium and MapLibre measured; the phased way forward |
 | [docs/MAP_BENCH.md](docs/MAP_BENCH.md) | The map rendering benchmark and how to run it |
@@ -243,7 +263,8 @@ those hosts anyway.
 | Frontend | [Next.js 16](https://nextjs.org/) + [React 19](https://react.dev/) |
 | Styling | [Tailwind CSS v4](https://tailwindcss.com/) |
 | Map | [Leaflet](https://leafletjs.com/) via [react-leaflet](https://react-leaflet.js.org/) |
-| Database | [DuckDB](https://duckdb.org/) (embedded, via `adsb-data-engine` crate) |
+| Database | [DuckDB](https://duckdb.org/) 2.0.1, embedded or remote over Quack, via the `adsb-data-engine` crate |
+| SQL editor | [CodeMirror 6](https://codemirror.net/) (`@codemirror/lang-sql`) |
 | Serialization | [Apache Arrow IPC](https://arrow.apache.org/) for query results |
 | Charts | [Recharts](https://recharts.org/) |
 | Geospatial | [H3](https://h3geo.org/) hexagonal density overlay |
@@ -253,8 +274,6 @@ those hosts anyway.
 | Voice input | Voxtral (STT) / [LFM2.5-Audio](https://www.liquid.ai/) (local speech understanding) |
 
 ## Testing
-
-~1,370 tests across Rust and TypeScript:
 
 ```bash
 # Rust (from adsb-feed/rust/)
@@ -270,4 +289,4 @@ npm test && npm run lint
 
 ## Part of the ADS-B Project
 
-This desktop app is one component of a larger ADS-B data pipeline. See the [project root](../../../) for the full architecture including Apache Pulsar streaming, Spark processing with Delta Lake, and the Dash web visualization.
+This desktop app is one component of a larger ADS-B data pipeline. See the [project root](../../../) for the full architecture including the optional Apache Pulsar leg, Spark processing with Delta Lake, and the Dash web visualization.

@@ -77,4 +77,38 @@ describe("ModeTabs", () => {
     await user.click(screen.getByTestId("mode-tabs-clear-analysis"));
     expect(onClearAnalysis).toHaveBeenCalledTimes(1);
   });
+
+  it("has no SQL tab unless the SQL panel is docked here", () => {
+    renderTabs();
+    expect(screen.queryByTestId("mode-tab-sql")).toBeNull();
+  });
+
+  it("shows a SQL tab that is selected on click, the map mode staying as it was", async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    const { onModeChange } = renderTabs({ sqlTab: { active: false, onSelect } });
+    await user.click(screen.getByTestId("mode-tab-sql"));
+    expect(onSelect).toHaveBeenCalled();
+    expect(onModeChange).not.toHaveBeenCalled();
+  });
+
+  it("while SQL is shown, only the SQL tab is highlighted and its controls replace Clear all", () => {
+    renderTabs({
+      activeMode: "analysis",
+      analysisCount: 3,
+      sqlTab: { active: true, onSelect: vi.fn(), controls: <button>sql controls</button> },
+    });
+    expect(screen.getByTestId("mode-tab-sql").className).toContain("text-emerald-300");
+    expect(screen.getByTestId("mode-tab-analysis").className).toContain("text-slate-500");
+    expect(screen.queryByTestId("mode-tabs-clear-analysis")).toBeNull();
+    expect(screen.getByRole("button", { name: "sql controls" })).toBeInTheDocument();
+  });
+
+  it("going back to a mode tab from SQL reports that mode, even the current one", async () => {
+    const user = userEvent.setup();
+    const { onModeChange } = renderTabs({ activeMode: "live", sqlTab: { active: true, onSelect: vi.fn() } });
+    await user.click(screen.getByTestId("mode-tab-live"));
+    expect(onModeChange).toHaveBeenCalledWith("live");
+  });
 });
+

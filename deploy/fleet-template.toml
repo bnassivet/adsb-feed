@@ -82,6 +82,14 @@ retention_hours = 0             # 0 keeps everything; watch SD-card wear
 share = true
 share_uri = "quack:0.0.0.0:9494"   # 0.0.0.0, not localhost, or nothing remote can attach
 share_token = "change-me"          # must match [remote].token in the client's adsb-stack.toml
+# Applied before serving, so a heavy query from a desktop's SQL tab fails
+# cleanly instead of getting the recorder OOM-killed. Bounds the whole DuckDB
+# instance, recording included: keep it under the unit's MemoryMax=512M.
+share_memory_limit = "384MB"
+share_stream_buffer_bytes = 33554432   # per stream; DuckDB caps it at memory_limit/4
+# share_max_connections counts TCP connections (a desktop opens one per CPU
+# thread and keeps them 300 s), not clients: leave unset unless measured.
+share_max_query_seconds = 600   # cancels what a dead or gone desktop left running
 
 # [pulsar]
 # Optional SECOND fan-out leg for the Spark/Delta pipeline. Off by default, and

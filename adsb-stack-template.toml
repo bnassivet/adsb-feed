@@ -116,6 +116,22 @@ share_uri = "quack:localhost:9494"
 # write on every table. At least 4 characters: DuckDB 2.0's Quack server
 # rejects shorter tokens, and the recorder then records without sharing.
 share_token = "dev-token"
+# Limits applied before serving, so a heavy query from a desktop's SQL tab fails
+# cleanly instead of getting the recorder OOM-killed. memory_limit bounds the
+# whole DuckDB instance, recording included: keep it under the unit's
+# MemoryMax=512M. Beyond it DuckDB spills to <db>.tmp or fails the query.
+share_memory_limit = "384MB"
+# Per-stream buffer on the server. DuckDB caps it at a quarter of the memory
+# limit anyway (default 256 MiB).
+share_stream_buffer_bytes = 33554432
+# share_max_connections caps TCP connections, not clients: one desktop opens
+# one per CPU thread for read-ahead and keeps them 300 s, so 32 already locked
+# out a second 16-core client in a test. Leave unset (DuckDB: 1024) unless
+# you have measured your clients.
+# A query whose desktop died or quit runs on to its end on the recorder (hours,
+# for a runaway one): the recorder cancels any query older than this.
+share_max_query_seconds = 600
+# share_max_connections = 256
 checkpoint_secs = 300
 # 0 keeps everything.
 retention_hours = 0

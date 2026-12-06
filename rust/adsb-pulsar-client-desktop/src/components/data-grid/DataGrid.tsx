@@ -119,6 +119,12 @@ export interface DataGridProps<T> {
   showGroupHeaders?: boolean;
   /** Every row key passing the search and filters, in display order, whenever it changes. */
   onVisibleKeysChange?: (keys: readonly string[]) => void;
+  /**
+   * "fill" (default): columns share the width and shrink to their minimum before the grid
+   * scrolls. "scroll": each column keeps at least its size (resized or not), so a wide
+   * result scrolls sideways instead of squeezing every column.
+   */
+  columnWidths?: "fill" | "scroll";
 }
 
 const HEADER_HEIGHT = 26;
@@ -158,6 +164,7 @@ export function DataGrid<T>({
   rowHeight = DEFAULT_ROW_HEIGHT,
   showGroupHeaders = true,
   onVisibleKeysChange,
+  columnWidths = "fill",
 }: DataGridProps<T>) {
   const [sorting, setSorting] = useLocalStorage<SortingState>(
     `${storageKey}-sort`,
@@ -249,15 +256,17 @@ export function DataGrid<T>({
     () => leafColumns.map(c => c.columnDef.meta as GridColumn<T>),
     [leafColumns],
   );
+  const floor = (c: (typeof leafColumns)[number]) =>
+    columnWidths === "scroll" ? c.getSize() : (c.columnDef.minSize ?? DEFAULT_MIN_SIZE);
   const template = leafColumns
     .map(c => {
       const meta = c.columnDef.meta as GridColumn<T>;
-      return meta.fixed ? `${meta.size}px` : `minmax(${c.columnDef.minSize}px, ${c.getSize()}fr)`;
+      return meta.fixed ? `${meta.size}px` : `minmax(${floor(c)}px, ${c.getSize()}fr)`;
     })
     .join(" ");
   const minWidth = leafColumns.reduce((sum, c) => {
     const meta = c.columnDef.meta as GridColumn<T>;
-    return sum + (meta.fixed ? meta.size : (c.columnDef.minSize ?? DEFAULT_MIN_SIZE));
+    return sum + (meta.fixed ? meta.size : floor(c));
   }, 0);
 
   const headerHeight = HEADER_HEIGHT + (filtersOpen ? FILTER_ROW_HEIGHT : 0);

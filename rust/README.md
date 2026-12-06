@@ -1,6 +1,6 @@
 # ADS-B Feed - Rust Workspace
 
-A Cargo workspace for real-time ADS-B aircraft data acquisition, storage, and visualization. Connects to [dump1090](https://github.com/flightaware/dump1090) receivers, forwards messages to [Apache Pulsar](https://pulsar.apache.org/), persists data in [DuckDB](https://duckdb.org/), and provides an interactive desktop tracker.
+A Cargo workspace for real-time ADS-B aircraft data acquisition, storage, and visualization. It reads [dump1090](https://github.com/flightaware/dump1090) receivers, publishes the messages over MQTT (and optionally [Apache Pulsar](https://pulsar.apache.org/)), records them in [DuckDB](https://duckdb.org/), and shows them in an interactive desktop tracker. The desktop reads history either from its own database or from a recorder on a Raspberry Pi, over DuckDB's Quack protocol.
 
 ## Overview
 
@@ -13,86 +13,111 @@ A Cargo workspace for real-time ADS-B aircraft data acquisition, storage, and vi
 
 ```
 adsb-feed/rust/
-├── adsb-pulsar-client/          # Cargo: Library + CLI: dump1090 → Pulsar forwarding
-├── adsb-data-engine/            # Cargo: Shared library: SBS-1 parser + DuckDB storage
+├── adsb-pulsar-client/          # Cargo: library + CLI: dump1090 → MQTT / Pulsar / file
+├── adsb-data-engine/            # Cargo: shared library: SBS-1 parser, DuckDB storage, ingest, SQL workbook
+├── adsb-data-server/            # Cargo: headless recorder: MQTT → DuckDB, shared over Quack
+├── adsb-weather-server/         # Cargo: winds aloft + pressure from Open-Meteo, published over MQTT
+├── adsb-opensky-server/         # Cargo: OpenSky gap filler for followed aircraft and areas, over MQTT
+├── adsb-load-sim/               # Cargo: dump1090 stand-in serving thousands of simulated aircraft
 ├── adsb-pulsar-client-desktop/  # Cargo: Tauri v2 desktop app (Rust backend + Next.js frontend)
 │   └── src-tauri/               #   (workspace member)
-├── adsb-agent/                  # Python: optional AI agent (AG-UI chat + voice) — not a Cargo member
-└── adsb-simulation-agent/       # Python: optional A2A trajectory simulation agent — not a Cargo member
+├── adsb-agent/                  # Python: optional AI agent (AG-UI chat + voice), not a Cargo member
+└── adsb-simulation-agent/       # Python: optional A2A trajectory simulation agent, not a Cargo member
 ```
 
-The first three are members of the Rust Cargo workspace. `adsb-agent` and
-`adsb-simulation-agent` are standalone, optional **Python** components (built/run with
-`uv`, not `cargo`) — see their READMEs ([agent](adsb-agent/README.md),
+The first seven are members of the Rust Cargo workspace. `adsb-agent` and
+`adsb-simulation-agent` are standalone, optional **Python** components (built and run with
+`uv`, not `cargo`). See their READMEs ([agent](adsb-agent/README.md),
 [simulation agent](adsb-simulation-agent/README.md)).
 
-Service ports: `8000` = adsb-agent, `8300` = adsb-simulation-agent, `8787` = Tauri
-loopback tool server.
+The crate name `adsb-pulsar-client` predates the transport split: the live path is
+MQTT, and Pulsar is an optional extra leg for the Spark/Delta pipeline.
+
+Service ports (defaults): `1883` = MQTT broker, `9494` = recorder's Quack share,
+`8000` = adsb-agent, `8300` = adsb-simulation-agent, `8787` = Tauri loopback tool
+server, `8789` = weather control API. Each stack's own ports come from its
+`adsb-stack.toml`.
 
 | Component | Build | Purpose | README |
 |-----------|-------|---------|--------|
-| [**adsb-pulsar-client**](adsb-pulsar-client/) | Cargo | High-performance async client that reads SBS-1 messages from dump1090 and fans them out to pluggable backends (Pulsar, file, custom). Runs on Raspberry Pi with ~50k msg/s throughput, ~15 MB memory. | [README](adsb-pulsar-client/README.md) |
-| [**adsb-data-engine**](adsb-data-engine/) | Cargo | Shared library for SBS-1 parsing and DuckDB persistent storage. Provides spatial queries, flight tracking, analytics (detection range, heatmaps), and Arrow IPC serialization. | [README](adsb-data-engine/README.md) |
-| [**adsb-pulsar-client-desktop**](adsb-pulsar-client-desktop/) | Cargo | Tauri v2 desktop application with interactive Leaflet map, historical analysis, storage management, and GeoJSON export/import. | [README](adsb-pulsar-client-desktop/README.md) |
-| [**adsb-agent**](adsb-agent/) | uv (Python) | Optional local AI agent (LangGraph + FastAPI): AG-UI chat and voice over the desktop app's live and historical data. Separate process; the app works without it. | [README](adsb-agent/README.md) |
-| [**adsb-simulation-agent**](adsb-simulation-agent/) | uv (Python) | Optional A2A agent (LangGraph) that turns a natural-language route request into kinematically plausible timed waypoints. Called by `adsb-agent`; the LLM only classifies, Python computes the geometry. | [README](adsb-simulation-agent/README.md) |
+| [**adsb-pulsar-client**](adsb-pulsar-client/) | Cargo | High-performance async client that reads SBS-1 messages from dump1090 and fans them out to pluggable backends (MQTT, Pulsar, file). Runs on any Raspberry Pi, 32-bit included, at ~50k msg/s and ~15 MB. | [README](adsb-pulsar-client/README.md) |
+| [**adsb-data-engine**](adsb-data-engine/) | Cargo | Shared library: SBS-1 parsing, DuckDB storage and ingest, spatial and flight queries, analytics (detection range, heatmaps, message rates), Quack sharing, Arrow IPC, and the SQL workbook engine (guard, sessions, jobs, exports). | [README](adsb-data-engine/README.md) |
+| [**adsb-data-server**](adsb-data-server/) | Cargo | Headless recorder for `aarch64` nodes: MQTT ingest to DuckDB, the database shared over Quack (with memory, connection and query-time limits), and a read-only HTTP tool API. | [README](adsb-data-server/README.md) |
+| [**adsb-weather-server**](adsb-weather-server/) | Cargo | Optional. Fetches gridded winds aloft and MSL pressure from Open-Meteo around each active receiver and publishes them, retained, over MQTT. | |
+| [**adsb-opensky-server**](adsb-opensky-server/) | Cargo | Optional. Polls OpenSky, within its daily credit budget, for aircraft the receiver has lost and areas a desktop asks for, and publishes the results over MQTT. | |
+| [**adsb-load-sim**](adsb-load-sim/) | Cargo | Load generator: a dump1090 stand-in that serves thousands of simulated aircraft through the real path. See [docs/LOAD_TEST.md](../docs/LOAD_TEST.md). | |
+| [**adsb-pulsar-client-desktop**](adsb-pulsar-client-desktop/) | Cargo | Tauri v2 desktop application: interactive map, historical analysis, SQL workbook, storage management, and GeoJSON export/import. | [README](adsb-pulsar-client-desktop/README.md) |
+| [**adsb-agent**](adsb-agent/) | uv (Python) | Optional local AI agent (LangGraph + FastAPI): AG-UI chat and voice over the desktop app's live and historical data. It runs as a separate process, and the app works without it. | [README](adsb-agent/README.md) |
+| [**adsb-simulation-agent**](adsb-simulation-agent/) | uv (Python) | Optional A2A agent (LangGraph) that turns a natural-language route request into kinematically plausible timed waypoints. `adsb-agent` calls it. The LLM only classifies; Python computes the geometry. | [README](adsb-simulation-agent/README.md) |
 
 ## Architecture
 
 ### System Overview
 
 ```
-                    ┌──────────────────────────────────────────────────┐
-                    │                 Rust Workspace                    │
-                    │                                                  │
-  dump1090          │  ┌───────────────────┐    ┌───────────────────┐  │
-  (TCP SBS-1)  ─────┼─►│ adsb-pulsar-client │───►│  Apache Pulsar   │  │
-  port 30003        │  │                   │    │  (or MQTT, ...)   │  │
-                    │  │  MessageForwarder  │    └───────────────────┘  │
-                    │  │  trait (pluggable) │                           │
-                    │  └─────────┬─────────┘                           │
-                    │            │ library mode         Pulsar / ...    │
-                    │            ▼                           │          │
-                    │  ┌────────────────────────────────────────────┐  │
-                    │  │     adsb-pulsar-client-desktop (Tauri v2)   │  │
-                    │  │                                            │  │
-                    │  │  Rust backend ◄────────► Next.js 16        │  │
-                    │  │  (Tauri IPC)              React 19         │  │
-                    │  │       │                     │              │  │
-                    │  │       ▼                     ▼              │  │
-                    │  │   DuckDB              Leaflet Map          │  │
-                    │  │   (adsb-data-engine)  Recharts             │  │
-                    │  └────────────────────────────────────────────┘  │
-                    └──────────────────────────────────────────────────┘
+ [Raspberry Pi, any arch]       [aarch64 node]                     [Workstation]
+
+ dump1090 ──► adsb-pulsar-client ──MQTT──► adsb-data-server ──► DuckDB
+  :30003                │          :1883        (recorder)          │
+                        │            │                          Quack :9494
+                        │            ├──► adsb-weather-server       │
+                        │            ├──► adsb-opensky-server       ▼
+                        │            └───────────────────────► desktop app (Tauri)
+                        │                 live aircraft,         history: embedded DuckDB
+                        │                 weather, OpenSky       or remote over Quack
+                        └──► Apache Pulsar (optional) ──► Spark / Delta Lake
 ```
 
-The desktop app can ingest data through **two paths**: directly from dump1090 via the `adsb-pulsar-client` library, or by consuming from a message broker (Pulsar). Both paths are extensible — adding a new protocol (e.g., MQTT) requires implementing a single trait.
+The **MQTT leg** is self-contained: a broker, the feed client and the recorder, with
+no Pulsar, JVM or Spark. It is what runs on a Raspberry Pi and feeds the desktop. The
+**Pulsar leg** is optional and only reaches the Spark/Delta analytics path.
+
+The desktop has two independently configured planes:
+
+- **Live aircraft** (`source_kind`): straight from dump1090 over TCP, through the
+  `adsb-pulsar-client` library, or from the MQTT broker.
+- **History** (storage mode): **embedded**, where the desktop records into its own
+  DuckDB file, or **remote**, where it attaches the recorder's database over Quack.
+  In remote mode, a query that reads only remote tables is pushed down to the server
+  (DuckDB 2.0), so only its result crosses the network.
+
+`make` in `adsb-feed/` starts, verifies and stops these stacks. See
+[QUICKSTART.md](../QUICKSTART.md) for the supported topologies and
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the Pi.
 
 ### Crate Dependencies
 
 ```
 adsb-pulsar-client-desktop (Tauri app)
-├── adsb-pulsar-client     (feed client library, default-features = false)
-└── adsb-data-engine       (SBS-1 parser + DuckDB storage)
+├── adsb-pulsar-client     (feed client library, default-features = false, mqtt)
+├── adsb-data-engine       (parser, storage, ingest, SQL workbook)
+├── adsb-data-server       (query surface shared with the recorder and the agent tool server)
+├── adsb-weather-server    (weather wire types and control-API client, feature "client")
+└── adsb-opensky-server    (OpenSky payload types and control-API client, feature "client")
+
+adsb-data-server (recorder)
+└── adsb-data-engine
 ```
 
-- **adsb-pulsar-client** is used as a library by the desktop app (with `default-features = false` to exclude the `clap` CLI dependency)
-- **adsb-data-engine** provides the SBS-1 parser and DuckDB storage layer shared across the workspace
-- The desktop app's Rust backend bridges the feed client to Tauri events + DuckDB writes
+- The desktop app uses **adsb-pulsar-client** as a library, with `default-features = false` to exclude the `clap` CLI dependency.
+- **adsb-data-engine** holds everything both the desktop and the recorder do to the data: parsing, the ingest path, storage, queries and the SQL workbook. Sharing it means the two cannot drift.
+- The desktop app's Rust backend bridges the feed to Tauri events and DuckDB writes.
 
 ### Design Principles
 
 **Separation of concerns** - Parsing, storage, feed transport, and UI are in distinct crates. The data engine knows nothing about Pulsar or Tauri. The feed client knows nothing about DuckDB.
 
-**Pluggable backends** - The feed client defines a `MessageForwarder` trait for outbound publishing. Built-in implementations: Pulsar, file, noop. New protocols (MQTT, Kafka, ...) only require implementing this trait. The Tauri app uses the client with noop forwarding and taps the message stream directly via `broadcast::channel`.
+**Pluggable backends** - The feed client defines a `MessageForwarder` trait for outbound publishing. Built-in implementations: MQTT, Pulsar, file, noop. A new protocol (Kafka, ...) only requires implementing this trait. The Tauri app uses the client with noop forwarding and taps the message stream directly via `broadcast::channel`.
 
-**Extensible ingestion** - The desktop app currently supports two ingestion paths: direct dump1090 TCP (via the library) and Pulsar consumption. The architecture is designed so that adding new source protocols follows the same pattern without modifying existing code.
+**Extensible ingestion** - The desktop app supports two live paths: direct dump1090 TCP (via the library) and MQTT. The architecture is designed so that adding new source protocols follows the same pattern without modifying existing code.
 
 **Async with blocking storage** - All I/O is async (Tokio). DuckDB operations are synchronous (C FFI) and run on `spawn_blocking` to avoid starving the async executor.
 
 **Graceful degradation** - The desktop app runs in real-time-only mode if DuckDB initialization fails. Storage is `Arc<RwLock<Option<StorageHandle>>>` - `None` means no persistence, but tracking continues.
 
 **Incremental flight computation** - Flights are segmented on insert (O(1) per position via in-memory tracker), not on query. This keeps analytical queries fast regardless of data volume.
+
+**One process owns the database** - DuckDB takes an exclusive file lock. The recorder owns the file and shares it over Quack, so the feed client stays a small binary that also runs on 32-bit nodes, where DuckDB cannot.
 
 **Arrow IPC for large results** - DuckDB query results are serialized as Apache Arrow IPC (~4x smaller, ~5x faster to parse than JSON). The frontend decodes with zero-copy typed array views.
 
@@ -126,6 +151,8 @@ The bridge throttles ~50k msg/s down to ~2 UI updates/sec while persisting every
 **Map layers** under one *Map Layers* section: weather, Météo-France rain radar (with a last-hour animation), METAR with QNH, openAIP airspaces, seamarks and sea depth, relief, plus *What's here?* (ground height, sea depth) and the selected aircraft's height above ground. See [the desktop README](adsb-pulsar-client-desktop/README.md#map-layers).
 
 **Historical analysis** with DuckDB-backed flight browsing, trajectory reconstruction, detection range radar, hourly heatmaps, and a dedicated Analysis mode for comparing flights.
+
+**SQL workbook** - free SQL over the history, in a panel docked on the right, floating, or as a tab beside Live and Analysis. Each tab is its own DuckDB session (TEMP tables and settings persist), and queries run as asynchronous jobs with live timing, Stop, a 10,000-row preview and export to CSV, Parquet, Avro or Arrow. A client-side guard refuses writes. In remote mode, queries run on the recorder. See [DESIGN.md → SQL Workbook](adsb-pulsar-client-desktop/docs/DESIGN.md#sql-workbook).
 
 **Storage management** including release/reclaim for external tools, live export, import with deduplication, and zero-loss database swap.
 
@@ -161,7 +188,7 @@ cd adsb-feed/rust
 # Build all crates
 cargo build --workspace
 
-# Run all Rust tests (~360 tests)
+# Run all Rust tests
 cargo test --workspace
 
 # Lint and format check
@@ -192,7 +219,15 @@ npm install
 npm run tauri dev
 ```
 
-The desktop app setup config allow to run with the adsb-pulsar-client either in standalone mode or in library mode (embedded).
+The desktop app can take its live feed from the `adsb-pulsar-client` library (straight from dump1090) or from an MQTT broker, and its history from its own database or a remote recorder. To run the whole stack (broker, recorder, feed and desktop) instead, use `make up-desktop` from `adsb-feed/`.
+
+### Run the recorder
+
+```bash
+cargo run -p adsb-data-server -- --config adsb-data-server/data-server.example.toml
+```
+
+On a Pi, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): it covers the native `aarch64` build, systemd, and the share limits (`share_memory_limit`, `share_max_connections`, `share_max_query_seconds`).
 
 ### Run the optional Python agents
 
@@ -225,27 +260,33 @@ Benchmarked on Raspberry Pi 4 (vs. the Python implementation):
 
 ## Testing
 
-All components follow **Test-Driven Development** (Red-Green-Refactor). **2539 tests** across Rust, TypeScript, and Python. CI gate:
+All components follow **Test-Driven Development** (Red-Green-Refactor). CI gate:
 
 ```bash
-# Rust (338 tests, from rust/)
+# Rust (from rust/)
 cargo test --workspace && cargo clippy --workspace -- -D warnings && cargo fmt --all --check
 
-# TypeScript (1289 tests, from adsb-pulsar-client-desktop/)
-npm test && npm run lint     # `next lint` was removed in Next.js 16 — flat ESLint config
+# TypeScript (from adsb-pulsar-client-desktop/)
+npm test && npm run lint     # `next lint` was removed in Next.js 16 (flat ESLint config)
 
 # Python (from adsb-agent/ and adsb-simulation-agent/)
 uv run pytest
 ```
 
-| Component | Tests | Coverage |
-|-----------|------:|----------|
-| adsb-pulsar-client | 117 | Config, errors, metrics, buffer processing, integration (MockDump1090), doc-tests |
-| adsb-data-engine | 186 | SBS-1 parsing, storage CRUD, flight tracking, analytics, geodesic math, doc-tests |
-| adsb-pulsar-client-desktop (Rust) | 35 | AppState, serialization |
-| adsb-pulsar-client-desktop (TS) | 1289 | Utilities, hooks, components, playback state machines, scenario conversion (Vitest + testing-library) |
-| adsb-agent (Python) | 301 | Graph, tools, A2A simulation client, AG-UI streaming, voice |
-| adsb-simulation-agent (Python) | 611 | Geometry, kinematics, intent parsing, validation, A2A server, tracing spans |
+Check `cargo test`'s exit code, not only its summary. A DuckDB thread still alive when a test binary exits can crash it after every test has passed.
+
+| Component | Coverage |
+|-----------|----------|
+| adsb-pulsar-client | Config, errors, metrics, buffer processing, MQTT/Pulsar forwarding, integration (MockDump1090), doc-tests |
+| adsb-data-engine | SBS-1 parsing, storage, ingest, flight tracking, analytics, geodesic math, Quack sharing, SQL workbook (guard, sessions, cancellation, remote failures through a freezable relay), doc-tests |
+| adsb-data-server | Config layering, MQTT ingest, share limits, HTTP tool API |
+| adsb-weather-server | Grid geometry, Open-Meteo budget, receiver following, control API, MQTT topics |
+| adsb-opensky-server | Watch leases, credit ledger, polling, track recording |
+| adsb-load-sim | Simulated traffic, SBS-1 output |
+| adsb-pulsar-client-desktop (Rust) | AppState, commands' pure logic, serialization |
+| adsb-pulsar-client-desktop (TS) | Utilities, hooks, components, playback state machines, SQL workbook (Vitest + testing-library) |
+| adsb-agent (Python) | Graph, tools, A2A simulation client, AG-UI streaming, voice |
+| adsb-simulation-agent (Python) | Geometry, kinematics, intent parsing, validation, A2A server, tracing spans |
 
 ## Documentation
 
@@ -253,8 +294,13 @@ uv run pytest
 |----------|----------|-------------|
 | CLI Client README | [adsb-pulsar-client/README.md](adsb-pulsar-client/README.md) | Usage, CLI options, deployment, systemd |
 | Data Engine README | [adsb-data-engine/README.md](adsb-data-engine/README.md) | API, schema, query methods, design decisions |
+| Data Engine Design Doc | [adsb-data-engine/docs/DESIGN.md](adsb-data-engine/docs/DESIGN.md) | Module map, ingest, sharing, SQL workbook invariants |
+| Recorder README | [adsb-data-server/README.md](adsb-data-server/README.md) | Configuration, Quack share, HTTP tool API |
+| Deployment | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Raspberry Pi builds, systemd, fleet configuration, limits |
+| Quick start | [../QUICKSTART.md](../QUICKSTART.md) | `make` targets and the supported topologies |
+| Load test | [../docs/LOAD_TEST.md](../docs/LOAD_TEST.md) | 2000 simulated aircraft through the real path |
 | Desktop App README | [adsb-pulsar-client-desktop/README.md](adsb-pulsar-client-desktop/README.md) | Features, architecture, tech stack |
-| Desktop Design Doc | [adsb-pulsar-client-desktop/docs/DESIGN.md](adsb-pulsar-client-desktop/docs/DESIGN.md) | IPC flow, track lifecycle, state management |
+| Desktop Design Doc | [adsb-pulsar-client-desktop/docs/DESIGN.md](adsb-pulsar-client-desktop/docs/DESIGN.md) | IPC flow, track lifecycle, state management, MQTT, weather, OpenSky, SQL workbook |
 | Desktop Dev Guide | [adsb-pulsar-client-desktop/docs/DOCUMENTATION.md](adsb-pulsar-client-desktop/docs/DOCUMENTATION.md) | Patterns, conventions, performance |
 | AI Agent README | [adsb-agent/README.md](adsb-agent/README.md) | AG-UI chat, voice, tool server, MLflow tracing |
 | Simulation Agent README | [adsb-simulation-agent/README.md](adsb-simulation-agent/README.md) | A2A protocol, route patterns, flight-dynamics model, tracing |
@@ -262,4 +308,4 @@ uv run pytest
 
 ## Part of the ADS-B Project
 
-This Rust workspace is the data acquisition layer of a larger pipeline. See the [project root](../../) for the full architecture including Apache Pulsar streaming, PySpark processing with Delta Lake (medallion architecture), and a Plotly Dash web visualization.
+This Rust workspace is the data acquisition layer of a larger pipeline. See the [project root](../../) for the full architecture including the optional Apache Pulsar leg, PySpark processing with Delta Lake (medallion architecture), and a Plotly Dash web visualization.

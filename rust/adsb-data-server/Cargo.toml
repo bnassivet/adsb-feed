@@ -8,7 +8,8 @@ license = "MIT OR Apache-2.0"
 rust-version = "1.85"
 
 [dependencies]
-adsb-data-engine = { path = "../adsb-data-engine" }
+# No `export`: the SQL workbook exports run on the desktop, not the recorder.
+adsb-data-engine = { path = "../adsb-data-engine", default-features = false }
 # Source-side only: the MQTT subscriber and the raw-SBS broadcast contract both
 # live in the feed client. `default-features = false` drops clap and pulsar,
 # so this crate never pulls protoc.

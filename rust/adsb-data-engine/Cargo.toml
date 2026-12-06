@@ -13,6 +13,9 @@ duckdb = { version = "=1.20001.0", features = ["bundled"] }
 # Must track the `arrow` major that `duckdb` depends on — `Statement::query_arrow`
 # returns duckdb's RecordBatch, and a version skew makes the types fail to unify.
 arrow = { version = "60", default-features = false, features = ["ipc"] }
+# SQL workbook exports (feature `export`). Same major as `arrow`.
+parquet = { version = "60", default-features = false, features = ["arrow", "snap"], optional = true }
+arrow-avro = { version = "60", default-features = false, features = ["deflate"], optional = true }
 tokio = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -21,6 +24,13 @@ chrono-tz = { workspace = true }
 tracing = { workspace = true }
 thiserror = { workspace = true }
 uuid = { version = "1", features = ["v4"] }
+
+[features]
+default = ["export"]
+# Writers for the SQL workbook's exports (CSV, Parquet, Arrow IPC, Avro).
+# The desktop needs them; the recorder does not, and leaves them out
+# (`default-features = false` in adsb-data-server) to keep the Pi binary small.
+export = ["dep:parquet", "dep:arrow-avro", "arrow/csv"]
 
 [dev-dependencies]
 flate2 = "1"

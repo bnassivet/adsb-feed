@@ -186,6 +186,8 @@ cargo test --workspace && cargo clippy --workspace -- -D warnings && cargo fmt -
 Save new feature development plan in adsb-pulsar-client-desktop/docs/plans before starting implementation.
 Update Design documentation (DESIGN.md, DOCUMENTATION.md) before proposing to commit a new feature implementation.
 
+At the end of a major change (a feature branch, a migration), also check every README it touches against the code: `README.md` here, each crate's `README.md`, and the desktop's. Verify each claim (constants, config fields, commands, tables, crates) in the source. Look first for "known limitations" a change has fixed: they go false without anyone touching them. Do not put test counts in READMEs; they go stale on the next commit.
+
 ## Edge builds (Raspberry Pi)
 
 See `docs/DEPLOYMENT.md`. The short version:
@@ -235,6 +237,13 @@ See `docs/DEPLOYMENT.md`. The short version:
     `--test-threads=1`. It caught a real bug (shared storage closed without `quack_stop`).
   - **Quack teardown order matters**: close clients before the server, and never close a serving
     database without `quack_stop` (now done in `Storage::drop`), or the client blocks forever.
+  - **DuckDB threads still running at exit crash the test binary (SIGSEGV) after every test
+    passed.** A forgotten session or a server still serving is enough. Close in order. Read the
+    binary's **exit code**: a filter on "test result: ok" misses it, and one commit landed that way.
+  - **Quack never ends a dead client's query.** It runs to its end on the server; idle timeout,
+    heartbeat lease and `quack_enable_reconnects` don't change that. A frozen server never answers
+    `quack_cancel`, so never call it under a lock. Engine `docs/DESIGN.md` → SQL workbook, and
+    `examples/workbook_kill_probe.rs` to measure it again.
   - **Disk**: a debug workspace build with DuckDB 2.0 is ~20 GB of `target/debug`. A full disk
     surfaces as a bare `ar` failure in `libduckdb-sys`, not as "no space left".
 - **`arrow` must track the major that `duckdb` depends on** (currently 60). `Statement::query_arrow`

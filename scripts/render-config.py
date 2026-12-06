@@ -128,6 +128,16 @@ def run_scoped(path: str, out: Path) -> Path:
     return REPO / p
 
 
+# Limits the recorder applies before serving Quack, named as in data-server.toml.
+# Emitted only when set: unset leaves DuckDB's own default.
+SHARE_LIMITS = ("share_memory_limit", "share_max_connections",
+                "share_stream_buffer_bytes", "share_max_query_seconds")
+
+
+def share_limit_pairs(section: dict) -> list:
+    return [(k, section[k]) for k in SHARE_LIMITS if section.get(k) is not None]
+
+
 def render_server(cfg: dict, out: Path = OUT) -> str:
     rx, m, s = cfg["receiver"], cfg["mqtt"], cfg["storage"]
     db_path = run_scoped(s["db_path"], out)
@@ -169,6 +179,7 @@ def render_server(cfg: dict, out: Path = OUT) -> str:
     token = s.get("share_token")
     if s.get("share") and token:
         pairs.append(("share_token", token))
+    pairs += share_limit_pairs(s)
     return HEADER + "\n" + emit(pairs)
 
 
@@ -405,6 +416,7 @@ def render_fleet_server(fleet: dict) -> str:
     token = node.get("share_token")
     if node.get("share") and token:
         pairs.append(("share_token", token))
+    pairs += share_limit_pairs(node)
     return FLEET_HEADER + "\n" + emit(pairs)
 
 

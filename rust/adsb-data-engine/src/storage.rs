@@ -32,7 +32,9 @@ mod flight_cache;
 
 mod opensky;
 mod rate_stats;
+mod sql_workbook;
 pub use opensky::OPENSKY_TRACK_SETTLED_S;
+pub use sql_workbook::SQL_HISTORY_KEPT;
 
 /// SQL and parameters for one summary row per aircraft seen in the window,
 /// most recently seen first. One builder for the rows and the Arrow reads, so
@@ -133,6 +135,9 @@ struct Storage {
     share_config: Option<ShareConfig>,
     /// Live sharing state. The single authority — config only seeds the default.
     share_status: ShareStatus,
+    /// Cancels over-long queries while sharing, when the limits ask for it.
+    /// Stopped before the server: it is one of its clients.
+    reaper: Option<share::Reaper>,
     /// Observed tables are views over a daemon's catalog: never write them.
     is_remote: bool,
 }
@@ -144,6 +149,9 @@ impl Drop for Storage {
     /// for every way storage closes: daemon shutdown, release, swap, mode
     /// change.
     fn drop(&mut self) {
+        if let Some(reaper) = self.reaper.take() {
+            reaper.stop();
+        }
         if let ShareStatus::Active(info) = &self.share_status
             && let Err(e) = share::stop(&self.conn, &info.listen_uri)
         {
@@ -581,6 +589,7 @@ impl StorageHandle {
         // they are written by whoever is using this app, not recorded from a
         // feed.
         conn.execute_batch(SCHEMA_AUTHORED_SQL)?;
+        conn.execute_batch(sql_workbook::SCHEMA_SQL_WORKBOOK)?;
 
         match &config.remote {
             // Embedded mode: this process owns everything.
@@ -636,6 +645,7 @@ impl StorageHandle {
                 flight_tracker: HashMap::new(),
                 share_config: config.share,
                 share_status: ShareStatus::Off,
+                reaper: None,
                 is_remote,
             })),
         };
@@ -687,9 +697,24 @@ impl StorageHandle {
         }
 
         let cfg = storage.share_config.clone().unwrap_or_default();
-        match share::start(&storage.conn, &cfg) {
-            Ok(info) => {
+        let started = share::start(&storage.conn, &cfg).and_then(|info| {
+            // A limit asked for and not enforced fails the start, as a
+            // rejected memory limit does.
+            let Some(secs) = cfg.limits.max_query_seconds else {
+                return Ok((info, None));
+            };
+            match share::Reaper::start(&storage.conn, &info, std::time::Duration::from_secs(secs)) {
+                Ok(reaper) => Ok((info, Some(reaper))),
+                Err(e) => {
+                    let _ = share::stop(&storage.conn, &info.listen_uri);
+                    Err(e)
+                }
+            }
+        });
+        match started {
+            Ok((info, reaper)) => {
                 storage.share_status = ShareStatus::Active(info.clone());
+                storage.reaper = reaper;
                 Ok(info)
             }
             Err(e) => {
@@ -713,6 +738,9 @@ impl StorageHandle {
             _ => return Ok(()),
         };
 
+        if let Some(reaper) = storage.reaper.take() {
+            reaper.stop();
+        }
         share::stop(&storage.conn, &listen_uri)?;
         storage.share_status = ShareStatus::Off;
         Ok(())
@@ -1600,6 +1628,36 @@ impl StorageHandle {
 
         let arrow_result = stmt.query_arrow(params_refs.as_slice())?;
         write_arrow_ipc(arrow_result)
+    }
+
+    /// How many handles share this database, this one included. Dropping
+    /// the last one closes it; a release that leaves more than one has not
+    /// closed the file. Connections from [`Self::clone_connection_sync`] are
+    /// not counted.
+    pub fn holders(&self) -> usize {
+        Arc::strong_count(&self.inner)
+    }
+
+    /// A new connection to this database, for a workbook session.
+    ///
+    /// It shares the data and the instance's memory with ingestion but has its
+    /// own TEMP objects, settings and transaction. The lock is held only for
+    /// the clone. **The clone keeps the database file open**: close every
+    /// clone before releasing or swapping the database.
+    ///
+    /// Embedded mode only. In remote mode the observed tables are views over
+    /// an attached catalog, and a workbook session attaches the server itself.
+    pub fn clone_connection_sync(&self) -> Result<Connection, StorageError> {
+        let storage = self
+            .inner
+            .lock()
+            .map_err(|e| StorageError::Query(format!("Lock poisoned: {e}")))?;
+        if storage.is_remote {
+            return Err(StorageError::Query(
+                "remote mode: a workbook session attaches the server itself".into(),
+            ));
+        }
+        Ok(storage.conn.try_clone()?)
     }
 
     /// Get storage statistics (synchronous).
@@ -4554,6 +4612,47 @@ mod tests {
             position_timestamp: None,
             position_time_ms: None,
         }
+    }
+
+    #[test]
+    fn holders_counts_the_handles_sharing_one_database() {
+        let handle = StorageHandle::open(test_config()).unwrap();
+        assert_eq!(handle.holders(), 1);
+        let clone = handle.clone();
+        assert_eq!(handle.holders(), 2);
+        drop(clone);
+        assert_eq!(handle.holders(), 1);
+    }
+
+    #[test]
+    fn a_cloned_connection_shares_the_data_but_not_the_temp_state() {
+        let handle = StorageHandle::open(test_config()).unwrap();
+        let clone = handle.clone_connection_sync().unwrap();
+        handle
+            .insert_batch_sync(
+                &[sample_position(
+                    "ABC123",
+                    Some(47.0),
+                    Some(-1.5),
+                    "2026/12/05 12:00:00.000",
+                )],
+                "UTC",
+            )
+            .unwrap();
+        let n: i64 = clone
+            .query_row("SELECT count(*) FROM positions", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 1, "the clone reads the handle's database");
+
+        clone
+            .execute_batch("CREATE TEMP TABLE mine AS SELECT 1 AS x")
+            .unwrap();
+        let other = handle.clone_connection_sync().unwrap();
+        assert!(
+            other.prepare("SELECT * FROM mine").is_err(),
+            "TEMP is per connection"
+        );
+        assert!(handle.get_stats_sync().is_ok(), "the handle keeps working");
     }
 
     #[test]
@@ -10050,6 +10149,143 @@ mod tests {
             ShareStatus::Unavailable { .. }
         ));
         assert!(handle.get_stats_sync().is_ok());
+    }
+
+    fn current_setting(conn: &Connection, name: &str) -> String {
+        conn.query_row(
+            &format!("SELECT current_setting('{name}')::VARCHAR"),
+            [],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_query_older_than_the_share_limit_is_cancelled_by_the_server() {
+        // A client that dies leaves its query running on the server
+        // (measured: hours; examples/workbook_kill_probe.rs). The server
+        // cancels anything that ran longer than max_query_seconds.
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        if !quack_available() {
+            return;
+        }
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let mut cfg = share_config_on(port);
+        if let Some(share) = cfg.share.as_mut() {
+            share.limits.max_query_seconds = Some(1);
+        }
+        let handle = StorageHandle::open(cfg).unwrap();
+        handle
+            .inner
+            .lock()
+            .unwrap()
+            .conn
+            .execute_batch("CREATE TABLE big AS SELECT i FROM range(3000) r(i)")
+            .unwrap();
+        let info = handle.start_sharing_sync().unwrap();
+
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let client = Connection::open_in_memory().unwrap();
+            crate::share::load_extension(&client).unwrap();
+            client
+                .execute_batch(&crate::share::attach_sql(
+                    &crate::types::RemoteConfig {
+                        uri: info.listen_uri.clone(),
+                        token: Some(info.token.clone()),
+                        disable_ssl: None,
+                    },
+                    "edge",
+                ))
+                .unwrap();
+            let outcome = client.query_row(
+                "SELECT count(*) FROM edge.big a, edge.big b, edge.big c \
+                 WHERE hash(a.i * 7 + b.i, c.i) = 42",
+                [],
+                |r| r.get::<_, i64>(0),
+            );
+            let _ = tx.send(outcome.map_err(|e| e.to_string()));
+        });
+        let outcome = rx
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the server never cancelled the query");
+        let error = outcome.expect_err("the query cannot have finished");
+        assert!(error.contains("cancelled"), "{error}");
+        drop(handle);
+    }
+
+    #[test]
+    fn share_limits_are_in_force_once_the_database_is_shared() {
+        if !quack_available() {
+            return;
+        }
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let mut cfg = share_config_on(port);
+        if let Some(share) = cfg.share.as_mut() {
+            share.limits = crate::types::ShareLimits {
+                memory_limit: Some("384MB".into()),
+                max_connections: Some(64),
+                stream_buffer_bytes: Some(33_554_432),
+                max_query_seconds: None,
+            };
+        }
+        let handle = StorageHandle::open(cfg).unwrap();
+        handle.start_sharing_sync().unwrap();
+
+        // DuckDB renders 384MB as "366.2 MiB": compare with its own rendering.
+        let reference = Connection::open_in_memory().unwrap();
+        reference
+            .execute_batch("SET memory_limit = '384MB'")
+            .unwrap();
+        let storage = handle.inner.lock().unwrap();
+        assert_eq!(
+            current_setting(&storage.conn, "memory_limit"),
+            current_setting(&reference, "memory_limit")
+        );
+        assert_eq!(
+            current_setting(&storage.conn, "quack_server_max_connections"),
+            "64"
+        );
+        assert_eq!(
+            current_setting(&storage.conn, "quack_server_stream_buffer_bytes"),
+            "33554432"
+        );
+    }
+
+    #[test]
+    fn an_invalid_share_limit_leaves_the_database_unshared_but_working() {
+        // Like a short token: the recorder records, says why in a WARN, and
+        // serves nothing rather than serving without the limit asked for.
+        if !quack_available() {
+            return;
+        }
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let mut cfg = share_config_on(port);
+        if let Some(share) = cfg.share.as_mut() {
+            share.limits.memory_limit = Some("lots".into());
+        }
+        let handle = StorageHandle::open(cfg).unwrap();
+        let err = handle.start_sharing_sync().unwrap_err().to_string();
+        assert!(err.contains("Memory"), "unexpected error: {err}");
+        assert!(matches!(
+            handle.sharing_status_sync().unwrap(),
+            ShareStatus::Unavailable { .. }
+        ));
+        assert!(handle.get_stats_sync().is_ok(), "storage must keep working");
     }
 
     #[test]

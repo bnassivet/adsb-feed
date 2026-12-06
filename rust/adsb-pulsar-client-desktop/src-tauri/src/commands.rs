@@ -955,6 +955,8 @@ pub async fn release_storage(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     let mut guard = state.storage.write().await;
+    // Under the write lock, so no session can start on the old database.
+    shutdown_workbook(&app, &state, "storage released").await;
     if let Some(ref storage) = *guard {
         // Record release event before dropping connection
         let _ = storage
@@ -1062,6 +1064,8 @@ pub async fn swap_database(
     // 4. Atomic swap under write-lock (SharedStorage is never None)
     let old_handle = {
         let mut guard = state.storage.write().await;
+        // Its sessions hold the old file, which is about to be renamed.
+        shutdown_workbook(&app, &state, "database swapped").await;
         let old = guard.take();
         *guard = Some(new_handle);
         old
@@ -1452,6 +1456,8 @@ pub async fn set_storage_mode(
     // in embedded->embedded reopens the target could be the very file we hold.
     {
         let mut guard = state.storage.write().await;
+        // Sessions belong to the old mode, and local ones hold the old file.
+        shutdown_workbook(&app, &state, "storage mode changed").await;
         if let Some(old) = guard.take() {
             let _ = old.checkpoint().await;
         }
@@ -2073,4 +2079,263 @@ mod tests {
         let q = with_connection_lost_gap(q, &Config::default());
         assert_eq!(q.offline_gap_ms, Some(5_000));
     }
+}
+
+// ---------------------------------------------------------------------------
+// SQL workbook (docs/plans/2026-12-05-sql-workbook.md). The logic lives in the
+// engine (`adsb_data_engine::workbook`) and `sql_workbook.rs`; these are thin.
+// ---------------------------------------------------------------------------
+
+use crate::sql_workbook::{
+    SQL_JOB_EVENT, SQL_SESSIONS_RESET_EVENT, STORAGE_NOT_AVAILABLE, job_options,
+};
+use adsb_data_engine::workbook::{
+    Execution, ExportFormat, JobEventSink, JobInfo, SchemaColumn, SessionInfo, WorkbookManager,
+};
+use adsb_data_engine::{SavedSqlQuery, SqlHistoryEntry, UpsertSavedSqlQuery};
+
+/// Shuts the workbook down and tells the SQL panel, if one was running.
+/// Callers hold the storage write lock, so no session starts meanwhile.
+async fn shutdown_workbook(app: &tauri::AppHandle, state: &AppState, reason: &str) {
+    let slot = state.workbook.clone();
+    let had = tokio::task::spawn_blocking(move || slot.shutdown())
+        .await
+        .unwrap_or(false);
+    if had {
+        info!("SQL workbook shut down: {reason}");
+        let _ = app.emit(
+            SQL_SESSIONS_RESET_EVENT,
+            serde_json::json!({ "reason": reason }),
+        );
+    }
+}
+
+/// Runs a workbook call off the async runtime: some attach over the network,
+/// close a session (joining its thread) or read the catalog.
+async fn on_workbook<T: Send + 'static>(
+    manager: Arc<WorkbookManager>,
+    call: impl FnOnce(&WorkbookManager) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tokio::task::spawn_blocking(move || call(&manager))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+}
+
+/// The local database, for the history and saved-query tables.
+async fn local_storage(state: &AppState) -> Result<StorageHandle, String> {
+    state
+        .storage
+        .read()
+        .await
+        .clone()
+        .ok_or_else(|| STORAGE_NOT_AVAILABLE.to_string())
+}
+
+/// Opens a SQL session (one per tab), starting the workbook if needed: on the
+/// embedded database, or attached to the recorder in remote mode.
+#[tauri::command]
+pub async fn sql_open_session(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    title: String,
+) -> Result<SessionInfo, String> {
+    let remote = state
+        .storage_config
+        .lock()
+        .unwrap()
+        .as_ref()
+        .and_then(|c| c.remote.clone());
+    let manager = {
+        // Held while starting, so a release cannot slip in between.
+        let guard = state.storage.read().await;
+        state
+            .workbook
+            .get_or_start(guard.as_ref(), remote.as_ref(), move || -> JobEventSink {
+                Arc::new(move |job: &JobInfo| {
+                    let _ = app.emit(SQL_JOB_EVENT, job);
+                })
+            })?
+    };
+    on_workbook(manager, move |m| {
+        m.open_session(&title).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn sql_close_session(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<(), String> {
+    let manager = state.workbook.running()?;
+    on_workbook(manager, move |m| {
+        m.close_session(&session_id).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// Open sessions; none before the first `sql_open_session`.
+#[tauri::command]
+pub fn sql_list_sessions(state: State<'_, AppState>) -> Vec<SessionInfo> {
+    state
+        .workbook
+        .running()
+        .map(|m| m.sessions())
+        .unwrap_or_default()
+}
+
+/// Checks and queues a statement. A refused one is an error and no job.
+/// `timeout_ms = 0` runs without a timeout.
+#[tauri::command]
+pub async fn sql_submit(
+    state: State<'_, AppState>,
+    session_id: String,
+    sql: String,
+    execution: Option<Execution>,
+    max_rows: Option<usize>,
+    timeout_ms: Option<u64>,
+) -> Result<JobInfo, String> {
+    let manager = state.workbook.running()?;
+    let options = job_options(execution, max_rows, timeout_ms);
+    on_workbook(manager, move |m| {
+        m.submit(&session_id, &sql, options)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// Stops a running job or drops a queued one; `None` for an unknown job.
+#[tauri::command]
+pub async fn sql_cancel(
+    state: State<'_, AppState>,
+    job_id: String,
+) -> Result<Option<JobInfo>, String> {
+    let manager = state.workbook.running()?;
+    on_workbook(manager, move |m| Ok(m.cancel(&job_id))).await
+}
+
+#[tauri::command]
+pub fn sql_job(state: State<'_, AppState>, job_id: String) -> Option<JobInfo> {
+    state.workbook.running().ok()?.job(&job_id)
+}
+
+/// The jobs a session keeps (the five latest finished, and any pending).
+#[tauri::command]
+pub fn sql_jobs(state: State<'_, AppState>, session_id: String) -> Result<Vec<JobInfo>, String> {
+    state
+        .workbook
+        .running()?
+        .jobs(&session_id)
+        .map_err(|e| e.to_string())
+}
+
+/// A finished query's preview as Arrow IPC stream bytes.
+#[tauri::command]
+pub fn sql_job_result_arrow(
+    state: State<'_, AppState>,
+    job_id: String,
+) -> Result<Response, String> {
+    let bytes = state
+        .workbook
+        .running()?
+        .result_arrow(&job_id)
+        .ok_or_else(|| format!("No result for job {job_id}"))?;
+    Ok(Response::new(bytes.as_ref().clone()))
+}
+
+/// Queues an export of every row of `sql` to `path` (absolute, chosen by the
+/// save dialog), written by the engine.
+#[tauri::command]
+pub async fn sql_export(
+    state: State<'_, AppState>,
+    session_id: String,
+    sql: String,
+    format: ExportFormat,
+    path: String,
+    execution: Option<Execution>,
+    timeout_ms: Option<u64>,
+) -> Result<JobInfo, String> {
+    let manager = state.workbook.running()?;
+    let options = job_options(execution, None, timeout_ms);
+    on_workbook(manager, move |m| {
+        m.export(&session_id, &sql, format, path.into(), options)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// The columns a session can query, for the editor's completion.
+#[tauri::command]
+pub async fn sql_schema(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<Vec<SchemaColumn>, String> {
+    let manager = state.workbook.running()?;
+    on_workbook(manager, move |m| {
+        m.schema(&session_id).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn sql_history(
+    state: State<'_, AppState>,
+    limit: Option<usize>,
+) -> Result<Vec<SqlHistoryEntry>, String> {
+    let storage = local_storage(&state).await?;
+    tokio::task::spawn_blocking(move || storage.list_sql_history_sync(limit.unwrap_or(200)))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+        .map_err(|e| e.to_string())
+}
+
+/// Deletes one history entry; `false` if there was none.
+#[tauri::command]
+pub async fn sql_history_delete(state: State<'_, AppState>, id: String) -> Result<bool, String> {
+    let storage = local_storage(&state).await?;
+    tokio::task::spawn_blocking(move || storage.delete_sql_history_sync(&id))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+        .map_err(|e| e.to_string())
+}
+
+/// Deletes the whole history; returns how many entries went.
+#[tauri::command]
+pub async fn sql_history_clear(state: State<'_, AppState>) -> Result<usize, String> {
+    let storage = local_storage(&state).await?;
+    tokio::task::spawn_blocking(move || storage.clear_sql_history_sync())
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn sql_saved_list(state: State<'_, AppState>) -> Result<Vec<SavedSqlQuery>, String> {
+    let storage = local_storage(&state).await?;
+    tokio::task::spawn_blocking(move || storage.list_saved_sql_queries_sync())
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+        .map_err(|e| e.to_string())
+}
+
+/// Creates a saved query (no `id`) or updates one.
+#[tauri::command]
+pub async fn sql_saved_upsert(
+    state: State<'_, AppState>,
+    query: UpsertSavedSqlQuery,
+) -> Result<SavedSqlQuery, String> {
+    let storage = local_storage(&state).await?;
+    tokio::task::spawn_blocking(move || storage.upsert_saved_sql_query_sync(&query))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn sql_saved_delete(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let storage = local_storage(&state).await?;
+    tokio::task::spawn_blocking(move || storage.delete_saved_sql_query_sync(&id))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+        .map_err(|e| e.to_string())
 }

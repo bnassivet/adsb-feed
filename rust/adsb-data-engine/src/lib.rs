@@ -5,6 +5,7 @@
 //! - DuckDB storage and query operations (`storage`)
 //! - Domain types for positions, queries, and statistics (`types`)
 //! - Receiver location history, one SCD2 period per position (`receiver_history`)
+//! - SQL workbook: free-form SQL sessions and their guard (`workbook`)
 
 pub mod error;
 pub mod geo;
@@ -14,6 +15,7 @@ pub mod sbs_parser;
 pub mod share;
 pub mod storage;
 pub mod types;
+pub mod workbook;
 
 // Re-export primary public API at crate root.
 pub use error::StorageError;
@@ -30,7 +32,8 @@ pub use sbs_parser::{
     updates_aircraft_state,
 };
 pub use storage::{
-    MAX_RECEPTION_RANGE_NM, QuarantineCursor, StorageHandle, move_database_to_snapshot,
+    MAX_RECEPTION_RANGE_NM, QuarantineCursor, SQL_HISTORY_KEPT, StorageHandle,
+    move_database_to_snapshot,
 };
 pub use types::{
     AircraftInfo, AircraftSummary, Airport, BboxQuery, CreateEventOfInterest, CreateScenario,
@@ -39,10 +42,11 @@ pub use types::{
     HourlyHeatmapCell, HourlyHeatmapQuery, ImportPreview, ImportResult, MessageTypeBucket,
     OpenSkyStateRow, OpenSkyTrackRecord, PositionRecord, RATE_OFFLINE_GAP_MS, RateMetric,
     RateStats, RateStatsBucket, RateStatsQuery, RateSummary, RawMessageQuery, RawSbsRecord,
-    RejectedPosition, RejectedPositionPage, RejectedPositionQuery, Scenario, ScenarioTrack,
-    ScenarioWithTracks, ShareConfig, ShareInfo, ShareStatus, StatusEvent, StatusEventQuery,
-    StatusEventStatus, StatusEventType, StorageConfig, StorageStats, TablePreview,
-    TimeDistributionBucket, TimeDistributionMetric, TimeDistributionQuery, TrajectoryQuery,
-    UpdateEventOfInterest, UpdateScenario, UpdateScenarioTrack, WeatherSnapshotKey,
-    WeatherSnapshotMeta, WeatherSnapshotQuery, WeatherSnapshotRecord,
+    RejectedPosition, RejectedPositionPage, RejectedPositionQuery, SavedSqlQuery, Scenario,
+    ScenarioTrack, ScenarioWithTracks, ShareConfig, ShareInfo, ShareStatus, SqlHistoryEntry,
+    StatusEvent, StatusEventQuery, StatusEventStatus, StatusEventType, StorageConfig, StorageStats,
+    TablePreview, TimeDistributionBucket, TimeDistributionMetric, TimeDistributionQuery,
+    TrajectoryQuery, UpdateEventOfInterest, UpdateScenario, UpdateScenarioTrack,
+    UpsertSavedSqlQuery, WeatherSnapshotKey, WeatherSnapshotMeta, WeatherSnapshotQuery,
+    WeatherSnapshotRecord,
 };
