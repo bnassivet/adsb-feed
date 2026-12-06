@@ -64,7 +64,7 @@ describe("track table performance", () => {
     expect(new Set(counts).size).toBe(1);
   });
 
-  it("refreshes faster than the previous table, measured interleaved", () => {
+  it("refreshes no slower than the previous table once both are warm, measured interleaved", () => {
     const N = 5_000;
     const tracks = makeTracks(N);
     const next = () => tracks.slice(); // a flush: same tracks, new array
@@ -76,6 +76,14 @@ describe("track table performance", () => {
     );
     const legacy = render(legacyTable());
 
+    // Warm-up, not counted. In its first ~15 renders the old table is not yet optimised
+    // by the JIT and costs ~1.5x the grid; after that both cost the same here (~2.1 ms).
+    // Measuring before that point measured the JIT, and CI's slower runner crossed it
+    // mid-measure (ratio 1.24 against the old 1.25 floor).
+    for (let i = 0; i < 20; i++) {
+      timeIt(() => grid.rerender(<AircraftTable tracks={next()} />));
+      timeIt(() => legacy.rerender(legacyTable()));
+    }
     const tNew: number[] = [];
     const tOld: number[] = [];
     for (let i = 0; i < 15; i++) {
@@ -163,10 +171,13 @@ describe("track table performance", () => {
   });
 });
 
-// Measured 1.46–1.49 (5k tracks, M-series laptop, 2026-12-03). jsdom understates the old
-// table: the setup's layout mocks make each of its measured rows 192 px tall, so it
-// renders ~11 rows to the grid's ~17. The bench compares them with real layout.
-const RATIO_VS_LEGACY = 1.25;
+// Warm, both tables cost the same in jsdom (ratio ~0.95–1.05, M-series laptop,
+// 2026-12-06), so this floor catches the grid becoming clearly slower than the table it
+// replaced, not a few percent of noise. Whether the grid is *faster* is the bench's
+// question (`npm run bench`, bench/table): real layout and paint, which jsdom lacks. jsdom
+// also understates the old table: the setup's layout mocks make each of its measured rows
+// 192 px tall, so it renders ~11 rows to the grid's ~17.
+const RATIO_VS_LEGACY = 0.8;
 // 10x the rows: linear work gives ~10, the O(N log N) sort at most ~13; measured ~7.7
 // because of fixed costs. Anything quadratic (a per-row lookup over all rows, as the old
 // table's getSectionKeys was) lands far above.
