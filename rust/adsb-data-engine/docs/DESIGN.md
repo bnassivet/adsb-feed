@@ -709,6 +709,18 @@ sees, the Tauri side and the measurements are in the desktop's
 - **A final state is final.** `Shared::update` ignores a job already ended,
   so a thread returning late changes nothing and writes no second history
   row.
+- **A failed remote job is followed by a ROLLBACK on the server.** A query
+  stopped at the wrong moment can leave the session's connection *on the
+  server* inside an aborted transaction, and every later job then fails with
+  "Current transaction is aborted (please ROLLBACK)". A local ROLLBACK does
+  not reach it, so it runs through `quack_query_by_name`; with nothing open,
+  it fails harmlessly. Seen only under load (CI, or two copies of the suite
+  at once: about one run in three), so its test is a stress loop of stops at
+  varying moments.
+- **Freeze tests wait for the server to run the query**, not just for
+  `Running`: the thread can hold the job before the query reaches the
+  server, and a local interrupt then ends it without the frozen server ever
+  being involved.
 
 **Tests and DuckDB threads.** A test that leaves DuckDB threads running at
 exit (a forgotten session, a server still serving) **crashes the test
