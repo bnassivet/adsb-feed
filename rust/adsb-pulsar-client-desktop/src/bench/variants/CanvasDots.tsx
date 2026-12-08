@@ -6,6 +6,7 @@
  */
 import { useEffect, useRef } from "react";
 import L from "leaflet";
+import "leaflet/dist/leaflet.css";
 import { buildDotBuckets, worldPx, ALT_BIN_FT, NULL_BIN } from "@/lib/canvas-dots";
 import { CanvasDotsRenderer, type PathSet } from "@/lib/canvas-dots-layer";
 import { flatten } from "../flatten";

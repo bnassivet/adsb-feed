@@ -2,6 +2,7 @@
 /** Leaflet kept as the map; dots and lines drawn by deck.gl through the vendored overlay (src/lib/deck-leaflet). */
 import { useEffect, useRef } from "react";
 import L from "leaflet";
+import "leaflet/dist/leaflet.css";
 import { DeckLayer } from "@/lib/deck-leaflet/leaflet-layer";
 import type { Layer } from "@deck.gl/core";
 import { ScatterplotLayer, PathLayer } from "@deck.gl/layers";

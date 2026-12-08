@@ -52,7 +52,7 @@ The ADS-B Aircraft Tracker is a **cross-platform desktop application** built wit
 - **Backend**: Rust (performance-critical data ingestion and processing)
 - **Frontend**: Next.js 16 + React 19 + TypeScript (modern, reactive UI)
 - **Styling**: Tailwind CSS 4 (utility-first styling)
-- **Mapping**: Leaflet + React-Leaflet (interactive geospatial visualization)
+- **Mapping**: MapLibre GL 6 + deck.gl 9, interleaved (pitch, rotation, data at altitude)
 
 ### System Architecture (C4 Model)
 
@@ -119,7 +119,7 @@ flowchart TB
     operator["<b>Operator / Analyst</b><br/><i>[Person]</i>"]
 
     subgraph tracker["ADS-B Aircraft Tracker — one Tauri binary"]
-        frontend["<b>Frontend UI</b><br/><i>[Container: Next.js 16, React 19, Leaflet]</i><br/>Map, panels, five track categories, chat.<br/>Static export served from the webview"]
+        frontend["<b>Frontend UI</b><br/><i>[Container: Next.js 16, React 19, MapLibre + deck.gl]</i><br/>Map, panels, five track categories, chat.<br/>Static export served from the webview"]
         backend["<b>Tauri Backend</b><br/><i>[Container: Rust, Tokio, Tauri v2]</i><br/>Ingest lifecycle, IPC commands, throttling,<br/>batch persistence, loopback tool server"]
         duckdb[("<b>History Store</b><br/><i>[Container: DuckDB 2.0.1 embedded]</i><br/>positions, raw_messages, status_events,<br/>scenarios, scenario_tracks")]
     end
@@ -278,7 +278,7 @@ flowchart TB
 | **adsb-data-engine** | `rust/adsb-data-engine/` | SBS-1 parser, DuckDB `StorageHandle`, geodesic math. Deliberately Tauri-free so it is testable standalone | Compiled in |
 | **Tauri backend** | `src-tauri/src/` | `lib.rs` builder, `commands.rs` IPC, `state.rs` shared state, `bridge.rs` Tauri emit sink + watchdog (ingest itself lives in `adsb-data-engine::ingest`), `tool_server.rs`/`tool_service.rs` agent data plane | Compiled in |
 | **DuckDB file** | `adsb_history.db` | Persistent positions, raw messages, status events, scenarios | Yes — real-time-only mode if init fails |
-| **Next.js frontend** | `src/` | React 19 UI: Leaflet map, panels, five track categories in `AircraftTrackingContext` | Compiled in |
+| **Next.js frontend** | `src/` | React 19 UI: MapLibre + deck.gl map, panels, five track categories in `AircraftTrackingContext` | Compiled in |
 | **MQTT broker** | External, TCP `:1883` (Mosquitto; `infrastructure/mqtt/`) | LAN bus carrying raw SBS-1 from a remote feed client to the desktop and to `adsb-data-server`. Required only when `source_kind = mqtt` | Yes |
 | **adsb-pulsar-client (CLI)** | `rust/adsb-pulsar-client/` | Standalone edge process: reads dump1090, publishes to MQTT and optionally Pulsar. Runs on the Pi, not in the app | Yes |
 | **adsb-data-server** | `rust/adsb-data-server/` | Headless recorder: MQTT → DuckDB, served back over Quack on `:9494`. What the desktop attaches to in remote storage mode | Yes |
@@ -502,8 +502,8 @@ agreement. Session-only — nothing is persisted, everything is visible again on
 | **UI Library** | React | 19.x | Component-based UI |
 | **Language** | TypeScript | 5.x | Type-safe frontend code |
 | **Styling** | Tailwind CSS | 4.x | Utility-first CSS framework |
-| **Mapping** | Leaflet | 1.9.x | Interactive maps |
-| **Map Integration** | React-Leaflet | 5.x | React bindings for Leaflet |
+| **Mapping** | MapLibre GL | 6.x | Map, camera, ground layers (style) |
+| **Map data** | deck.gl (`@deck.gl/mapbox`, `layers`, `extensions`) | 9.4.x | App data drawn interleaved, at altitude |
 | **Backend Language** | Rust | 1.75+ | High-performance backend |
 | **Async Runtime** | Tokio | 1.x | Asynchronous task execution |
 | **Core Library** | adsb-pulsar-client | (workspace) | Shared ADSB client logic |
@@ -573,8 +573,8 @@ src/
 │   ├── DBHistoryPanel.tsx   # Dockable/floating DB History panel shell
 │   ├── Filters.tsx          # Filter controls (callsign, altitude, speed, toggles)
 │   ├── LeftPanel.tsx        # Collapsible resizable left panel wrapping Filters
-│   ├── Map.tsx              # Map wrapper (SSR bypass)
-│   ├── MapInner.tsx         # Actual Leaflet map
+│   ├── Map.tsx              # Map props + loader (SSR bypass)
+│   ├── map-gl/MapGlInner.tsx # The map: MapLibre + deck.gl glue; map-gl/MapTooltip.tsx
 │   ├── MapTileToggle.tsx    # Dark/light map theme toggle
 │   ├── MetricsBar.tsx       # Footer metrics display
 │   ├── ResizeHandle.tsx     # Resizable panel divider
@@ -593,7 +593,6 @@ src/
 │   ├── useConnectionStatus.ts # Status polling
 │   ├── useDisplayTz.ts      # Display timezone preference (localStorage-backed: local/utc/source)
 │   ├── useLocalStorage.ts   # Persistent UI preferences
-│   ├── useMapZoom.ts        # Debounced Leaflet zoom level for H3 resolution
 │   ├── useMetrics.ts        # Metrics polling
 │   ├── useSimulatedTracks.ts # Simulated demo flight tracks
 │   ├── useTauriEvent.ts     # Event listener abstraction
@@ -604,7 +603,7 @@ src/
 │   └── useGroundElevation.ts # Ground under the selected aircraft, per ~200 m cell
 ├── lib/                     # Utilities and types
 │   ├── aircraft-details.ts  # Pure utilities: vertical tendency, sparkline, altitude range, formatTrackTime(ms, tzName?)
-│   ├── aircraft-icon.ts     # Pure SVG/HTML generation for aircraft map icons
+│   ├── map-gl/              # Map logic, pure: style, altitude, pointer, picker, zoom, layers/ (one deck.gl builder per feature)
 │   ├── arrow-utils.ts       # Arrow IPC converters (arrowToTracks, arrowToFlightSummaries, etc.)
 │   ├── colors.ts            # Altitude-based color mapping + ALTITUDE_SCALE_STOPS
 │   ├── commands.ts          # Tauri command wrappers (incl. Arrow IPC variants)
@@ -679,10 +678,10 @@ graph TD
     FloatingDBHistory --> DBHistoryContent2[DBHistoryContent]
     DBHistoryContent --> DBHistoryAnalytics
 
-    Map --> MapInner[MapInner]
-    MapInner --> MapTileToggle
-    MapInner --> AltitudeLegend
-    MapInner --> LeafletMarkers[Aircraft Markers<br/>Polylines/Dots]
+    Map --> MapGlInner[MapGlInner]
+    MapGlInner --> MapTileToggle
+    MapGlInner --> AltitudeLegend
+    MapGlInner --> DeckLayers[deck.gl layers<br/>aircraft, tracks, dots, labels]
 
     style Dashboard fill:#81C784
     style Map fill:#64B5F6
@@ -1052,132 +1051,159 @@ before deciding to enable the display.
 
 #### 7. **Map** (`src/components/Map.tsx`)
 
-**Purpose**: Wrapper for Leaflet map with SSR bypass
+**Purpose**: The map's props (`MapProps`) and its loader.
 
-**Props**:
-- `tracks: AircraftTrack[]`: Active aircraft to display
-- `historyTracks: AircraftTrack[]`: Expired aircraft trajectories to display
-- `mapTheme: "light" | "dark"`: Tile style
-- `onToggleTheme: () => void`: Theme toggle callback
-- `trajectoryStyle: "line" | "dots"`: How to render position trails
-- `selectedHexIdent: string | null`: Currently selected aircraft hex_ident
-- `onSelectTrack: (hex: string | null) => void`: Selection callback (`null` = deselect)
-
-**Responsibilities**:
-- Use Next.js `dynamic()` to disable SSR (Leaflet requires browser)
-- Display loading state while map initializes
-- Forward all props to `MapInner`
-
-**Technical Note**: Leaflet requires `window` and `document`, so it must be loaded client-side only.
+- `dynamic()` with `{ ssr: false }` loads `MapGlInner`: MapLibre needs `window`,
+  `document` and WebGL, so the map never renders on the server. A "Loading map..."
+  placeholder shows until its chunk arrives.
+- `MapProps` is the whole contract between `page.tsx` and the map: tracks and
+  history, theme, trajectory style, selection, every layer's data and settings,
+  the picker, and the callbacks (selection, track and map menus, seamark cells,
+  fly-to). `OtherReceiver` and `TrackMenuOpener` are defined here too.
 
 **File**: `src/components/Map.tsx`
 
 ---
 
-#### 8. **MapInner** (`src/components/MapInner.tsx`)
+#### 8. **MapGlInner** (`src/components/map-gl/MapGlInner.tsx`)
 
-**Purpose**: Actual Leaflet map with markers, trajectories, and history trails
+**Purpose**: The map: MapLibre GL 6 with deck.gl 9 **interleaved**, so deck.gl's
+layers are drawn inside MapLibre's render pass and share its depth buffer. The
+camera can pitch (up to 85°) and rotate, and data is drawn at its real altitude.
+It replaced the Leaflet map (`MapInner.tsx`) in phase 2 of
+[MAP_ENGINES.md](MAP_ENGINES.md); see *Why MapLibre* below for the measurements
+behind the switch.
 
-**Props**: Same as `Map`
+**Split: MapLibre owns the ground, deck.gl owns the data, both declarative.**
 
-**Responsibilities**:
-- Initialize Leaflet map with `MapContainer`
-- Render OpenStreetMap tile layers (light/dark)
-- Display aircraft markers (color-coded by altitude)
-- Draw trajectory polylines/dots for each active aircraft
-- Render history track trajectories with dimmed styling
-- Provide map controls (zoom, theme toggle)
+| | MapLibre (style) | deck.gl (layers) |
+|---|---|---|
+| Owns | the **ground**: base map, `hillshade` relief from Terrarium elevation, EMODnet depth, OpenSeaMap seamarks, radar frames. What will drape over terrain in phase 3 | **everything that comes from React state**: dots, tracks, aircraft, labels, H3 density, airspaces, METARs, events, rejected positions, receivers, range lines, flight path, simulated routes, OpenSky, wind barbs and particles, the picker's rubber band |
+| Described by | `buildStyle(settings)` (`src/lib/map-gl/style.ts`, pure), applied with `map.setStyle(style, { diff: true })`. Ids stay stable across settings so the diff patches rather than rebuilds | one pure builder per feature in `src/lib/map-gl/layers/`, assembled in a `useMemo`, applied with `overlay.setProps({ layers })` |
+| Picking | none: the ground is not interactive | one `deck.pickObject`, whose priority is the draw order |
 
-**Rendering Order (Z-Ordering)**:
+`MapGlInner` is the thin glue between them: it creates the map (`maxPitch: 85`;
+MapLibre's default 60 silently clamps camera placement), calls `exposeTransform`
+(below), creates one `MapboxOverlay({ interleaved: true })` and relays pointer
+events. Everything the map *decides* lives in pure, tested modules under
+`src/lib/map-gl/`; the glue itself is not unit-tested.
 
-History tracks are rendered **before** active tracks in the JSX tree. In Leaflet/react-leaflet,
-elements rendered later appear on top. This ensures active aircraft markers always overlay
-faded history trajectories without needing explicit z-index management.
+**Draw order** (bottom to top). Ground, in the style: base map, relief, sea
+depth, radar, seamarks. Then deck.gl: airspaces, METARs, density (all three on
+the ground), wind particles, track paths (history, DB History, imported, live),
+simulated routes, flight path, receivers, the four dot sets, events, rejected
+positions, OpenSky, wind barbs, range lines, aircraft, labels, and the picker's
+band on top. Selected items are drawn last within their layer.
 
-```
-[TileLayer]  ← base map
-  ↑
-[History trajectories]  ← rendered first (bottom layer)
-  ↑
-[Active markers + trajectories]  ← rendered last (top layer)
-```
+**Altitude.**
+- Each layer's `modelMatrix` scales z by `altitudeFactor(pitch, exaggeration)`
+  (`src/lib/map-gl/altitude.ts`). A flat map draws everything at z = 0, so it
+  matches the ground exactly (a perspective camera would otherwise push a point
+  at altitude ~45 px outward at the screen edge). Height grows with the pitch
+  and is full at 30°. Changing the factor re-uploads no buffer.
+- **Altitude exaggeration** (×1–×10, default ×5) is in Map Layers → 3D view:
+  at true scale an airliner sits 11 km above a map tens of km wide.
+- Ground layers (density, airspaces, METARs, areas) use
+  `depthCompare: "always"` and write no depth, so they never fight the ground.
+  On a tilted map, drop lines join live aircraft and selected tracks to the
+  ground.
+- Aircraft, dots, lines and barbs **face the camera** (`billboard: true`): laid
+  flat, a tilted map squashed them by cos(pitch). An icon's angle is its heading
+  *as seen on screen*, `screenHeading(h, bearing, pitch)`.
 
-**Canvas Renderer**:
+**Layer builders** (`src/lib/map-gl/layers/`, each with tests of ids, data,
+accessors, `updateTriggers` and order): `tracks` (PathLayer; DB History cyan,
+imported indigo and dashed), `aircraft` (IconLayer from a canvas atlas: fill,
+outline, OpenSky's dashed hollow cell; a ring for the selection), `labels`
+(`layoutLabels` unchanged, projected with deck.gl's `WebMercatorViewport` and z;
+TextLayer + leader sprites), `density` (PolygonLayer of `computeH3Density`'s
+hexagons), `airspaces`, `metars`, `events`, `rejected`, `receivers`,
+`range-lines` (great-circle arc up to the aircraft, distance chip),
+`flight-path`, `sim-routes`, `opensky` (areas with a 📌 badge, backfills,
+histories, gaps, trails, connectors, points, hollow aircraft) and `weather`
+(barbs from `windBarbSvg` glyphs; particles, below). The dots reuse
+`buildDotBuffers` / `updateDotChunks` (`src/lib/deck-dot-layers.ts`) with z
+added: binary attributes, rebuilt only for the newest points each flush, plus a
+`-selected` layer per set. Dashes use `PathStyleExtension`.
 
-`MapContainer` uses `preferCanvas={true}` to render all vector layers (`CircleMarker`, `Polyline`)
-on a single `<canvas>` element instead of individual SVG `<path>` nodes. This reduces DOM node
-count from O(n) to O(1) and is critical for smooth pan/zoom with thousands of trajectory dots.
-Tooltips and mouse events still work via Leaflet's canvas hit-testing.
+**Pointer** (`src/lib/map-gl/pointer.ts`, pure):
+- **Hover**: one `MapTooltip` (DOM, under the pointer) whose content comes from
+  the existing formatters (`dotTooltipHtml`, `trackTooltipHtml`, ...). A datum
+  may carry its own `tooltip`, precomputed or as a lazy getter. Airspaces and
+  METARs list everything under the cursor in the bottom-left box
+  (`airspacesAt`, `nearestMetar`); seamarks use `nearestSeamark`.
+- **Click** selects whatever `trackKeyOfPick` finds (aircraft, `tracks-*`,
+  `opensky-*`); a click on nothing deselects.
+- **Menus** open on a secondary press *released in place* (`isClick`, 4 px):
+  the track menu over a track, else the map menu (*What's here?*). On a Mac a
+  Ctrl + click is a left press with `ctrlKey`, which MapLibre also uses to rotate,
+  so `isSecondaryPress` accepts it and the Ctrl + left `click` does not select.
+- **Picker** (`picker.ts`): a point on one click, an area from two corners with
+  an amber rubber band on the ground; Escape cancels; no selection or map menu
+  while picking.
 
-**GPU dots (`DeckDotsOverlay`)**:
+**Wind particles.** A binary `LineLayer` rewritten every animation frame, outside
+React state, at the altitude of the chosen pressure level. `wind-particles.ts`
+keeps the simulation. Each particle keeps its last 16 positions (`WindTrails`),
+fading by 0.92 a segment, in map coordinates, so trails move with the map.
+Particles are seeded at random screen pixels unprojected onto the level's plane
+(`screenSpawner`, `unprojector`): spread evenly over the visible ground, they were
+sparse on a tilted map. Two deck.gl traps, both pinned by tests:
+- deck.gl applies props at its next render and skips uploading an array it
+  already holds. Each frame therefore hands it **new exact-length views**
+  (`subarray`); reused or merely alternating arrays flashed stray lines whenever
+  a pan dropped frames.
+- A new particle set (the view moved) resets the trails (`WindTrails` keys its
+  history on the set's identity), or each re-seeded particle drew a line from its
+  predecessor.
 
-When `trajectoryStyle === "dots"`, every dot set (live, history, DB History, imported) is drawn
-by one deck.gl overlay (`src/components/DeckDotsOverlay.tsx`). It sits on the vendored
-Leaflet bridge in `src/lib/deck-leaflet/`, so Leaflet stays the map and its tiles, markers and
-lines are unchanged. It replaced `DotsLayer`, which made one `L.CircleMarker` per point and rebuilt
-all of them on every `moveend`. At the real 24 h view of about 200k points
-(docs/MAP_BENCH.md → *Real view sizes*), that rebuild froze the map for 0.3 s on every pan
-or zoom, and for 1.8 s at 1M points.
+**Zoom units.** MapLibre's zoom (512 px tiles) is Leaflet's minus 1.
+`src/lib/map-gl/zoom.ts` (`toAppZoom` / `fromAppZoom`) keeps every zoom the map
+hands to the app in the old units: H3 resolution, seamark cells, the agent's
+`panMapTo`, *Center on antenna* at 8. No threshold changed.
 
-- **One `Deck`, one WebGL context**, in a custom pane `deckDots` at z-index 450. That places it
-  above Leaflet's vector canvas (density hexes, range lines, polylines; overlayPane, 400) and
-  below the aircraft icons (markerPane, 600).
-- **Binary attributes**: `buildDotBuffers` (`src/lib/deck-dots.ts`) packs each set into Float32
-  lng/lat and RGBA bytes, 12 B per point. The colours come from `cachedAltitudeToColor`, so
-  both themes match the legend exactly.
-- **Per-set cache** keyed by the identity of `(tracks, colorMode, theme)`. A 500 ms live flush
-  rebuilds only the live set. The history set's `data` object stays the same, so deck.gl
-  uploads nothing for it.
-- **Selection**: one extra layer per set holds only the selected tracks, drawn at `radius + 2`
-  and opacity 0.9 above that set. Selecting a track never touches the big buffers.
-- **Hover tooltips**: a rAF-throttled `pickObject` runs on the map's own `mousemove`, then
-  `locateDot` binary-searches the per-track `starts` to find the track and position. The
-  content comes from `dotTooltipHtml` (`src/lib/dot-tooltip.ts`, which escapes callsigns). When the
-  track has `position_times`, the tooltip adds the hovered point's **Time** under the altitude
-  (`formatPositionTime`: to the millisecond, the clock alone for today, with the date for an
-  earlier day). The time is dump1090's *date/time generated* (SBS-1 fields 7–8) of the message
-  that carried the position, stamped at reception and so the closest the feed gets to the
-  transponder's transmission; the *logged* time (9–10) is later. The ingest buffer merges a
-  window's subtypes per aircraft and moves `timestamp` with every message, so a MSG4 after the
-  MSG3 used to make the stored row up to a flush interval late. `AircraftPosition` therefore
-  carries `position_timestamp` (paired with lat/lon in `merge_into_buffer`) and
-  `position_time_ms` (resolved with `dump1090_tz` at flush), and `insert_batch` stores a fix at
-  that time. Rows without a position still use `timestamp`. The deck
-  canvas has `pointer-events: none`, so drag, click-to-deselect and the context menu stay
-  Leaflet's. Picking is skipped while the map is moving. It is also skipped when the pointer is over anything with its own hover (`isBareMapTarget`): aircraft icons, tooltips, popups and controls. The newest live dot sits under its icon, and without this rule hovering the icon opened two tooltips. A hovered dot also **outranks vector-path tooltips** (density hexes, range lines, polylines). On the old shared canvas the dots were added last, so Leaflet's hit-test gave them the hover. `DotTooltipArbiter` (`src/lib/tooltip-arbiter.ts`) recreates that: it closes path tooltips while a dot is hovered, then reopens them at the cursor if the pointer is still on the path (no `mouseout`).
-- There is **no subsampling**: the GPU draws every point every frame, so `subsamplePositions`
-  is no longer on the dots path.
+**Tiles and credits.** Base map tiles go through the `cached://` protocol
+(`src/lib/tile-cache/protocol.ts`, see [Map Tile Cache](#map-tile-cache)); relief
+(Terrarium), sea and seamark tiles are fetched directly, through the HTTP cache only. deck.gl data has no style source, so its
+credits (OpenAIP, METAR, weather) ride on empty GeoJSON sources that `buildStyle`
+adds for the attribution control.
 
-```
-MapInner
-  → dotSets = [history, dbHistory, imported, live]   (bottom → top, non-empty only)
-  → <DeckDotsOverlay sets selected theme>
-       mount:  createPane("deckDots") → new DeckLayer({pane}) → map mousemove → pickObject
-       render: per set → cached buildDotBuffers → ScatterplotLayer(id=type)
-                                                 + ScatterplotLayer(id=type-selected)
-```
+**Runtime requirements.**
+- **Hardware WebGL2.** `gpu.ts` reads the renderer; a software one (SwiftShader,
+  llvmpipe) is reported in the status bar, because it redraws the whole scene
+  at about 2 s a frame during gestures.
+- **`exposeTransform`** (`maplibre-compat.ts`): deck.gl 9.4.1 reads
+  `map.transform`, which MapLibre 6 moved to `map._camera.transform`. The shim
+  re-exposes it; the canary test `deck-compat-canary.test.ts` fails when deck.gl
+  stops needing it.
+- **The worker** is emitted by webpack from
+  `new URL("maplibre-gl/dist/maplibre-gl-worker.mjs", import.meta.url)`
+  (`worker.ts`), for dev, named stacks and `next build` alike.
 
-**Active Marker Behavior**:
-- **Icon**: Rotated triangle SVG, color-coded by altitude
-- **Tooltip**: Callsign, hex, altitude, speed, squawk
-- **Trajectory**: Polyline or dots connecting recent positions
-- **Click**: Selects the aircraft (emits `onSelectTrack(hex_ident)`)
+**Why MapLibre: the measurements that confirmed the switch.** The same app, the
+same seeded traffic through the real pipeline (`make up-load`, debug build), on
+both engines (2026-12-08; details in MAP_ENGINES.md → *Phase 2 results*):
 
-**Selected Aircraft Visual Feedback**:
-- **Icon**: Enlarged (36×36 vs 24×24), white stroke, static ring overlay via CSS
-- **Polyline (live)**: `weight: 4`, `opacity: 0.9` (vs default `2`/`0.6`)
-- **Polyline (history)**: `weight: 3`, `opacity: 0.7` (vs default `1`/`0.25`)
-- **Dots**: `radius + 2`, `fillOpacity: 0.9`
-- **Render order**: Selected track moved to end of array (renders on top)
-- **Map click**: Clicking empty map space deselects (`MapClickHandler` component)
+| L1, 2000 aircraft, 10 min | Leaflet | MapLibre |
+|---|---:|---:|
+| fps, median | 41 | **60** |
+| fps, worst 5 % | 21 | **52** |
+| frame p95 | 88 ms | **22 ms** |
+| frames over 50 ms | 2,321 | **67** |
 
-**History Track Behavior**:
-- **No marker icon**: The aircraft is no longer present
-- **Trajectory only**: Polyline (`weight: 1`, `opacity: 0.25`) or dots (`radius: 2`, `fillOpacity: 0.2`)
-- **Tooltip**: Callsign, hex, and relative "last seen" time (e.g., "23m ago")
-- **Color**: Altitude-based, same scale as active but at reduced opacity
+| L3 ramp: fps median / worst 5 % | Leaflet | MapLibre |
+|---|---|---|
+| 1000 aircraft | 53 / 52 | 60 / 60 |
+| 2000 aircraft | 43 / 17 | 60 / 59 |
+| 4000 aircraft (15–20 s) | 1 / 1 | 59 / 59 |
 
-**Map Layers**:
+Leaflet slowed down as trails grew (44 to 22 fps over the L1 run, 0.5 to 2.3 M
+trail points); MapLibre held 60 fps throughout while holding more points. What
+still fails the load criteria (DuckDB persist time in a debug build) is not the
+map. Earlier synthetic measurements, flat and pitched, are in MAP_ENGINES.md and
+MAP_BENCH.md.
+
+**Base map tiles** (`src/lib/basemap.ts`, `tileConfig`):
 - Light theme: `https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png`
 - Dark theme, CARTO key configured: `https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png?key=<key>` (CARTO Dark Matter, max zoom 20)
 - Dark theme, no key: `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}` (Esri Dark Gray Canvas, keyless, max zoom 16; note `{y}/{x}`)
@@ -1189,14 +1215,16 @@ renders an "API KEY REQUIRED" tile instead of the map. Keys are free
 `[desktop] carto_api_key` in `adsb-stack.toml` (or put it in the desktop's
 gitignored `.env.local`). Next inlines it at dev-server start / `next build`, so
 changing it means restarting the desktop. CARTO's vector styles are keyless for
-now, but CARTO has said that may change, and they would need MapLibre GL in
-place of Leaflet raster layers, so they were not adopted.
+now, but CARTO has said that may change; the map still uses raster base maps
+(vector tiles are phase 4, as PMTiles).
 
-Every basemap goes through the offline tile cache — see
-[Map Tile Cache](#map-tile-cache). `TileConfig.provider` (`osm`, `esri-dark`,
-`carto-dark`) is the cache's key prefix, so a rotated CARTO key keeps its tiles.
+`TileConfig.provider` (`osm`, `esri-dark`, `carto-dark`) is the cache's key
+prefix, so a rotated CARTO key keeps its tiles.
 
-**Files**: `src/components/MapInner.tsx`, `src/lib/basemap.ts` (`tileConfig`)
+**Files**: `src/components/map-gl/MapGlInner.tsx`, `src/components/map-gl/MapTooltip.tsx`,
+`src/lib/map-gl/` (`style`, `altitude`, `pointer`, `picker`, `viewport`,
+`screen-heading`, `zoom`, `tooltip`, `gpu`, `maplibre-compat`, `worker`),
+`src/lib/map-gl/layers/`, `src/lib/deck-dot-layers.ts`, `src/lib/basemap.ts`
 
 ---
 
@@ -1480,27 +1508,7 @@ useEffect(() => {
 
 ---
 
-#### 5. **useMapZoom** (`src/hooks/useMapZoom.ts`)
-
-**Purpose**: Expose current Leaflet map zoom level as a debounced integer state
-
-**Parameters**: `debounceMs?: number` (default 300ms)
-
-**Returns**: `number` (integer zoom level)
-
-**Responsibilities**:
-- Call `useMap()` from react-leaflet (must be inside `<MapContainer>`)
-- Listen to Leaflet `"zoomend"` event
-- Debounce updates by `debounceMs` to avoid triggering expensive H3 recomputation on every pinch-zoom tick
-- Return `Math.round(zoom)` — fractional zoom from smooth gestures is snapped to integer
-
-**Use Case**: Drives H3 density hexagon resolution in `MapInner`. Lower zoom → coarser H3 resolution; higher zoom → finer resolution.
-
-**File**: `src/hooks/useMapZoom.ts`
-
----
-
-#### 6. **useSimulatedTracks** (`src/hooks/useSimulatedTracks.ts`)
+#### 5. **useSimulatedTracks** (`src/hooks/useSimulatedTracks.ts`)
 
 **Purpose**: Self-animating hook producing `AircraftTrack[]` from predefined flight routes for demo/trade-show use
 
@@ -1524,7 +1532,7 @@ useEffect(() => {
 
 ---
 
-#### 7. **useTauriEvent** (`src/hooks/useTauriEvent.ts`)
+#### 6. **useTauriEvent** (`src/hooks/useTauriEvent.ts`)
 
 **Purpose**: Listen for Tauri events with TypeScript type safety
 
@@ -2777,8 +2785,8 @@ const { tracks, history } = useAircraftTracks(filters);
 ### Frontend Optimizations
 
 1. **Event Batching**: Messages batched into 500ms intervals (reduce React re-renders)
-2. **Canvas Renderer**: `MapContainer preferCanvas={true}` draws all vector layers on a single `<canvas>` element instead of individual SVG `<path>` nodes — reduces DOM node count from ~5,000 to 1
-3. **GPU Dots**: Trajectory dots drawn by one deck.gl `ScatterplotLayer` per set from cached typed arrays (`DeckDotsOverlay`). There are no per-point objects, and nothing is rebuilt on pan or zoom, which matters at the real 24 h view of about 200k points (docs/MAP_BENCH.md)
+2. **One GPU scene**: the map is MapLibre with deck.gl interleaved: every aircraft, track, dot and label is a deck.gl layer, so there are no per-aircraft DOM nodes and nothing is rebuilt on pan, zoom, pitch or rotation (MapGlInner)
+3. **GPU Dots**: Trajectory dots drawn by one deck.gl `ScatterplotLayer` per set from chunked typed arrays (`deck-dot-layers.ts`, `deck-dot-chunks.ts`); a flush rebuilds only the newest points, which matters at the real 24 h view of about 200k points (docs/MAP_BENCH.md)
 4. **Cached Altitude Colors**: `cachedAltitudeToColor()` uses a bounded `Map` cache (512 entries, FIFO eviction) to avoid recomputing `rgb()` strings — ~98% hit rate due to altitude clustering around flight levels
 5. **Lazy Tooltips**: dot tooltip HTML is built only for the dot picked under the cursor (`dotTooltipHtml`), never per point
 6. **Lazy Loading**: Map component loaded dynamically (no SSR overhead)
@@ -2917,9 +2925,10 @@ npm run test:watch  # Watch mode (TDD)
 
 | Directory | Tests | Coverage |
 |-----------|-------|----------|
-| `src/lib/__tests__/` | colors, types, h3-density, format (**formatWithTz**), track-ordering, aircraft-icon, aircraft-details (**formatTrackTime** with tzName), **geojson**, **file-io**, **commands** (DuckDB wrappers), **arrow-utils** (Arrow IPC converters) | Pure utility functions (incl. TZ formatting, GeoJSON conversion, file dialog orchestration, DuckDB command invoke wrappers, Arrow IPC parsing) |
+| `src/lib/__tests__/` | colors, types, h3-density, format (**formatWithTz**), track-ordering, aircraft-details (**formatTrackTime** with tzName), **geojson**, **file-io**, **commands** (DuckDB wrappers), **arrow-utils** (Arrow IPC converters) | Pure utility functions (incl. TZ formatting, GeoJSON conversion, file dialog orchestration, DuckDB command invoke wrappers, Arrow IPC parsing) |
 | `src/contexts/__tests__/` | AircraftTrackingContext (appendPosition, mergePositionInto message_count) | Context merge logic |
 | `src/hooks/__tests__/` | useLocalStorage, useAircraftTracks, useSimulatedTracks, **useDisplayTz** | Hook logic, filters, TZ persistence |
+| `src/lib/map-gl/__tests__/`, `src/lib/map-gl/layers/__tests__/` | style, altitude, pointer, picker, viewport, screen heading, zoom, GPU check, the deck.gl compat canary; one file per layer builder | The map's decisions, without a map |
 | `src/components/__tests__/` | ConnectionStatus, MetricsBar, Filters, AircraftTable (selection, RxTS, Msg#, **imported row highlight**, **section-aware visibility**, **group eye toggle**, **selection-aware batch eye toggle**), AircraftDetailsPanel (fold/unfold, sparkline, axes, **IMPORTED badge**), **AltitudeLegend**, **LeftPanel** | Component rendering and interactions |
 
 **Mocking:** `src/test/mocks/tauri.ts` provides mock `@tauri-apps/api` (invoke, events) for testing without Tauri runtime.
@@ -2927,7 +2936,7 @@ npm run test:watch  # Watch mode (TDD)
 ### What Is NOT Tested (and Why)
 
 - **`commands.rs` / `bridge.rs`** — Tightly coupled to `tauri::AppHandle`; tested via Tauri integration testing. Note the ingest path they used to own is now unit-tested in `adsb-data-engine::ingest` against a `RecordingSink`, with no `AppHandle` required
-- **`MapInner.tsx`** — Leaflet map internals require complex DOM mocking with minimal return on value
+- **`MapGlInner.tsx`** — WebGL glue between MapLibre and deck.gl; jsdom has no WebGL. Everything it decides is in tested pure modules under `src/lib/map-gl/`, so what is left untested is wiring
 - **Pulsar connectivity** — Use `Config::test_mode = true` to bypass in tests
 - **DuckDB live persistence** — `bridge.rs` DuckDB writes tested indirectly; storage unit tests use in-memory DuckDB (`db_path: None`) to avoid file system dependencies
 
@@ -3070,8 +3079,9 @@ provides further visual distinction from active tracks.
 
 **Decision**: History is rendered before active tracks in the JSX tree (not via z-index CSS).
 
-**Rationale**: In Leaflet/react-leaflet, later-rendered elements appear on top. This is more
-reliable than CSS z-index for SVG/Canvas layers and doesn't require Leaflet pane configuration.
+**Rationale**: Later-drawn layers appear on top. On the MapLibre map the history path and
+dot layers come before the live ones in the deck.gl layer list (MapGlInner → *Draw order*),
+which keeps the same order with no z-index.
 
 #### 7. History Continuity (Append-Only Trajectory Log)
 
@@ -3553,7 +3563,7 @@ The order matters. A real fix whose only neighbours are a far glitch pair would 
 **DB History → Rejected Positions** is a section between the analytics and Status Timeline, collapsed by default and mounted only when opened, so a closed section costs no query. It lists the rows for the panel's time range, newest first, up to 500 (`get_rejected_positions` → `{ total, rows }`). Times use the panel's display zone.
 
 - **Speed kt** (`implied_speed_kt`, speed rejects only) is the *lowest* speed at which any of the four neighbours reaches the fix. That's the number the rule judged: even the most lenient neighbour needs more than 1000 kt. Coincident timestamps count as 1 ms apart, so it stays finite (JSON has no infinity). The column came after the table did, so it is added with `ALTER TABLE … ADD COLUMN IF NOT EXISTS`. Speed rejects recorded without it are moved back to `positions` on open (`REQUEUE_UNSPEEDED_REJECTS_SQL`) and re-judged by the next sweep. That way one code path computes the speed, instead of a second one rebuilding neighbours from what is left.
-- **Show on the map.** Each row has an eye; checkboxes drive *Show/Hide selected*, and there's also *Show/Hide all* (all rows listed). The shown set lives in `page.tsx` (`rejectedOnMap`), not in the section, so it stays on the map when the section or the panel is closed. `RejectedPositionsLayer` (MapInner) draws, per row, a point coloured by reason and the H3 cell holding the fix at `zoomToH3Resolution(zoom)`, the density layer's resolution, so it outlines the cell the glitch used to inflate. Its info is the **same hover tooltip as every other dot**: `rejectedTooltipHtml` sits beside `dotTooltipHtml` in `lib/dot-tooltip.ts`, with the same layout (callsign, hex, altitude), the reason as the coloured tag, and the speed or distance it was judged on. It shares that file's escaping, since callsigns are whatever was received off the air, and the overlay's tooltip options (`direction: "auto"`, opacity 0.9). Rows are identified by `rejectedKey` (hex, time, lat, lon); `rejected_at_ms` is not part of it, so a re-sweep does not change a row's identity.
+- **Show on the map.** Each row has an eye; checkboxes drive *Show/Hide selected*, and there's also *Show/Hide all* (all rows listed). The shown set lives in `page.tsx` (`rejectedOnMap`), not in the section, so it stays on the map when the section or the panel is closed. `rejectedLayers` (`src/lib/map-gl/layers/rejected.ts`) draws, per row, a point coloured by reason and the H3 cell holding the fix at `zoomToH3Resolution(zoom)`, the density layer's resolution, so it outlines the cell the glitch used to inflate. Its info is the **same hover tooltip as every other dot**: `rejectedTooltipHtml` sits beside `dotTooltipHtml` in `lib/dot-tooltip.ts`, with the same layout (callsign, hex, altitude), the reason as the coloured tag, and the speed or distance it was judged on. It shares that file's escaping, since callsigns are whatever was received off the air, and the overlay's tooltip options (`direction: "auto"`, opacity 0.9). Rows are identified by `rejectedKey` (hex, time, lat, lon); `rejected_at_ms` is not part of it, so a re-sweep does not change a row's identity.
 
 ### Design Decisions
 
@@ -3704,19 +3714,19 @@ Clicking an aircraft marker on the map or a row in the table selects it. Selecti
 
 **Decision**: `handleSelectTrack(hex)` toggles — clicking the same hex deselects (`prev === hex ? null : hex`).
 
-**Rationale**: Users expect click-to-toggle on both surfaces. A separate "deselect" button would add UI clutter. The map's `MapClickHandler` provides an additional deselection path (clicking empty space).
+**Rationale**: Users expect click-to-toggle on both surfaces. A separate "deselect" button would add UI clutter. A click on empty map space also deselects (MapGlInner → *Pointer*).
 
 #### 3. Render-Order Z-Index (No CSS z-index for Map Layers)
 
 **Decision**: `orderTracksWithSelectedLast()` moves the selected track to the end of the array before rendering.
 
-**Rationale**: In Leaflet, later-rendered elements appear on top. This approach reuses the existing JSX rendering order pattern (already used for history-before-active) and avoids fighting with Leaflet's z-index/pane API. The `.selected-marker` CSS class provides `z-index: 1000` for the DivIcon container only, as a safety net.
+**Rationale**: Later-drawn items appear on top, so ordering the data is enough: the layer builders draw the selected track, aircraft and dots last within their layer, with no z-index.
 
-#### 4. Pure `aircraftIconHtml()` Extracted for Testability
+#### 4. Pure Aircraft Layer Builder for Testability
 
-**Decision**: SVG generation extracted to `src/lib/aircraft-icon.ts` as a pure function returning `{ html, className, iconSize, iconAnchor }`. A thin `aircraftIcon()` wrapper in MapInner calls `L.divIcon()`.
+**Decision**: The aircraft are built by `aircraftData` / `aircraftLayers` (`src/lib/map-gl/layers/aircraft.ts`), pure functions returning plain data and deck.gl layer descriptions, tested without a map.
 
-**Rationale**: The icon now has two visual states (selected: larger, white stroke, ring div; unselected: standard). Testing both states against `L.DivIcon` would require mocking Leaflet. The pure function is fully testable (12 unit tests) with zero dependencies.
+**Rationale**: The icon has two visual states (selected: 36 px, white outline, a ring; unselected: 24 px, black outline). Asserting them on plain data needs no WebGL. On the Leaflet map this role was played by `aircraftIconHtml()` around `L.divIcon()`, removed with Leaflet.
 
 #### 5. Static Ring (Not Pulsing Animation)
 
@@ -3732,20 +3742,19 @@ Clicking an aircraft marker on the map or a row in the table selects it. Selecti
 
 #### 7. No Click Handlers on Dots
 
-**Decision**: Only `<Marker>` icons (active aircraft) are clickable on the map. Dots are not clickable for selection.
+**Decision**: Aircraft icons and track paths are clickable on the map (`trackKeyOfPick`). Dots are not clickable for selection.
 
-**Rationale**: Dots were originally thousands of `L.circleMarker` objects, and click handlers would have negated their performance benefit. They are now GPU-drawn by `DeckDotsOverlay`, and picking is cheap (hover already uses it), so this is no longer a cost. It remains a UX choice: which dot represents "the aircraft"? Users select via the aircraft marker icon or the table row.
+**Rationale**: Dots were originally thousands of `L.circleMarker` objects, where click handlers would have negated their performance benefit. They are GPU-drawn now and picking is cheap (hover already uses it), so this is no longer a cost. It remains a UX choice: which dot represents "the aircraft"? Users select via the aircraft icon, its path or the table row.
 
 ### Files
 
 | File | Purpose |
 |------|---------|
 | `src/lib/track-ordering.ts` | `orderTracksWithSelectedLast()` — render-order utility |
-| `src/lib/aircraft-icon.ts` | `aircraftIconHtml()` — pure SVG/HTML generation with selection state |
-| `src/app/globals.css` | `.selected-marker` z-index + `.selected-ring` static ring |
+| `src/lib/map-gl/layers/aircraft.ts` | `aircraftData()` / `aircraftLayers()` — icons, outline and selection ring |
 | `src/app/page.tsx` | `selectedHexIdent` state, toggle handler, auto-deselect effect |
 | `src/components/Map.tsx` | Prop passthrough |
-| `src/components/MapInner.tsx` | `MapClickHandler`, marker click events, visual emphasis |
+| `src/components/map-gl/MapGlInner.tsx`, `src/lib/map-gl/pointer.ts` | Click to select or deselect (`trackKeyOfPick`) |
 | `src/components/AircraftTable.tsx` | Row click, highlight, auto-scroll |
 
 ---
@@ -3885,7 +3894,7 @@ Imported tracks (loaded via GeoJSON import) participate fully in the bidirection
 
 #### 3. Polyline Click for Imported Tracks
 
-**Decision**: Imported `<Polyline>` elements have `onClick` handlers for selection. This diverges from Decision 7 (No Click Handlers on Dots) because imported tracks have no marker icons.
+**Decision**: Imported track paths are clickable for selection (on the MapLibre map every track path is: `trackKeyOfPick` accepts any `tracks-*` layer). This diverges from Decision 7 (No Click Handlers on Dots) because imported tracks have no aircraft icon.
 
 **Rationale**: Live aircraft have a `<Marker>` icon as the click target. Imported tracks render only as polylines/dots — without a clickable polyline, the only way to select an imported track would be via the table. Adding click handlers to the relatively few imported polylines (typically dozens, not thousands) has negligible performance impact.
 
@@ -3903,7 +3912,7 @@ Imported tracks (loaded via GeoJSON import) participate fully in the bidirection
 |------|--------|
 | `src/app/page.tsx` | `selectedTrack` lookup includes `visibleDbHistory` and `visibleImported`; auto-deselect checks all four; `isImportedSelection` and `isDbHistorySelection` derived; `isImported` and `isDbHistory` props passed to panel |
 | `src/components/AircraftDetailsPanel.tsx` | `isImported` prop (indigo `IMPORTED` badge) + `isDbHistory` prop (cyan `DB HISTORY` badge) in header |
-| `src/components/MapInner.tsx` | DotsLayer `selectedHexIdent` forwarded; Polyline `onClick` + selection emphasis |
+| `src/lib/map-gl/layers/tracks.ts`, `src/lib/deck-dot-layers.ts` | Selection emphasis on paths and dots; any path selects its track (`trackKeyOfPick`) |
 | `src/components/AircraftTable.tsx` | Imported row `bg-indigo-900/40` selection highlight |
 
 ---
@@ -4004,12 +4013,12 @@ The `Config` struct includes three optional fields for the receiver's physical l
 
 **Settings page** (`src/app/settings/page.tsx`): A "Receiver Location" section between "Connection" and "Pulsar" with latitude, longitude, and altitude fields. Empty inputs map to `null` on save.
 
-**Map integration** (`src/components/MapInner.tsx`):
+**Map integration** (`src/components/map-gl/MapGlInner.tsx`, `src/lib/map-gl/layers/receivers.ts`):
 - If `receiver_latitude` and `receiver_longitude` are both set, the map uses them as the initial center (replacing the hardcoded Montreal default).
-- A cyan `CircleMarker` (`#22d3ee`, 8px radius) marks the receiver location with a tooltip showing "Receiver" and altitude if set.
+- A magenta antenna icon, standing on its foot and facing the camera, marks the receiver location, with a tooltip showing "Receiver" and altitude if set. Other receivers in the database are drawn grey and dimmer.
 - If no receiver location is configured, the map falls back to `DEFAULT_CENTER` (`[45.5, -73.6]`).
 
-**Data flow**: Dashboard (`page.tsx`) loads config on mount via `getConfig()`, derives a `receiverLocation` object, and passes it through `Map.tsx` → `MapInner.tsx`.
+**Data flow**: Dashboard (`page.tsx`) loads config on mount via `getConfig()`, derives a `receiverLocation` object, and passes it through `Map.tsx` → `MapGlInner.tsx`.
 
 **Also the quarantine reference.** In embedded mode the desktop's quarantine loop (`src-tauri/src/quarantine.rs`) reads these fields on every tick and moves fixes farther than 500 NM from them out of `positions` (see [Quarantined positions](#quarantined-positions-rejected_positions)). Since [Receivers & Location History](#receivers--location-history), these fields are the **fallback**: when the database has a location for the receiver being shown, the map, range math, radar and sweep use the database's, at each fix's time.
 
@@ -4017,7 +4026,7 @@ The `Config` struct includes three optional fields for the receiver's physical l
 
 - **`Option<f64>` / `number | null`**: Backward-compatible — old configs without these fields deserialize to `None`/`null`. No validation needed (any float is a valid coordinate).
 - **`#[cfg_attr(feature = "cli", arg(skip))]`**: These fields are hidden from the CLI since they're only meaningful in the desktop app.
-- **`MapContainer` center is initial-only**: Leaflet's `center` prop only affects the first render. After that, user panning takes over, so the receiver location sets the starting view without fighting user interaction.
+- **The centre is initial-only**: the map is created centred on the receiver (`initialCenter`, a ref read once). After that, user panning takes over, so the receiver location sets the starting view without fighting user interaction.
 - **Altitude in feet**: Consistent with SBS-1 aircraft altitude units used throughout the app.
 
 ---
@@ -4159,8 +4168,8 @@ map `EMPTY_TRACKS`, and hidden-section filtering has already been applied.
 
 | Piece | Role |
 |-------|------|
-| `lib/label-layout.ts` | Pure: `formatTrackLabel`, `layoutLabels`, `trackLabelHtml` — all decisions, fully unit-tested |
-| `TrackLabelsLayer` (`MapInner.tsx`) | Imperative Leaflet plumbing only: one zero-size, non-interactive marker per label in pane `trackLabels` (z 640, `pointer-events: none`) |
+| `lib/label-layout.ts` | Pure: `formatTrackLabel`, `layoutLabels` — all placement decisions, fully unit-tested |
+| `lib/map-gl/layers/labels.ts` | Drawing: aircraft projected with the deck.gl camera at their drawn altitude; a `TextLayer` chip with an altitude-coloured bar and, on the outer ring, a leader line, all anchored on the aircraft and shifted by the slot's pixel offset. No depth test, never picked. Slots are recomputed on each feed update and when a move ends; during the move the labels follow their aircraft in the same frame |
 
 **Placement** works in container pixels. Each label has 16 candidate slots: 8 compass
 directions on a ring just outside the icon, and the same 8 on an outer ring that gets a
@@ -4223,13 +4232,13 @@ with a midpoint chip such as `111 km / 60.0 NM · 180.0° · el 5.0°`.
 |-------|------|
 | `lib/range-line.ts` | Pure: `greatCirclePoints`, `midpoint`, `rangeLineLabel`, `rangeLineTargets` |
 | `RangeLineButton.tsx` | Map control (`top-20`, under *Center on antenna*); exports the shared icon and `rangeLineTitle` |
-| `RangeLinesLayer` (`MapInner.tsx`) | One non-interactive `Polyline` + chip `Marker` per target |
+| `lib/map-gl/layers/range-lines.ts` | Per target: a dashed great circle rising from the receiver on the ground to the aircraft's altitude, and the chip at its midpoint. Never picked |
 
 - **A mode, not an action.** The target moves at 2 Hz and selection already says "these
   aircraft", so the toggle persists across selections and restarts and the lines follow
   their aircraft. With the mode on and nothing selected, nothing is drawn and the button
   title says so.
-- **Great circle, not a Leaflet straight line.** A two-point polyline is a rhumb line in Web
+- **Great circle, not a straight map line.** A two-point line is a rhumb line in Web
   Mercator, and its direction at the receiver would disagree with the azimuth in its own label.
   The line is interpolated with 32 segments of spherical linear interpolation (slerp).
 - **The origin is not gated by *Show receiver*.** `page.tsx` passes the map `receiverLocation`
@@ -5452,16 +5461,16 @@ last browsed window. The weather then describes the page's window, not the panel
 | Piece | Role |
 |-------|------|
 | `lib/weather.ts` | Types, ISA pressure altitude, interpolation, components, barb parts, staleness; the service status line and switch state |
-| `lib/wind-barb.ts` | SVG barb geometry, unit-tested because `MapInner` is not |
+| `lib/wind-barb.ts` | SVG barb geometry (`windBarbSvg`), pure and unit-tested |
 | `lib/aircraft-wind.ts` | Wind and components for a tracked aircraft |
 | `lib/wind-format.ts` | `070° / 20 kt`, `85 kt headwind`, `49 kt from the left` |
 | `hooks/useWeatherSnapshot.ts` | Hydrate, `adsb:weather`, re-check availability on `adsb:status`; the service view from `adsb:weather-service`, and the pending enable/disable request |
 | `lib/weather-history.ts` | Reading *recorded* weather: payload validation, nearest recorded hour, the analysis span, `weatherTimesFor`, the two mode selectors, the bounded LRU |
 | `hooks/useHistoricalWeather.ts` | Two instants in, two slots out. A sibling of `useWeatherSnapshot`, never an extension: pull-by-time versus push, and the consumer needs two weathers at once |
 | `components/WeatherControls.tsx` | Toggle, level picker, Barbs / Particles display toggles, validity, stale badge, credit; the *Fetch weather* switch and service status |
-| `MapInner` `WeatherBarbsLayer` | One barb per grid point, MSL pressure tooltip |
-| `lib/wind-particles.ts` | Field sampler, particle simulation, Mercator projection — pure, unit-tested |
-| `MapInner` `WindParticlesLayer` | Canvas particle animation for the selected level |
+| `lib/map-gl/layers/weather.ts` `windBarbData` / `windBarbLayer` | One barb per grid point at the level's altitude, MSL pressure tooltip |
+| `lib/wind-particles.ts` | Field sampler, particle simulation, speed buckets and colours — pure, unit-tested |
+| `lib/map-gl/layers/weather.ts` `WindTrails` / `windParticleLayer` / `screenSpawner` | Particle trails as a binary deck.gl `LineLayer`, rewritten every frame (MapGlInner → *Wind particles*) |
 | `components/WindSpeedLegend.tsx` | Particle colour key under the altitude legend, shown only while particles are drawn |
 
 **Interpolation.** Horizontally bilinear, on **u/v components** — averaging 350° and 010° as
@@ -5472,16 +5481,17 @@ FL410 traffic is common; above that the wind is unknown. ISA is a power law belo
 tropopause (36,089 ft) and exponential above it — the power law alone is ~3 hPa off at FL450.
 
 **Rendering.** Barbs point into the wind with northern-hemisphere feathers: 50 kt pennants,
-10 kt lines, a 5 kt half line, a circle when calm. Icons are memoised per snapshot, level
-and theme: the map re-renders about twice a second with live traffic, and a fresh `divIcon`
-makes react-leaflet call `setIcon` on all ~190 markers. The Open-Meteo credit is added to
-Leaflet's attribution control, not the tile layer, whose attribution is fixed at creation.
-It is mounted whenever barbs **or** particles are drawn — either one shows the data.
+10 kt lines, a 5 kt half line, a circle when calm. Each barb is a north-pointing SVG glyph
+(one per 5 kt and theme, auto-packed by deck.gl's `IconLayer`), drawn at the level's ISA
+altitude and turned to the wind direction as seen on screen (`screenHeading`), so it stays
+right when the map is rotated or tilted. The Open-Meteo credit rides on an empty style source
+(MapGlInner → *Tiles and credits*) whenever barbs **or** particles are drawn — either one
+shows the data.
 
 **Particles.** Barbs and particles are independent toggles under "Winds aloft"
 (`adsb-weather-barbs`, default on; `adsb-weather-particles`, default off — a continuous
-animation is opt-in). A custom canvas layer, not `leaflet-velocity`: that plugin has been
-unmaintained since 2023, patches the global `L`, and wants GRIB-JSON — a second conversion of
+animation is opt-in). Our own simulation, not a plugin such as `leaflet-velocity` (rejected
+on the Leaflet map): that one has been unmaintained since 2023 and wants GRIB-JSON — a second conversion of
 data `lib/weather.ts` already interpolates. The design, in the order a frame runs:
 
 - **Field.** `createWindField` converts one level to u/v typed arrays once per snapshot and
@@ -5496,23 +5506,20 @@ data `lib/weather.ts` already interpolates. The design, in the order a frame run
   that frame — otherwise each respawn would streak a line across the map. Initial ages are
   staggered so the whole layer does not blink in step. Frame gaps are clamped to 0.1 s, so a
   backgrounded tab does not make particles jump when it resumes.
-- **Drawing.** Each frame fades the canvas with `destination-in` (keeping 92%), then strokes
-  one path per speed bucket (<20, 20–40, … ≥100 kt): six draw calls, not one per particle.
-  Colours run pale blue → sky blue → yellow → orange → red, more opaque as speed rises.
-  `PARTICLE_COLORS` and `speedBucketLabel` live in `lib/wind-particles.ts` and feed both the
-  layer and `WindSpeedLegend`, so the key cannot drift from what is drawn.
-  Every particle is projected every frame, so `projectMercator` reimplements EPSG:3857
-  rather than calling `latLngToContainerPoint`, which allocates two objects per call.
-- **Map interaction.** The canvas sits in its own pane at z 450 — above tiles and density
-  hexagons, below every marker, `pointer-events: none` so barb tooltips and aircraft clicks
-  still work. It is cleared on `movestart`/`zoomstart` and re-anchored, resized for
-  `devicePixelRatio` and re-seeded on `moveend`/`resize`: positions are geographic but trails
-  are pixels, and would smear across a moving map. The population (300–2,500) is sized to the
-  screen area the grid actually covers.
+- **Drawing.** Each particle keeps its last 16 positions (`WindTrails`), drawn as segments
+  whose alpha falls by 0.92 a step, as one binary `LineLayer` at the level's altitude. Colours
+  come from the speed bucket (<20, 20–40, … ≥100 kt): pale blue → sky blue → yellow → orange →
+  red, more opaque as speed rises. `PARTICLE_COLORS` and `speedBucketLabel` live in
+  `lib/wind-particles.ts` and feed both the layer and `WindSpeedLegend`, so the key cannot
+  drift from what is drawn.
+- **Map interaction.** Trails are in map coordinates, so they move with the map instead of
+  being cleared on every pan as the old pixel canvas was. The layer is never picked, so barb
+  tooltips and aircraft clicks still work. On `moveend` the particles are re-seeded at random
+  screen pixels unprojected onto the level's plane (so a tilted view is evenly filled), and the
+  population (`particleCount`) is sized to the screen. The two deck.gl traps this hit are in
+  MapGlInner → *Wind particles*.
 
-Known limits: 8-bit alpha rounding leaves trails a residual opacity of a few levels out of 255
-rather than fading to exactly zero, which is standard for this technique and barely visible.
-View bounds that cross the antimeridian are not handled; a ±300 NM receiver grid does not
+Known limit: view bounds that cross the antimeridian are not handled; a ±300 NM receiver grid does not
 reach it in practice.
 
 **Per-aircraft wind.** The details panel shows the wind at the aircraft's pressure altitude
@@ -5737,7 +5744,7 @@ Incidentally confirming the two legs are independent: the SBS feed was down thro
 | `adsb-data-engine/src/storage.rs` | `weather_snapshots` DDL, insert with dedupe, listing, fetch |
 | `adsb-data-engine/src/share.rs` | `OBSERVED_TABLES`, per-table remote views |
 | `src/lib/weather.ts`, `src/lib/wind-particles.ts` | Interpolation; particle field and simulation |
-| `src/components/MapInner.tsx` | `WeatherBarbsLayer`, `WindParticlesLayer` |
+| `src/lib/map-gl/layers/weather.ts`, `src/components/map-gl/MapGlInner.tsx` | Barb and particle layers; the particle frame loop |
 | `src/hooks/useCopilotTools.ts`, `src/hooks/useCopilotContext.ts` | `setWeatherLayer`, `getWindAloft`, weather readable |
 | `adsb-agent/src/adsb_agent/tools.py`, `prompt_sections.yaml` | Fallback schemas, routing guideline |
 | `scripts/render-config.py`, `scripts/stack.sh` | `[weather]` rendering, start/stop/doctor |
@@ -5819,7 +5826,7 @@ OpenSky (📌 area A1)* so the cost is visible before the click. Pinning or
 unpinning the area later changes no aircraft already followed. The flag is
 desktop-only, kept with the areas in localStorage; `serviceAreas` strips it
 from the watch request, whose `Area` is geometry and id.
-On the map (`areaSymbology`, drawn by `OpenSkyLayer`) a plain area is dashed
+On the map (`areaSymbology`, drawn by `openSkyLayers` in `lib/map-gl/layers/opensky.ts`, on the ground) a plain area is dashed
 and faint; a pinned one is solid, heavier, a little more filled, with a 📌 on
 its north-west corner and a tooltip saying what the pin does -- following from
 it costs credits for longer, so it has to be told apart without hovering.
@@ -5974,9 +5981,8 @@ flight it belongs to: a flight history its recorded track, a backfill the
 receiver's aircraft (OpenSky's when the receiver has none), a live trail its
 `osky:` aircraft. The selected one is drawn thicker. Every selecting line
 and dot on the map -- these and the receiver's own History, DB History,
-imported and live lines -- goes through `selectingPath` (`src/lib/selectable-path.ts`),
-which sets `bubblingMouseEvents: false`: a Leaflet path passes its click on to
-the map, whose handler deselects in the same click. Backfills and flight histories
+imported and live lines -- is picked by deck.gl and resolved by `trackKeyOfPick`
+(`src/lib/map-gl/pointer.ts`), so one click selects; only a click on nothing deselects. Backfills and flight histories
 each get a **violet eye** on the row that owns them -- a flight history on its
 recorded row, a backfill on both the live and the `osky:` row of its aircraft,
 one switch -- and a Hide/Show in the details panel. Hiding keeps what was
@@ -6166,15 +6172,16 @@ files. The client-side design was chosen for simplicity; its accepted costs:
 | Module | Role |
 |--------|------|
 | `geometry.ts` | Pure Web Mercator maths: `tileBounds`, `tileIntersectsCircle`, `tilesInRadius` (a generator), `estimateTiles` |
-| `keys.ts` | `tileKey` = `provider/z/x/y[@2x]` (never the URL — it carries the CARTO key); `fillTileUrl` fills a Leaflet template |
+| `keys.ts` | `tileKey` = `provider/z/x/y[@2x]` (never the URL — it carries the CARTO key); `fillTileUrl` fills a `{s}`/`{z}`/`{x}`/`{y}`/`{r}` URL template |
 | `store.ts` | `TileStore` over IndexedDB: `get` (read-only; LRU bump batched), `flushAccess`, `put`, `pinIfCached`, `stats`, `evictTo`, `pruneOutside`, `coverage`, `clear` |
 | `validate.ts` | `checkTile`: image content type, and not a known provider placeholder |
 | `health.ts` | Window-wide log of failed tile writes, read by Settings |
 | `overzoom.ts` | Offline fallback: crop and scale the nearest cached ancestor |
 | `coverage.ts` | `formatCoverage` — "z0–8 complete · z9 63%" |
 | `settings.ts` | `TileCacheSettings` (`enabled`, `radiusNm`, `maxSizeMb`, `prefetchMaxZoom`), validation, tolerant normalisation |
-| `loadTile.ts` | Read-through load of one tile — the testable core of the layer |
-| `CachedTileLayer.ts` | `L.TileLayer.extend` overriding `createTile` only |
+| `loadTile.ts` | Read-through load of one tile — the testable core of the protocol |
+| `protocol.ts` | The MapLibre side: `cached://<provider>/{z}/{x}/{y}` tile URLs (`cachedTileUrl`) and their handler (`createCachedTileHandler`), registered once per window (`registerCachedProtocol`) |
+| `context.ts` | `CacheContext`: store, enabled, footprint and write callbacks, read per tile |
 | `prefetch.ts` | "Download area" — `prefetchArea`, `PrefetchRefusedError` |
 | `prefetchJob.ts` | The window's single download run, outside React (`useSyncExternalStore`) |
 | `shared.ts` | `sharedTileStore()` — the window's store, opened once, named per stack |
@@ -6205,10 +6212,13 @@ stays exact). A flush never recreates a tile evicted meanwhile.
 
 ### Read-through
 
-`CachedBasemap` (in `MapInner`) builds one `CachedTileLayer` per tile source.
-For each tile:
+The base map source's tiles are `cached://<provider>/{z}/{x}/{y}` URLs
+(`buildStyle`), served by the handler `MapGlInner` registers with MapLibre's
+`addProtocol`. The URL carries the provider, never the real URL (the CARTO one
+holds the key); the handler fills the real URL per tile from the current config.
+For each tile it returns an `ArrayBuffer`:
 
-1. Hit → serve the stored Blob as a `blob:` URL (revoked on load). If it was
+1. Hit → serve the stored tile. If it was
    stored more than **30 days** ago and the webview is online, refetch it in the
    background and replace it (stale-while-revalidate). A tile is **never
    deleted for its age**: offline, an old tile beats none.
@@ -6218,8 +6228,8 @@ For each tile:
 3. Fetch failure → the **nearest cached ancestor** (up to 5 levels up, same
    pixel density) is cropped and scaled up on a canvas. Offline, zooming past
    the downloaded levels shows a blurry map rather than a blank one.
-4. No ancestor either → set `img.src` to the plain URL (the webview's HTTP cache
-   may still have it), then Leaflet's normal error handling.
+4. No ancestor either → a plain `fetch` of the URL (the webview's HTTP cache may
+   still have it); if that fails too, MapLibre leaves the tile empty.
 
 Cache failures never blank the map: a failed read is a miss, a failed write
 still returns the tile — but is **recorded** (`health.ts`) and shown in
@@ -6239,12 +6249,14 @@ bad tile stored once is what the map shows:
   It is recognised by size (2513 bytes) and SHA-256 instead; only same-size
   responses are hashed. Shown, never stored; a download stops at the first one.
 
-The layer reads `{store, enabled, footprint}` through a **ref on every tile**,
-so changing settings never rebuilds the layer — a rebuild reloads every visible
-tile. The URL is filled with `fillTileUrl`, the same function prefetch uses,
-rather than Leaflet's `getTileUrl` (which reads `z` from layer state): the two
-must agree on the URL a key stands for. Retina follows Leaflet's own rule
-(`{r}` → `@2x` when `devicePixelRatio > 1`), and `@2x` is part of the key.
+The handler reads `{store, enabled, footprint}` (`CacheContext`) and the tile
+config **on every tile**, so changing settings never rebuilds the style source —
+a rebuild reloads every visible tile. `addProtocol` is global to MapLibre, so a
+forwarder is registered once and kept on `globalThis` (a module variable would be
+reset by Fast Refresh and register twice); later maps only swap its target. The
+URL is filled with `fillTileUrl`, the same function prefetch uses: the two must
+agree on the URL a key stands for. Retina: `{r}` → `@2x` when
+`devicePixelRatio > 1` (`isRetina`), and `@2x` is part of the key.
 
 The footprint centre is the `tileCacheOrigin` prop, fed the receiver location
 **ungated** by "Show receiver" — the same reason `rangeLineOrigin` exists:
@@ -6348,8 +6360,9 @@ dark theme in the field.
 
 ## Map Layers (overview)
 
-Phase 0 of `docs/MAP_ENGINES.md` added data layers to the Leaflet map without
-changing engine. Each one has its own section below. This section shows them
+Phase 0 of `docs/MAP_ENGINES.md` added these data layers to the Leaflet map
+without changing engine; phase 2 ported them to MapLibre + deck.gl (see
+MapGlInner). Each one has its own section below. This section shows them
 together.
 
 **Diagram:** [`docs/map-layers-external-endpoints.svg`](../../../docs/map-layers-external-endpoints.svg)
@@ -6370,26 +6383,27 @@ section (`Filters.tsx`, `Section nested`):
 | Sea | seamarks (+ *Describe on hover*), depth colours, depth contours, two opacities | `adsb-show-seamarks`, `adsb-seamark-*`, `adsb-show-depth-*`, `adsb-depth-opacity` |
 | Relief | layer, opacity | `adsb-show-relief`, `adsb-relief-opacity` |
 
-Every layer is off by default. The Map Layers parent is shown only when at
-least one layer is wired. OpenSky is not one of them: it has its own top-level
+Every layer is off by default. The Map Layers parent is always shown: its last
+nested section, **3D view**, holds the altitude exaggeration. OpenSky is not one of them: it has its own top-level
 **OpenSky Gap Filler** section just above (see OpenSky Gap Filling → Display).
 
-### Drawing order (Leaflet panes)
+### Drawing order
 
-| z | Pane | Content | Interactive |
-|---|---|---|---|
-| 200 | `tilePane` | base map (tile cache) | — |
-| 250 | `relief` | hillshade, `mix-blend-mode: multiply` | no |
-| 320 | `sea-depth` | EMODnet depth colours and contours | no |
-| 340 | `radar` | rain radar, one overlay per frame | no |
-| 345 | `seamarks` | OpenSeaMap tiles; tooltip by nearest pick | no |
-| 350 | `airspaces` | airspace polygons (canvas); hover box by pick | no |
-| 360 | `metars` | METAR dots (canvas); hover box by pick | no |
-| 400+ | Leaflet defaults | tracks, labels, density, weather, events | yes |
+The ground is the MapLibre style (`buildStyle`), bottom to top:
 
-No data layer takes clicks. Hover information comes from the layer's own pick
-(nearest point, or point in polygon), once per animation frame. Traffic stays
-clickable underneath.
+| Style layer | Content | Interactive |
+|---|---|---|
+| base map | tile cache (`cached://`) | — |
+| relief | `hillshade` from Terrarium elevation, shadows only, at the relief opacity | no |
+| sea depth | EMODnet depth colours and contours (WMS) | no |
+| radar | rain radar, one image source per frame; a frame change only changes opacities | no |
+| seamarks | OpenSeaMap tiles; tooltip by nearest pick | no |
+
+Above it, deck.gl, in the order listed in MapGlInner → *Draw order*: airspaces,
+METARs and density on the ground, then particles, tracks, dots, OpenSky, barbs,
+range lines, aircraft and labels. Airspaces and METARs are not picked: their
+hover box comes from the layer's own pick (point in polygon, nearest point), once
+per animation frame. Traffic stays clickable above them.
 
 ### External endpoints
 
@@ -6403,7 +6417,7 @@ clickable underneath.
 | Seamark text | `overpass-api.de`, then `overpass.private.coffee` | Rust | — | disk, 7 days per 2° cell |
 | Depth colours, contours | `ows.emodnet-bathymetry.eu/wms` | webview | — | HTTP cache (100 days) |
 | Depth at a point | `rest.emodnet-bathymetry.eu/depth_sample` | Rust | — | none |
-| Relief | `server.arcgisonline.com/…/Elevation/World_Hillshade` | webview | — | HTTP cache |
+| Relief | `s3.amazonaws.com/elevation-tiles-prod/terrarium` (shaded by MapLibre's `hillshade`) | webview | — | HTTP cache |
 | Ground height | `s3.amazonaws.com/elevation-tiles-prod/terrarium` | Rust | — | disk, for good |
 | Weather (winds, pressure) | `api.open-meteo.com/v1/forecast` | weather service, via MQTT | — | retained MQTT message |
 | Flight info (route, airline, airframe) | `api.adsbdb.com/v0/aircraft/{hex}`, `/v0/callsign/{cs}` | Rust (`adsb-data-server`, `web-lookup`) | — | DuckDB `aircraft_info` 30 d, `flight_routes` 1 d, "unknown" 1 d |
@@ -6439,7 +6453,7 @@ engine change). Plan: `docs/plans/2026-11-19-openaip-airspaces.md`.
 | `src/lib/airspace.ts` | Pure: `normalizeAirspace`, `formatLimit`, `prepareAirspaces` (type filter and receiver radius), `airspacesAt`, `airspaceStyle`, `airspaceStatus` |
 | `hooks/useAirspaces.ts` | Loads the first time the layer is switched on (once, even under StrictMode), then keeps the data for the session |
 | `AirspaceControls` / `AirspaceInfo` | Filters section (count, AIRAC cycle, expired alert, errors, Retry, credit) and the hover box |
-| `MapInner.tsx` | `AirspaceLayer` (polygons) and `AirspaceHover` (cursor → `airspacesAt`, once per frame) |
+| `lib/map-gl/layers/airspaces.ts`, `MapGlInner.tsx` | `airspaceData` / `airspaceLayer` (polygons on the ground, largest first) and the hover (cursor → `airspacesAt`, once per frame) |
 
 The key is read by Rust, so it never reaches the JS bundle and needs no CSP
 host. The raw OpenAIP `items` are cached untouched, so a change in how they
@@ -6464,11 +6478,10 @@ in the panel, not a footnote: outdated airspace is a safety issue.
 
 ### Why non-interactive polygons and a hover box
 
-Airspaces are large and stacked: a CTR inside a TMA, inside a CTA. As
-interactive Leaflet paths they would take hover from the density hexes and
-clicks from the map, and Leaflet only reports the top path. So the polygons go
-on their own canvas pane (z 350: above the tiles, below the overlay pane), with
-`pointer-events: none`. On mousemove, `airspacesAt` runs a point-in-polygon
+Airspaces are large and stacked: a CTR inside a TMA, inside a CTA. Picked like
+other layers they would take hover from the density hexes and clicks from the
+map, and a pick only reports the top object. So the polygon layer is not
+pickable (on Leaflet: a canvas pane with `pointer-events: none`). On mousemove, `airspacesAt` runs a point-in-polygon
 test (bbox first) and lists **every** airspace at the cursor, lowest first. The
 largest polygons are drawn first, so a CTR stays visible over its TMA.
 
@@ -6721,7 +6734,7 @@ current image, so the hour is collected by the app:
   Dragging or scrolling pauses on the chosen frame (`useFrameAnimation.seek`);
   play resumes from it. The wheel steps one frame per 40 px, down or right
   later, up or left earlier, stopping at the ends. The bar sits beside the
-  Leaflet container, not inside it, so its wheel and drag never reach the map.
+  map container, not inside it, so its wheel and drag never reach the map.
 - **Cost in a dev build:** the first request for 12 frames decodes and
   renders them all (~0.8 s each, 4 at a time). A release build takes ~75 ms
   each.
@@ -6787,8 +6800,8 @@ The tiles are images only. The text is in the OpenStreetMap tags behind them
   changes. The request box is derived from the key (`cellsBounds`, inset from
   the edges), so the hook depends on the key alone. A late answer for cells the
   view has left is dropped.
-- **Tooltip**: `SeamarkHover` picks the nearest seamark within 12 px once per
-  frame and shows a standalone Leaflet tooltip. `describeSeamark` writes a
+- **Tooltip**: the map picks the nearest seamark within 12 px once per frame
+  (`nearestSeamark`, with MapLibre's `project`) and shows it in `MapTooltip`. `describeSeamark` writes a
   title (the name, else the kind) and up to four lines, e.g. *Lateral buoy ·
   starboard · green, conical*, *Light Fl(3) G 12s 5M* (chart abbreviation;
   sector lights give the first and a count), *Topmark cone, point up, green*.
@@ -6808,23 +6821,18 @@ Filters → Map Layers → Relief, off by default (`adsb-show-relief`, `adsb-rel
 60 %). The last phase-0 layer in `docs/MAP_ENGINES.md`. Plan:
 `docs/plans/2026-11-19-relief.md`.
 
-- **Source:** Esri World Hillshade, keyless JPEG tiles from
-  `server.arcgisonline.com`, the dark base map's host (already in the CSP,
-  same terms of use). Real detail down to z16 (`maxNativeZoom`).
-- **Blend:** the tiles are opaque grey-on-white, so the `relief` pane (z 250,
-  right above the tile pane at 200) has `mix-blend-mode: multiply`. White
-  leaves the map unchanged and only slopes darken it. The map pane has a
-  transform and therefore forms an isolated group: the blend reaches the base
-  tiles and nothing else, since every data pane is above the relief.
-- **One mode for both themes**, chosen from Python composites on the real base
-  tiles. Multiply is clear on OSM and readable on Esri Dark Gray, where the map
-  stays dark and labels survive. Soft-light brightened the whole dark map;
-  the dark hillshade with overlay, screen or soft-light either darkened
-  everything or washed it grey. No night factor.
-- Not in the tile cache: images only, HTTP cache.
+- **Source:** AWS Terrain Tiles (Terrarium-encoded elevation PNGs, keyless,
+  `s3.amazonaws.com/elevation-tiles-prod/terrarium`, to z15), shaded by MapLibre's
+  own `hillshade` layer (`buildStyle`). The Rust ground-height lookup reads the same
+  tiles.
+- **Shadows only**, at the relief opacity: flat ground and lit slopes leave the
+  map unchanged, as the Leaflet map's `mix-blend-mode: multiply` over Esri World
+  Hillshade did. MapLibre cannot multiply a raster over the base map, so it
+  shades the elevation itself; the same source will feed 3D terrain in phase 3.
+- Not in the tile cache: HTTP cache only. Caching it would need a `terrarium`
+  tile provider.
 
-**Not yet:** a self-served hillshade from a DEM (phase 4); 3D terrain
-(phase 3, MapLibre).
+**Not yet:** offline relief (phase 4); 3D terrain (phase 3).
 
 ## What's here? and height above ground
 
@@ -6953,8 +6961,8 @@ Routes start at hexdb because its routes are richer. They list every stop
 
 Once "Show Flight Infos" has loaded a route for the selected aircraft, the map
 draws it as a dashed amber great-circle line through origin → stops →
-destination. Each airport gets a marker with a tooltip (`FlightPathLayer` in
-`MapInner`). The path is derived in `page.tsx` from `useFlightInfo`, so it
+destination. Each airport gets a marker with a tooltip (`flightPathLayers`,
+`src/lib/map-gl/layers/flight-path.ts`). The path is derived in `page.tsx` from `useFlightInfo`, so it
 disappears when the selection changes, because the hook resets.
 
 - **Geometry is pure** (`flightPath` in `lib/flight-info.ts`, tested). It

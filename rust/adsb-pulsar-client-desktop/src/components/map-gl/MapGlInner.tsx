@@ -1,0 +1,664 @@
+"use client";
+/**
+ * The map on MapLibre GL + deck.gl, interleaved (MAP_ENGINES.md, phase 2).
+ *
+ * Thin glue. The ground is one declarative MapLibre style (`buildStyle`),
+ * applied with `setStyle(…, { diff: true })`; app data is one declarative list
+ * of deck.gl layers drawn inside MapLibre's render pass, so both share a depth
+ * buffer. Everything the map decides lives in pure, tested modules under
+ * `lib/map-gl/`. It replaced the Leaflet map in phase 2
+ * (docs/plans/2026-12-07-map-engine-phase2.md); "as on Leaflet" below marks
+ * behaviour kept from it on purpose.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { addProtocol, Map as MlMap, NavigationControl, AttributionControl } from "maplibre-gl";
+import "maplibre-gl/dist/maplibre-gl.css";
+import { MapboxOverlay } from "@deck.gl/mapbox";
+import type { Layer } from "@deck.gl/core";
+import { DotLayerBuilder, dotSets } from "@/lib/deck-dot-layers";
+import { aircraftTooltipHtml, dotTooltipHtml, trackTooltipHtml } from "@/lib/dot-tooltip";
+import { trackPathLayer, trackPaths, type TrackPath } from "@/lib/map-gl/layers/tracks";
+import { aircraftData, aircraftLayers, drawAircraftAtlas, type AircraftDatum } from "@/lib/map-gl/layers/aircraft";
+import { isClick, isSecondaryPress, tooltipOfPick, trackKeyOfPick } from "@/lib/map-gl/pointer";
+import { drawReceiverAtlas, receiverData, receiverLayer } from "@/lib/map-gl/layers/receivers";
+import { rangeLineData, rangeLineLayers } from "@/lib/map-gl/layers/range-lines";
+import { flightPathLayers } from "@/lib/map-gl/layers/flight-path";
+import { simRouteLayer, simRoutePaths } from "@/lib/map-gl/layers/sim-routes";
+import { densityAltitudeRange, densityCells, densityLayer, densityResolution } from "@/lib/map-gl/layers/density";
+import { computeH3Density } from "@/lib/h3-density";
+import { airspaceData, airspaceLayer } from "@/lib/map-gl/layers/airspaces";
+import { metarData, metarLayer } from "@/lib/map-gl/layers/metars";
+import { eventLayers } from "@/lib/map-gl/layers/events";
+import { drawBadgeAtlas, openSkyLayers } from "@/lib/map-gl/layers/opensky";
+import { MapPicker, pickerLayer, type Ring } from "@/lib/map-gl/picker";
+import { levelAltitudeM, screenSpawner, windBarbData, windBarbLayer, windParticleLayer, WindTrails } from "@/lib/map-gl/layers/weather";
+import { unprojector } from "@/lib/map-gl/viewport";
+import {
+  createParticles,
+  createWindField,
+  degreesPerPixel,
+  fieldBounds,
+  intersectBounds,
+  particleCount,
+  stepParticles,
+  type GeoBounds,
+  type Particles,
+  type Spawn,
+} from "@/lib/wind-particles";
+import { rejectedLayers } from "@/lib/map-gl/layers/rejected";
+import type { EventOfInterest, RejectedPosition } from "@/lib/types";
+import { AIRSPACE_ATTRIBUTION, airspacesAt, DEFAULT_AIRSPACE_OPACITY, type Airspace } from "@/lib/airspace";
+import { DEFAULT_METAR_OPACITY, METAR_ATTRIBUTION, nearestMetar, type Metar } from "@/lib/metar";
+import { MetarInfo } from "../MetarInfo";
+import { AirspaceInfo } from "../AirspaceInfo";
+import { drawLabelAtlas, LabelLayouter, labelLayers } from "@/lib/map-gl/layers/labels";
+import type { Camera } from "@/lib/map-gl/viewport";
+import { altitudeFactor, altitudeMatrix } from "@/lib/map-gl/altitude";
+import { useAltitudeExaggeration } from "@/hooks/useAltitudeExaggeration";
+import type { MapProps } from "../Map";
+import { CARTO_API_KEY, tileConfig } from "@/lib/basemap";
+import { DEFAULT_CENTER, DEFAULT_ZOOM } from "@/lib/map-defaults";
+import { exposeTransform } from "@/lib/map-gl/maplibre-compat";
+import { buildStyle } from "@/lib/map-gl/style";
+import { fromAppZoom, toAppZoom } from "@/lib/map-gl/zoom";
+import { nearestSeamark, seamarkCellsKey, seamarkTooltipHtml, type Seamark } from "@/lib/seamark";
+import { DEFAULT_RADAR_OPACITY } from "@/lib/radar";
+import type { SeaSettings } from "@/lib/sea";
+import { softwareRendererWarning, webglRenderer } from "@/lib/map-gl/gpu";
+import { configureMaplibreWorker } from "@/lib/map-gl/worker";
+import { createCachedTileHandler, registerCachedProtocol } from "@/lib/tile-cache/protocol";
+import { isRetina } from "@/lib/tile-cache/retina";
+import { useTileCacheContext } from "@/hooks/useTileCacheContext";
+import { MapTileToggle } from "../MapTileToggle";
+import { CenterOnAntennaButton } from "../CenterOnAntennaButton";
+import { RangeLineButton } from "../RangeLineButton";
+import { FlightPathButton } from "../FlightPathButton";
+import { AltitudeLegend } from "../AltitudeLegend";
+import { WindSpeedLegend } from "../WindSpeedLegend";
+import { MapTooltip } from "./MapTooltip";
+
+/** Low "approach" views; MapLibre's default 60 silently clamps camera placement (phase 1). */
+const MAX_PITCH = 85;
+
+/** Pick tolerance around the pointer, as on the Leaflet map. */
+const PICK_RADIUS_PX = 3;
+
+/** How close the cursor must be to a seamark to describe it (as on Leaflet). */
+const SEAMARK_PICK_PX = 12;
+const NO_SEAMARKS: Seamark[] = [];
+const NO_OTHER_RECEIVERS: { id: string; lat: number; lng: number }[] = [];
+const NO_AIRSPACES: Airspace[] = [];
+const NO_METARS: Metar[] = [];
+const NO_EVENTS: EventOfInterest[] = [];
+/** Screen speed of a particle, px/s per knot, as on Leaflet. */
+const PARTICLE_PX_PER_KT_S = 0.6;
+const NO_REJECTED: RejectedPosition[] = [];
+/** How close the cursor must be to a station dot to describe it (as on Leaflet). */
+const METAR_PICK_PX = 10;
+const sameStack = (a: Airspace[], b: Airspace[]) => a.length === b.length && a.every((x, i) => x.id === b[i].id);
+const NO_RELIEF = { show: false, opacity: 0 };
+const NO_SEA: SeaSettings = { seamarks: false, seamarkOpacity: 0, depthColours: false, depthContours: false, depthOpacity: 0 };
+
+/** Every base map the cache can be asked for, so a tile request needs no React state. */
+const BASEMAPS = [tileConfig("light"), tileConfig("dark", CARTO_API_KEY)];
+
+export function MapGlInner(props: MapProps) {
+  const {
+    mapTheme,
+    onToggleTheme,
+    airspaces = NO_AIRSPACES,
+    airspaceOpacity = DEFAULT_AIRSPACE_OPACITY,
+    airspaceHoverInfo = true,
+    metars = NO_METARS,
+    metarOpacity = DEFAULT_METAR_OPACITY,
+    metarHoverInfo = true,
+    metarNowMs = 0,
+    relief = NO_RELIEF,
+    sea = NO_SEA,
+    seamarkItems = NO_SEAMARKS,
+    onSeamarkCells,
+    radar = null,
+    radarOpacity = DEFAULT_RADAR_OPACITY,
+    tracks,
+    historyTracks,
+    dbHistoryTracks = [],
+    importedTracks = [],
+    trajectoryStyle,
+    showPositions = true,
+    showLabels = false,
+    historyColorMode,
+    liveColorMode,
+    selectedHexIdents,
+    tileCacheOrigin,
+    receiverLocation,
+    otherReceivers = NO_OTHER_RECEIVERS,
+    simulatedRoutes,
+    showDensity,
+    densityMetric,
+    densityTracks,
+    densityAltitudeMin,
+    densityAltitudeMax,
+    densityTooltipMode,
+    eventsOfInterest = NO_EVENTS,
+    rejectedPositions = NO_REJECTED,
+    openSky = null,
+    openSkyNowMs = 0,
+    mapPickingMode = null,
+    onMapPickComplete,
+    onMapPickCancel,
+    onSelectTrack,
+    onContextMenu,
+    onTrackContextMenu,
+    onFlyToReady,
+    rangeLineOrigin,
+    rangeLineTargets = [],
+    showRangeLines = false,
+    onToggleRangeLines,
+    flightPath = null,
+    flightPathShown = true,
+    onToggleFlightPath,
+    weather = null,
+    weatherLevel = 250,
+    weatherBarbs = true,
+    weatherParticles = false,
+  } = props;
+
+  const container = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<MlMap | null>(null);
+  const overlayRef = useRef<MapboxOverlay | null>(null);
+  const [ready, setReady] = useState(false);
+  const [gpuWarning, setGpuWarning] = useState<string | null>(null);
+  const cacheContext = useTileCacheContext(tileCacheOrigin);
+
+  // Keyed on values, not on the settings objects, which the page may rebuild
+  // every render: an unchanged ground is then not even diffed.
+  const { show: reliefShow, opacity: reliefOpacity } = relief;
+  const { seamarks, seamarkOpacity, depthColours, depthContours, depthOpacity } = sea;
+  const hasAirspaces = airspaces.length > 0;
+  const hasMetars = metars.length > 0;
+  const weatherCredit = weather && (weatherBarbs || weatherParticles) ? weather.attribution : null;
+  const style = useMemo(
+    () =>
+      buildStyle({
+        attributions: [
+          ...(hasAirspaces ? [AIRSPACE_ATTRIBUTION] : []),
+          ...(hasMetars ? [METAR_ATTRIBUTION] : []),
+          ...(weatherCredit ? [weatherCredit] : []),
+        ],
+        basemap: tileConfig(mapTheme, CARTO_API_KEY),
+        theme: mapTheme,
+        relief: { show: reliefShow, opacity: reliefOpacity },
+        sea: { seamarks, seamarkOpacity, depthColours, depthContours, depthOpacity },
+        radar,
+        radarOpacity,
+      }),
+    [mapTheme, reliefShow, reliefOpacity, seamarks, seamarkOpacity, depthColours, depthContours, depthOpacity, radar, radarOpacity, hasAirspaces, hasMetars, weatherCredit],
+  );
+  // Altitude grows with the pitch: none on a flat map, exaggerated height when
+  // tilted (Map Layers → 3D view), one factor for every layer.
+  const [pitch, setPitch] = useState(0);
+  const [bearing, setBearing] = useState(0);
+  const [exaggeration] = useAltitudeExaggeration();
+  const modelMatrix = altitudeMatrix(altitudeFactor(pitch, exaggeration));
+  const tilted = pitch > 0;
+
+  // App data, drawn by deck.gl, bottom to top. Ported layer by layer.
+  // One builder for the map's life: it holds the chunk caches. Its build is
+  // idempotent, so a double render (StrictMode) only finds its own cache.
+  // Billboarded: on a tilted map a dot stays a disc, not an ellipse on the ground.
+  const [dots] = useState(() => new DotLayerBuilder({ withAltitude: true, billboard: true }));
+  const dotSetList = useMemo(
+    () => dotSets({ trajectoryStyle, historyTracks, dbHistoryTracks, importedTracks, tracks, showPositions, historyColorMode, liveColorMode }),
+    [trajectoryStyle, historyTracks, dbHistoryTracks, importedTracks, tracks, showPositions, historyColorMode, liveColorMode],
+  );
+  // Lines: packed per kind, each only when its inputs change (the live one
+  // every flush, the 24 h history rarely).
+  const lines = trajectoryStyle === "line";
+  const historyPaths = useMemo(() => (lines ? trackPaths("history", historyTracks, selectedHexIdents, mapTheme) : []), [lines, historyTracks, selectedHexIdents, mapTheme]);
+  const dbHistoryPaths = useMemo(() => (lines ? trackPaths("dbHistory", dbHistoryTracks, selectedHexIdents, mapTheme) : []), [lines, dbHistoryTracks, selectedHexIdents, mapTheme]);
+  const importedPaths = useMemo(() => (lines ? trackPaths("imported", importedTracks, selectedHexIdents, mapTheme) : []), [lines, importedTracks, selectedHexIdents, mapTheme]);
+  const livePaths = useMemo(() => (lines && showPositions ? trackPaths("live", tracks, selectedHexIdents, mapTheme) : []), [lines, showPositions, tracks, selectedHexIdents, mapTheme]);
+  const aircraft = useMemo(() => aircraftData(tracks, selectedHexIdents, mapTheme), [tracks, selectedHexIdents, mapTheme]);
+  // The aircraft icons' atlas, drawn once (this component never renders on the server).
+  const [atlas] = useState(drawAircraftAtlas);
+
+  // Labels: laid out in pixels against a camera snapshot taken when a move
+  // ends; during a move they hang from their aircraft by pixel offsets.
+  const [camera, setCamera] = useState<Camera | null>(null);
+  const [layouter] = useState(() => new LabelLayouter());
+  const [labelAtlas] = useState(drawLabelAtlas);
+  const labels = useMemo(
+    () => (showLabels && camera ? layouter.layout(tracks, selectedHexIdents, camera, altitudeFactor(camera.pitch, exaggeration), mapTheme) : []),
+    [showLabels, camera, layouter, tracks, selectedHexIdents, exaggeration, mapTheme],
+  );
+
+  // Overlays: few objects each, rebuilt only when their own inputs change.
+  const [receiverAtlas] = useState(drawReceiverAtlas);
+  const [badgeAtlas] = useState(drawBadgeAtlas);
+  const receivers = useMemo(() => receiverData(receiverLocation, otherReceivers), [receiverLocation, otherReceivers]);
+  const simRoutes = useMemo(() => (simulatedRoutes ? simRoutePaths(simulatedRoutes) : []), [simulatedRoutes]);
+  const rangeLines = useMemo(
+    () => (showRangeLines && rangeLineOrigin ? rangeLineData(rangeLineOrigin, rangeLineTargets) : []),
+    [showRangeLines, rangeLineOrigin, rangeLineTargets],
+  );
+  const flightPathOverlay = useMemo(() => (flightPath && flightPathShown ? flightPathLayers(flightPath) : []), [flightPath, flightPathShown]);
+
+  // Density: its resolution follows the zoom when a move ends, as on Leaflet.
+  const densityRes = densityResolution(camera?.zoom ?? fromAppZoom(DEFAULT_ZOOM));
+  const density = useMemo(() => {
+    if (!showDensity) return [];
+    const fc = computeH3Density(densityTracks, densityMetric, densityRes, densityAltitudeRange(densityAltitudeMin, densityAltitudeMax));
+    return densityCells(fc, densityMetric, mapTheme, densityTooltipMode, receiverLocation);
+  }, [showDensity, densityTracks, densityMetric, densityRes, densityAltitudeMin, densityAltitudeMax, mapTheme, densityTooltipMode, receiverLocation]);
+
+  const events = useMemo(() => eventLayers(eventsOfInterest), [eventsOfInterest]);
+  const rejected = useMemo(
+    () => (rejectedPositions.length > 0 ? rejectedLayers(rejectedPositions, densityRes, { modelMatrix }) : []),
+    [rejectedPositions, densityRes, modelMatrix],
+  );
+  const airspaceShapes = useMemo(() => airspaceData(airspaces, airspaceOpacity, mapTheme), [airspaces, airspaceOpacity, mapTheme]);
+  const metarDots = useMemo(() => metarData(metars, metarOpacity, mapTheme, metarNowMs), [metars, metarOpacity, mapTheme, metarNowMs]);
+
+  // The map picker (agent and OpenSky "pick on the map"). One per picking
+  // session; the listeners read it through a ref.
+  // The band is tagged with its session, so a new session never shows an old one.
+  const picker = useMemo(() => (mapPickingMode ? new MapPicker(mapPickingMode) : null), [mapPickingMode]);
+  const pickerRef = useRef<MapPicker | null>(null);
+  const [bandOf, setBandOf] = useState<{ picker: MapPicker; ring: Ring | null } | null>(null);
+  const band = bandOf && bandOf.picker === picker ? bandOf.ring : null;
+  useEffect(() => {
+    pickerRef.current = picker;
+    const canvas = mapRef.current?.getCanvas();
+    if (canvas) canvas.style.cursor = mapPickingMode ? "crosshair" : "";
+    if (!mapPickingMode) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onMapPickCancel?.();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [picker, mapPickingMode, onMapPickCancel]);
+
+  const barbs = useMemo(
+    () => (weather && weatherBarbs ? windBarbData(weather, weatherLevel, mapTheme) : []),
+    [weather, weatherBarbs, weatherLevel, mapTheme],
+  );
+
+  // Bottom to top, as Leaflet's panes stacked them: lines, dots, aircraft.
+  // `particleSlot`: where the animated wind particles go, above the ground layers.
+  const { layers: deckLayers, particleSlot } = useMemo(() => {
+    const opts = { modelMatrix };
+    const paths: [Parameters<typeof trackPathLayer>[0], TrackPath[]][] = [
+      ["history", historyPaths],
+      ["dbHistory", dbHistoryPaths],
+      ["imported", importedPaths],
+      ["live", livePaths],
+    ];
+    const ground: Layer[] = [
+      ...(airspaceShapes.length > 0 ? [airspaceLayer(airspaceShapes)] : []),
+      ...(metarDots.length > 0 ? [metarLayer(metarDots)] : []),
+      ...(density.length > 0 ? [densityLayer(density)] : []),
+    ];
+    const layers: Layer[] = [
+      ...ground,
+      ...paths.filter(([, p]) => p.length > 0).map(([kind, p]) => trackPathLayer(kind, p, opts)),
+      ...(simRoutes.length > 0 ? [simRouteLayer(simRoutes, opts)] : []),
+      ...flightPathOverlay,
+      ...(receivers.length > 0 ? [receiverLayer(receivers, receiverAtlas)] : []),
+      ...dots.build(dotSetList, selectedHexIdents, mapTheme, { modelMatrix, dropLines: tilted }),
+      ...events,
+      ...rejected,
+      // OpenSky: above the receiver's own dots, under its aircraft.
+      ...(openSky ? openSkyLayers(openSky, selectedHexIdents, mapTheme, openSkyNowMs, { atlas, badgeAtlas, camera: { bearing, pitch }, modelMatrix }) : []),
+      ...(barbs.length > 0 ? [windBarbLayer(barbs, { ...opts, camera: { bearing, pitch } })] : []),
+      ...(rangeLines.length > 0 ? rangeLineLayers(rangeLines, labelAtlas, mapTheme, opts) : []),
+      ...aircraftLayers(aircraft, atlas, { ...opts, camera: { bearing, pitch } }),
+      ...(labels.length > 0 ? labelLayers(labels, labelAtlas, opts) : []),
+    ];
+    if (band) layers.push(pickerLayer(band));
+    return { layers, particleSlot: ground.length };
+  }, [band, openSky, openSkyNowMs, badgeAtlas, barbs, dots, dotSetList, selectedHexIdents, mapTheme, modelMatrix, tilted, historyPaths, dbHistoryPaths, importedPaths, livePaths, aircraft, atlas, bearing, pitch, labels, labelAtlas, simRoutes, flightPathOverlay, receivers, receiverAtlas, rangeLines, density, airspaceShapes, metarDots, events, rejected]);
+
+  // Hover: one deck.gl pick per animation frame, shown in one DOM tooltip.
+  const [hover, setHover] = useState<{ html: string; point: { x: number; y: number }; width: number } | null>(null);
+
+  // Callbacks the map's listeners call, kept current without re-binding them.
+  const handlers = useRef({ onSelectTrack, onContextMenu, onTrackContextMenu, onMapPickComplete });
+  useEffect(() => {
+    handlers.current = { onSelectTrack, onContextMenu, onTrackContextMenu, onMapPickComplete };
+  }, [onSelectTrack, onContextMenu, onTrackContextMenu, onMapPickComplete]);
+  // The hover panels: every airspace above the cursor, and the nearest station.
+  const [airspaceStack, setAirspaceStack] = useState<Airspace[]>(NO_AIRSPACES);
+  const [metarPick, setMetarPick] = useState<Metar | null>(null);
+  const hoverAero = useRef({ airspaces: NO_AIRSPACES, metars: NO_METARS });
+  useEffect(() => {
+    hoverAero.current = { airspaces: airspaceHoverInfo ? airspaces : NO_AIRSPACES, metars: metarHoverInfo ? metars : NO_METARS };
+  }, [airspaceHoverInfo, airspaces, metarHoverInfo, metars]);
+  // Seamarks described on hover: only while their layer is shown.
+  const hoverSeamarks = useRef<Seamark[]>(NO_SEAMARKS);
+  useEffect(() => {
+    hoverSeamarks.current = seamarks ? seamarkItems : NO_SEAMARKS;
+  }, [seamarks, seamarkItems]);
+
+  // The map is created once; everything else is applied to it.
+  const initialStyle = useRef(style);
+  const initialCenter = useRef(receiverLocation ? [receiverLocation.lng, receiverLocation.lat] : [DEFAULT_CENTER[1], DEFAULT_CENTER[0]]);
+  useEffect(() => {
+    if (!container.current) return;
+    configureMaplibreWorker();
+    registerCachedProtocol(
+      { addProtocol },
+      createCachedTileHandler({
+        tile: (provider) => BASEMAPS.find((t) => t.provider === provider),
+        context: cacheContext,
+        retina: isRetina,
+      }),
+    );
+    const map = new MlMap({
+      container: container.current,
+      style: initialStyle.current,
+      center: initialCenter.current as [number, number],
+      zoom: fromAppZoom(DEFAULT_ZOOM),
+      maxPitch: MAX_PITCH,
+      attributionControl: false,
+    });
+    exposeTransform(map);
+    map.addControl(new NavigationControl({ visualizePitch: true }), "top-left");
+    map.addControl(new AttributionControl({ compact: true }), "bottom-right");
+    const overlay = new MapboxOverlay({ interleaved: true, layers: [] });
+
+    map.on("load", () => {
+      map.addControl(overlay);
+      overlayRef.current = overlay;
+      const gl = map.getCanvas().getContext("webgl2");
+      setGpuWarning(gl ? softwareRendererWarning(webglRenderer(gl)) : "Map needs WebGL2, which this system does not provide.");
+      setReady(true);
+    });
+    const snapshot = () => {
+      const c = map.getCenter();
+      const el = map.getContainer();
+      setCamera({
+        width: el.clientWidth,
+        height: el.clientHeight,
+        longitude: c.lng,
+        latitude: c.lat,
+        zoom: map.getZoom(),
+        pitch: map.getPitch(),
+        bearing: map.getBearing(),
+      });
+    };
+    map.on("load", snapshot);
+    map.on("moveend", snapshot);
+    map.on("resize", snapshot);
+    map.on("pitch", () => setPitch(map.getPitch()));
+    map.on("rotate", () => setBearing(map.getBearing()));
+
+    // The topmost thing under a point: deck.gl picks in draw order.
+    const pickAt = (p: { x: number; y: number }) => overlayRef.current?.pickObject({ x: p.x, y: p.y, radius: PICK_RADIUS_PX }) ?? null;
+
+    let frame = 0;
+    let last: { x: number; y: number } | null = null;
+    const hoverPick = () => {
+      frame = 0;
+      if (!last || map.isMoving()) return;
+      // On the ground, so the cursor's ground position is the right question even when tilted.
+      const at = map.unproject([last.x, last.y]);
+      const picking = pickerRef.current;
+      if (picking) setBandOf({ picker: picking, ring: picking.band(at) });
+      const aero = hoverAero.current;
+      const stack = aero.airspaces.length > 0 ? airspacesAt(aero.airspaces, at.lat, at.lng) : NO_AIRSPACES;
+      setAirspaceStack((prev) => (sameStack(prev, stack) ? prev : stack));
+      setMetarPick(aero.metars.length > 0 ? nearestMetar(aero.metars, last, (m) => map.project([m.lng, m.lat]), METAR_PICK_PX) : null);
+      const info = pickAt(last);
+      const layerId = info?.layer?.id;
+      let html: string | null = null;
+      let hit = false;
+      const dot = layerId && info ? dots.pick(layerId, info.index) : null;
+      if (dot) {
+        hit = true;
+        html = dotTooltipHtml(dot.type, dot.dot.track, dot.dot.alt, dot.dot.isLast, dot.dot.time);
+      } else if ((html = tooltipOfPick(info?.object))) {
+        // A datum that carries its own tooltip (OpenSky dots and aircraft, receivers, ...).
+        hit = true;
+      } else if (trackKeyOfPick(layerId, info?.object)) {
+        hit = true;
+        // The receiver's tracks and aircraft; an OpenSky line selects but describes nothing.
+        const o = info!.object as Partial<TrackPath> & Partial<AircraftDatum>;
+        if (o.track) html = o.kind ? trackTooltipHtml(o.kind, o.track) : aircraftTooltipHtml(o.track);
+      } else if (hoverSeamarks.current.length > 0) {
+        // The ground is not picked by deck.gl: seamarks are found by distance.
+        const s = nearestSeamark(hoverSeamarks.current, last, (m) => map.project([m.lon, m.lat]), SEAMARK_PICK_PX);
+        if (s) html = seamarkTooltipHtml(s);
+      }
+      map.getCanvas().style.cursor = picking ? "crosshair" : hit ? "pointer" : "";
+      // At the pointer, where the pick hit: map.project would ignore the
+      // altitude and put the box on the ground under a tilted view.
+      setHover(html ? { html, point: { x: last.x, y: last.y }, width: map.getContainer().clientWidth } : null);
+    };
+    map.on("mousemove", (e) => {
+      last = e.point;
+      if (!frame) frame = requestAnimationFrame(hoverPick);
+    });
+    map.on("mouseout", () => {
+      last = null;
+      setHover(null);
+      setAirspaceStack(NO_AIRSPACES);
+      setMetarPick(null);
+    });
+    map.on("movestart", () => setHover(null));
+
+    // A click selects the track or aircraft under it, or deselects on empty map.
+    // On a Mac, Ctrl + click is the right click: the menu handlers below take it.
+    const mac = /Mac/.test(navigator.platform);
+    map.on("click", (e) => {
+      if (mac && e.originalEvent.ctrlKey) return;
+      // Picking a point or an area: the click is the picker's, never a selection.
+      const picker = pickerRef.current;
+      if (picker) {
+        const result = picker.click(e.lngLat);
+        setBandOf({ picker, ring: null });
+        if (result) handlers.current.onMapPickComplete?.(result);
+        return;
+      }
+      const info = pickAt(e.point);
+      handlers.current.onSelectTrack(trackKeyOfPick(info?.layer?.id, info?.object));
+    });
+
+    // Right button (or Ctrl + click on a Mac): a drag rotates and tilts; only
+    // a press released where it started opens a menu (the track's, or the
+    // map's). The native contextmenu fires on press on macOS, before anyone
+    // knows which it is.
+    let rightDown: { x: number; y: number; button: number } | null = null;
+    const canvasContainer = map.getCanvasContainer();
+    const noNativeMenu = (e: Event) => e.preventDefault();
+    canvasContainer.addEventListener("contextmenu", noNativeMenu);
+    map.on("mousedown", (e) => {
+      const ev = e.originalEvent;
+      rightDown = isSecondaryPress(ev, mac) ? { x: e.point.x, y: e.point.y, button: ev.button } : null;
+    });
+    map.on("mouseup", (e) => {
+      // The button pressed, released: Ctrl may be let go first.
+      if (!rightDown || e.originalEvent.button !== rightDown.button) return;
+      const down = rightDown;
+      rightDown = null;
+      if (!isClick(down, e.point)) return;
+      const info = pickAt(e.point);
+      const key = trackKeyOfPick(info?.layer?.id, info?.object);
+      const h = handlers.current;
+      if (key && h.onTrackContextMenu) h.onTrackContextMenu(key, e.originalEvent.clientX, e.originalEvent.clientY);
+      // No map menu while picking, as on Leaflet.
+      else if (!pickerRef.current) h.onContextMenu?.(e.lngLat.lat, e.lngLat.lng, e.point.x, e.point.y);
+    });
+
+    const observer = new ResizeObserver(() => map.resize());
+    observer.observe(container.current);
+    mapRef.current = map;
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      canvasContainer.removeEventListener("contextmenu", noNativeMenu);
+      observer.disconnect();
+      overlayRef.current = null;
+      mapRef.current = null;
+      map.remove();
+    };
+  }, [cacheContext, dots]);
+
+  // The ground: diffed, so a theme change swaps the base map's tiles only.
+  useEffect(() => {
+    if (ready) mapRef.current?.setStyle(style, { diff: true });
+  }, [ready, style]);
+
+  // App data. The particles are a layer of their own, rebuilt every frame by
+  // the loop below and slotted in here, so neither waits for the other.
+  const layersRef = useRef({ layers: deckLayers, slot: particleSlot });
+  const particleLayerRef = useRef<Layer | null>(null);
+  const pushLayers = useCallback(() => {
+    const { layers, slot } = layersRef.current;
+    const p = particleLayerRef.current;
+    overlayRef.current?.setProps({ layers: p ? [...layers.slice(0, slot), p, ...layers.slice(slot)] : layers });
+  }, []);
+  useEffect(() => {
+    layersRef.current = { layers: deckLayers, slot: particleSlot };
+    if (ready) pushLayers();
+  }, [ready, deckLayers, particleSlot, pushLayers]);
+
+  // Wind particles: a frame loop has no business in React state. Seeded over
+  // the view after each move; trails are in map coordinates, so they move with
+  // the map instead of smearing, and the loop runs on through a pan.
+  const modelMatrixRef = useRef(modelMatrix);
+  const exaggerationRef = useRef(exaggeration);
+  useEffect(() => {
+    modelMatrixRef.current = modelMatrix;
+    exaggerationRef.current = exaggeration;
+  }, [modelMatrix, exaggeration]);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!ready || !map || !weather || !weatherParticles) return;
+    const field = createWindField(weather, weatherLevel);
+    if (!field) return;
+    const gridBounds = fieldBounds(field.grid);
+    const z = levelAltitudeM(weatherLevel);
+    const trails = new WindTrails();
+    let particles: Particles | null = null;
+    let bounds: GeoBounds | null = null;
+    let spawn: Spawn | undefined;
+    let frame = 0;
+    let lastMs = 0;
+
+    // Seeded at random screen pixels on the level's plane, at its drawn
+    // height: evenly dense on screen, near the eye as at the horizon. They
+    // live on the whole grid, so drifting off screen ends only with age.
+    const seedView = () => {
+      const v = map.getBounds();
+      if (!intersectBounds(gridBounds, { south: v.getSouth(), west: v.getWest(), north: v.getNorth(), east: v.getEast() })) {
+        particles = null;
+        return;
+      }
+      bounds = gridBounds;
+      const { clientWidth: width, clientHeight: height } = map.getContainer();
+      const c = map.getCenter();
+      const camera = { width, height, longitude: c.lng, latitude: c.lat, zoom: map.getZoom(), pitch: map.getPitch(), bearing: map.getBearing() };
+      const drawnZ = z * altitudeFactor(camera.pitch, exaggerationRef.current);
+      const unproject = unprojector(camera);
+      spawn = screenSpawner(
+        (x, y) => {
+          const ll = unproject(x, y, drawnZ);
+          return Number.isFinite(ll[0]) && Number.isFinite(ll[1]) ? ll : null;
+        },
+        width,
+        height,
+        gridBounds,
+      );
+      // Sized to the screen, as on Leaflet.
+      particles = createParticles(particleCount(width, height), gridBounds, Math.random, spawn);
+      lastMs = 0;
+    };
+    const tick = (nowMs: number) => {
+      frame = requestAnimationFrame(tick);
+      const p = particles;
+      if (!p || !bounds) {
+        if (particleLayerRef.current) {
+          particleLayerRef.current = null;
+          pushLayers();
+        }
+        return;
+      }
+      const dtS = lastMs ? (nowMs - lastMs) / 1000 : 0;
+      lastMs = nowMs;
+      const degPerPx = degreesPerPixel(toAppZoom(map.getZoom()));
+      stepParticles(p, field, bounds, { dtS, pxPerKtS: PARTICLE_PX_PER_KT_S, degPerPx, spawn });
+      particleLayerRef.current = windParticleLayer(trails.record(p, z, mapTheme), { modelMatrix: modelMatrixRef.current });
+      pushLayers();
+    };
+
+    seedView();
+    map.on("moveend", seedView);
+    frame = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(frame);
+      map.off("moveend", seedView);
+      particleLayerRef.current = null;
+      pushLayers();
+    };
+  }, [ready, weather, weatherLevel, weatherParticles, mapTheme, pushLayers]);
+
+  // The 2° seamark cells under the view, in the app's zoom, after each move.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!ready || !map || !onSeamarkCells) return;
+    const report = () => {
+      const b = map.getBounds();
+      onSeamarkCells(seamarkCellsKey({ south: b.getSouth(), west: b.getWest(), north: b.getNorth(), east: b.getEast() }, toAppZoom(map.getZoom())));
+    };
+    report();
+    map.on("moveend", report);
+    return () => {
+      map.off("moveend", report);
+      onSeamarkCells(null);
+    };
+  }, [ready, onSeamarkCells]);
+
+  // Navigation, for the agent's panMapTo and "Center on antenna". Zoom arrives
+  // in the app's (Leaflet) unit.
+  const flyTo = useCallback((lat: number, lng: number, zoom: number) => {
+    mapRef.current?.flyTo({ center: [lng, lat], zoom: fromAppZoom(zoom) });
+  }, []);
+  useEffect(() => {
+    onFlyToReady?.(flyTo);
+  }, [onFlyToReady, flyTo]);
+  const handleCenterOnAntenna = useCallback(() => {
+    if (receiverLocation) flyTo(receiverLocation.lat, receiverLocation.lng, DEFAULT_ZOOM);
+  }, [receiverLocation, flyTo]);
+
+  return (
+    <div className="h-full w-full relative">
+      <div ref={container} className="h-full w-full" />
+
+      {hover && <MapTooltip html={hover.html} point={hover.point} width={hover.width} />}
+      {gpuWarning && (
+        <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-[1000] rounded bg-amber-900/90 px-3 py-1 text-xs text-amber-100">
+          {gpuWarning}
+        </div>
+      )}
+      <MapTileToggle theme={mapTheme} onToggle={onToggleTheme} />
+      <CenterOnAntennaButton onClick={handleCenterOnAntenna} disabled={!receiverLocation} />
+      {onToggleRangeLines && (
+        <RangeLineButton
+          active={showRangeLines}
+          onToggle={onToggleRangeLines}
+          disabled={!rangeLineOrigin}
+          hasTargets={rangeLineTargets.length > 0}
+        />
+      )}
+      {onToggleFlightPath && (
+        <FlightPathButton active={flightPathShown} onToggle={onToggleFlightPath} hasRoute={flightPath != null} />
+      )}
+      <AltitudeLegend theme={mapTheme} />
+      {/* Hover readouts, stacked bottom-left: the station first, then the airspaces above the point */}
+      <div className="absolute bottom-6 left-2.5 z-[1000] flex flex-col gap-1 pointer-events-none">
+        <MetarInfo metar={metarPick} nowMs={metarNowMs} />
+        <AirspaceInfo stack={airspaceStack} />
+      </div>
+      {weather && weatherParticles && <WindSpeedLegend theme={mapTheme} />}
+    </div>
+  );
+}

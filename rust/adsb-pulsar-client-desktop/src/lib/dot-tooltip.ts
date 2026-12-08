@@ -105,3 +105,32 @@ export function rejectedTooltipHtml(r: RejectedPosition): string {
   }
   return parts.join("");
 }
+
+/**
+ * Tooltip HTML for a track drawn as a line (Leaflet's sticky polyline
+ * tooltips). A live line has none: its aircraft icon carries the tooltip.
+ */
+export function trackTooltipHtml(type: DotSetType, t: AircraftTrack, now: number = Date.now()): string | null {
+  if (type === "live") return null;
+  const parts = [
+    `<div style="font-weight:600;color:#fff">${escapeHtml(t.callsign ?? t.hex_ident)}</div>`,
+    `<div>Hex: ${escapeHtml(t.hex_ident)}</div>`,
+    `<div>Alt: <span style="color:#fff">${formatAlt(t.altitude)}</span></div>`,
+  ];
+  if (type === "history") parts.push(`<div>Last seen: ${timeAgo(t.last_seen, now)}</div>`);
+  if (type === "dbHistory") parts.push(`<div style="color:#22d3ee;margin-top:2px">DB History</div>`);
+  if (type === "imported") parts.push(`<div style="color:#818cf8;margin-top:2px">Imported</div>`);
+  return parts.join("");
+}
+
+/** Tooltip HTML for a live aircraft icon. */
+export function aircraftTooltipHtml(t: AircraftTrack): string {
+  const parts = [
+    `<div style="font-weight:600;color:#22d3ee">${escapeHtml(t.callsign ?? t.hex_ident)}</div>`,
+    `<div>Hex: ${escapeHtml(t.hex_ident)}</div>`,
+  ];
+  if (t.altitude !== null) parts.push(`<div>Alt: <span style="color:#fff">${t.altitude.toLocaleString()} ft</span></div>`);
+  if (t.ground_speed !== null) parts.push(`<div>Spd: <span style="color:#fff">${t.ground_speed.toFixed(0)} kts</span></div>`);
+  if (t.squawk !== null) parts.push(`<div>Sqk: <span style="color:#fff">${escapeHtml(t.squawk)}</span></div>`);
+  return parts.join("");
+}

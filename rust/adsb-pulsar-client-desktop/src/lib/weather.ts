@@ -156,13 +156,16 @@ export function pressureAltitudeToHpa(altitudeFt: number): number {
   return TROPOPAUSE_HPA * Math.exp(-(altitudeFt - TROPOPAUSE_FT) / STRATOSPHERE_SCALE_HEIGHT_FT);
 }
 
+/** Pressure altitude (ft) of a pressure (hPa): the inverse of `pressureAltitudeToHpa`. */
+export function hpaToPressureAltitudeFt(hpa: number): number {
+  return hpa >= TROPOPAUSE_HPA
+    ? (1 - Math.pow(hpa / ISA_SEA_LEVEL_HPA, 1 / ISA_EXPONENT)) / ISA_LAPSE_PER_FT
+    : TROPOPAUSE_FT - STRATOSPHERE_SCALE_HEIGHT_FT * Math.log(hpa / TROPOPAUSE_HPA);
+}
+
 /** Flight level (hundreds of feet, rounded to the nearest 10) for a pressure. */
 export function hpaToFlightLevel(hpa: number): number {
-  const feet =
-    hpa >= TROPOPAUSE_HPA
-      ? (1 - Math.pow(hpa / ISA_SEA_LEVEL_HPA, 1 / ISA_EXPONENT)) / ISA_LAPSE_PER_FT
-      : TROPOPAUSE_FT - STRATOSPHERE_SCALE_HEIGHT_FT * Math.log(hpa / TROPOPAUSE_HPA);
-  return Math.round(feet / 1000) * 10;
+  return Math.round(hpaToPressureAltitudeFt(hpa) / 1000) * 10;
 }
 
 /** The snapshot's pressure levels, highest pressure (lowest altitude) first. */

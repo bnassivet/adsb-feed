@@ -73,6 +73,39 @@ describe("buildDotBuffers", () => {
   });
 });
 
+describe("buildDotBuffers with altitude (the MapLibre engine)", () => {
+  const a = track("A", [[45, -73, 10_000], [45.1, -73.1, null], [45.2, -73.2, 20_000]]);
+  const b = track("B", col([[46, -74, 5_000], [46.1, -74.1, NaN as unknown as null]]));
+
+  it("packs lng, lat and altitude in metres, three floats per point", () => {
+    const buf = buildDotBuffers([a, b], { colorMode: "plot", theme: "dark", alpha: 1, withAltitude: true });
+    expect(buf.size).toBe(3);
+    expect(buf.positions.length).toBe(5 * 3);
+    expect(buf.positions[0]).toBeCloseTo(-73);
+    expect(buf.positions[1]).toBeCloseTo(45);
+    expect(buf.positions[2]).toBeCloseTo(3048);
+    expect(buf.positions[3 * 2 + 2]).toBeCloseTo(6096);
+    expect(buf.positions[3 * 3 + 2]).toBeCloseTo(1524);
+  });
+
+  it("puts an unknown altitude on the ground, tuple and columnar alike", () => {
+    const buf = buildDotBuffers([a, b], { colorMode: "plot", theme: "dark", alpha: 1, withAltitude: true });
+    expect(buf.positions[3 * 1 + 2]).toBe(0);
+    expect(buf.positions[3 * 4 + 2]).toBe(0);
+  });
+
+  it("stays two floats per point without it (the Leaflet engine)", () => {
+    const buf = buildDotBuffers([a], { colorMode: "plot", theme: "dark", alpha: 1 });
+    expect(buf.size).toBe(2);
+    expect(buf.positions.length).toBe(3 * 2);
+  });
+
+  it("still locates a picked dot", () => {
+    const buf = buildDotBuffers([a, b], { colorMode: "plot", theme: "dark", alpha: 1, withAltitude: true });
+    expect(locateDot(buf, 3)).toMatchObject({ lat: 46, lng: -74, alt: 5_000 });
+  });
+});
+
 describe("locateDot", () => {
   it("maps a picked index back to its track, point, altitude and last-point flag", () => {
     const a = track("A", [[45, -73, 10_000], [45.1, -73.1, null], [45.2, -73.2, 20_000]]);

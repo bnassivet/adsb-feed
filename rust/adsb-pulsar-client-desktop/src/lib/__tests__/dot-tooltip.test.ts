@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { dotTooltipHtml, formatAlt, formatPositionTime, openSkyWaypointTooltipHtml, rejectedTooltipHtml, timeAgo } from "../dot-tooltip";
+import { aircraftTooltipHtml, dotTooltipHtml, formatAlt, formatPositionTime, openSkyWaypointTooltipHtml, rejectedTooltipHtml, timeAgo, trackTooltipHtml } from "../dot-tooltip";
 import type { AircraftTrack, RejectedPosition } from "../types";
 
 const t = (extra: Partial<AircraftTrack> = {}) =>
@@ -125,5 +125,35 @@ describe("openSkyWaypointTooltipHtml", () => {
     expect(openSkyWaypointTooltipHtml({ hex: "3C6444", callsign: null }, null, 1)).toContain(">3C6444<");
     expect(openSkyWaypointTooltipHtml({ hex: "3C6444", callsign: null }, null, 1)).toContain("N/A");
     expect(openSkyWaypointTooltipHtml({ hex: "3C6444", callsign: "<b>" }, 1, 1)).toContain("&lt;b&gt;");
+  });
+});
+
+describe("trackTooltipHtml", () => {
+  const t = { hex_ident: "ABC123", callsign: "<b>AFR1</b>", altitude: 12_000, last_seen: 0 } as AircraftTrack;
+  it("names the track, escapes the callsign, and tags DB History and imported", () => {
+    const h = trackTooltipHtml("history", t, 60_000);
+    expect(h).toContain("&lt;b&gt;AFR1");
+    expect(h).toContain("Hex: ABC123");
+    expect(h).toContain("Last seen");
+    expect(trackTooltipHtml("dbHistory", t)).toContain("DB History");
+    expect(trackTooltipHtml("imported", t)).toContain("Imported");
+  });
+  it("has none for a live line: its aircraft carries the tooltip", () => {
+    expect(trackTooltipHtml("live", t)).toBeNull();
+  });
+});
+
+describe("aircraftTooltipHtml", () => {
+  it("shows altitude, speed and squawk when known", () => {
+    const h = aircraftTooltipHtml({ hex_ident: "ABC", callsign: null, altitude: 35_000, ground_speed: 451.6, squawk: "7000" } as AircraftTrack);
+    expect(h).toContain("ABC");
+    expect(h).toContain((35_000).toLocaleString() + " ft");
+    expect(h).toContain("452 kts");
+    expect(h).toContain("Sqk");
+  });
+  it("leaves out what is unknown", () => {
+    const h = aircraftTooltipHtml({ hex_ident: "ABC", callsign: null, altitude: null, ground_speed: null, squawk: null } as AircraftTrack);
+    expect(h).not.toContain("Alt");
+    expect(h).not.toContain("Spd");
   });
 });

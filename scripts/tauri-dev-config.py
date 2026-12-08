@@ -34,12 +34,14 @@ def csp(agent_port: str) -> str:
         "img-src 'self' https://*.tile.openstreetmap.org "
         "https://*.openstreetmap.org https://*.basemaps.cartocdn.com "
         "https://server.arcgisonline.com https://tiles.openseamap.org "
-        "https://ows.emodnet-bathymetry.eu data: blob:; "
+        "https://ows.emodnet-bathymetry.eu https://s3.amazonaws.com data: blob:; "
         "style-src 'self' 'unsafe-inline' https://unpkg.com; "
         "script-src 'self' 'unsafe-inline'; "
         "connect-src 'self' ipc: http://ipc.localhost "
         "https://*.tile.openstreetmap.org "
         "https://*.basemaps.cartocdn.com https://server.arcgisonline.com "
+        "https://tiles.openseamap.org https://ows.emodnet-bathymetry.eu "
+        "https://s3.amazonaws.com data: "
         f"http://localhost:{agent_port} http://127.0.0.1:{agent_port}"
     )
 

@@ -5,8 +5,6 @@ import type { AircraftTrack, DensityMetric, DensityTooltipMode, AltitudeColorMod
 import type { AgentTrajectory } from "@/lib/simulation-data";
 import type { WeatherLevel, WeatherSnapshot } from "@/lib/weather";
 import type { ReceiverPoint } from "@/lib/aircraft-details";
-import type { OtherReceiver } from "./MapInner";
-import type { TrackMenuOpener } from "@/lib/selectable-path";
 import type { Airspace } from "@/lib/airspace";
 import type { Metar } from "@/lib/metar";
 import type { RadarView } from "@/lib/radar";
@@ -14,20 +12,26 @@ import type { SeaSettings } from "@/lib/sea";
 import type { Seamark } from "@/lib/seamark";
 import type { FlightPath } from "@/lib/flight-info";
 
-// Dynamic import to prevent SSR (Leaflet requires window/document)
-const MapInner = dynamic(
-  () => import("./MapInner").then((mod) => mod.MapInner),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="h-full w-full flex items-center justify-center bg-slate-900 text-slate-500">
-        Loading map...
-      </div>
-    ),
-  },
+const loading = () => (
+  <div className="h-full w-full flex items-center justify-center bg-slate-900 text-slate-500">
+    Loading map...
+  </div>
 );
 
-interface Props {
+// The map needs window/document and WebGL, so it stays out of SSR.
+const Inner = dynamic(() => import("./map-gl/MapGlInner").then((mod) => mod.MapGlInner), { ssr: false, loading });
+
+/** A receiver other than this one, drawn as a marker. */
+export interface OtherReceiver {
+  id: string;
+  lat: number;
+  lng: number;
+}
+
+/** Opens the track menu for `key` at a viewport point. */
+export type TrackMenuOpener = (key: string, x: number, y: number) => void;
+
+export interface MapProps {
   /** OpenAIP airspaces to draw; empty or absent while the layer is off. */
   airspaces?: Airspace[];
   /** Airspace slider, 0–1. */
@@ -101,6 +105,6 @@ interface Props {
   rejectedPositions?: RejectedPosition[];
 }
 
-export function Map({ airspaces, airspaceOpacity, airspaceHoverInfo, metars, metarOpacity, metarHoverInfo, metarNowMs, radar, radarOpacity, sea, seamarkItems, onSeamarkCells, relief, tracks, historyTracks, mapTheme, onToggleTheme, trajectoryStyle, showPositions, showLabels, rangeLineOrigin, tileCacheOrigin, rangeLineTargets, showRangeLines, onToggleRangeLines, showDensity, densityMetric, densityTracks, densityAltitudeMin, densityAltitudeMax, densityTooltipMode, liveColorMode, historyColorMode, importedTracks, dbHistoryTracks, selectedHexIdents, onSelectTrack, receiverLocation, otherReceivers, simulatedRoutes, flightPath, flightPathShown, onToggleFlightPath, eventsOfInterest, onContextMenu, mapPickingMode, onMapPickComplete, onMapPickCancel, onFlyToReady, weather, weatherLevel, weatherBarbs, weatherParticles, rejectedPositions, openSky, openSkyNowMs, onTrackContextMenu }: Props) {
-  return <MapInner airspaces={airspaces} airspaceOpacity={airspaceOpacity} airspaceHoverInfo={airspaceHoverInfo} metars={metars} metarOpacity={metarOpacity} metarHoverInfo={metarHoverInfo} metarNowMs={metarNowMs} radar={radar} radarOpacity={radarOpacity} sea={sea} seamarkItems={seamarkItems} onSeamarkCells={onSeamarkCells} relief={relief} tracks={tracks} historyTracks={historyTracks} mapTheme={mapTheme} onToggleTheme={onToggleTheme} trajectoryStyle={trajectoryStyle} showPositions={showPositions} showLabels={showLabels} rangeLineOrigin={rangeLineOrigin} tileCacheOrigin={tileCacheOrigin} rangeLineTargets={rangeLineTargets} showRangeLines={showRangeLines} onToggleRangeLines={onToggleRangeLines} showDensity={showDensity} densityMetric={densityMetric} densityTracks={densityTracks} densityAltitudeMin={densityAltitudeMin} densityAltitudeMax={densityAltitudeMax} densityTooltipMode={densityTooltipMode} liveColorMode={liveColorMode} historyColorMode={historyColorMode} importedTracks={importedTracks} dbHistoryTracks={dbHistoryTracks} selectedHexIdents={selectedHexIdents} onSelectTrack={onSelectTrack} receiverLocation={receiverLocation} otherReceivers={otherReceivers} simulatedRoutes={simulatedRoutes} flightPath={flightPath} flightPathShown={flightPathShown} onToggleFlightPath={onToggleFlightPath} eventsOfInterest={eventsOfInterest} onContextMenu={onContextMenu} mapPickingMode={mapPickingMode} onMapPickComplete={onMapPickComplete} onMapPickCancel={onMapPickCancel} onFlyToReady={onFlyToReady} weather={weather} weatherLevel={weatherLevel} weatherBarbs={weatherBarbs} weatherParticles={weatherParticles} rejectedPositions={rejectedPositions} openSky={openSky} openSkyNowMs={openSkyNowMs} onTrackContextMenu={onTrackContextMenu} />;
+export function Map(props: MapProps) {
+  return <Inner {...props} />;
 }

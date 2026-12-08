@@ -140,7 +140,7 @@ describe("FiltersPanel", () => {
   it("displays track count", () => {
     renderFilters({ trackCount: 42 });
     expect(screen.getByText("42")).toBeInTheDocument();
-    expect(screen.getByText(/aircraft/)).toBeInTheDocument();
+    expect(screen.getByText("42").parentElement).toHaveTextContent(/Tracking:\s*42\s*aircraft/);
   });
 
   it("density toggle calls handler", async () => {

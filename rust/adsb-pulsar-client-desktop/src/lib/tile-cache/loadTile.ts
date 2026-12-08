@@ -86,8 +86,8 @@ function refreshInBackground(opts: LoadTileOptions, store: Pick<TileStore, "put"
  * map must never go blank because the cache misbehaved. A network failure
  * rejects, and so does a body that is not an image; a provider placeholder
  * (CARTO's "API KEY REQUIRED") is shown but never stored -- see `checkTile`.
- * Rejecting lets the layer fall back to a plain `<img src>` and Leaflet's
- * own error tile.
+ * Rejecting lets the `cached://` handler fall back to a cached ancestor, then
+ * to a plain fetch.
  */
 export async function loadTile(opts: LoadTileOptions): Promise<Blob> {
   const { key, provider, coord, store, enabled, footprint } = opts;

@@ -199,12 +199,14 @@ describe("FiltersPanel map layers", () => {
     render(<FiltersPanel {...baseProps} weather={weather} airspaces={airspaces} metar={metar} radar={radar} sea={sea} relief={relief} />);
     const parent = screen.getByText("Map Layers").closest("details")!;
     const nested = [...parent.querySelectorAll("details > summary")].map((s) => s.textContent?.replace("▶", "").trim());
-    expect(nested).toEqual(["Map Layers", "Weather", "Rain radar", "METAR", "Airspaces", "Sea", "Relief"]);
+    expect(nested).toEqual(["Map Layers", "Weather", "Rain radar", "METAR", "Airspaces", "Sea", "Relief", "3D view"]);
   });
 
-  it("is absent with no layer at all", () => {
+  it("holds only the 3D view with no layer at all", () => {
     render(<FiltersPanel {...baseProps} />);
-    expect(screen.queryByText("Map Layers")).toBeNull();
+    const parent = screen.getByText("Map Layers").closest("details")!;
+    const nested = [...parent.querySelectorAll("details > summary")].map((s) => s.textContent?.replace("▶", "").trim());
+    expect(nested).toEqual(["Map Layers", "3D view"]);
   });
 
   it("holds a single layer when only one is given", () => {
@@ -253,14 +255,24 @@ describe("FiltersPanel OpenSky Gap Filler", () => {
     expect(nested).not.toContain("OpenSky");
   });
 
-  it("does not create Map Layers on its own", () => {
+  it("adds nothing to Map Layers", () => {
     render(<FiltersPanel {...baseProps} openSky={openSky} />);
     expect(screen.getByText("OpenSky Gap Filler")).toBeInTheDocument();
-    expect(screen.queryByText("Map Layers")).toBeNull();
+    const parent = screen.getByText("Map Layers").closest("details")!;
+    const nested = [...parent.querySelectorAll("details > summary")].map((s) => s.textContent?.replace("▶", "").trim());
+    expect(nested).toEqual(["Map Layers", "3D view"]);
   });
 
   it("is absent without OpenSky", () => {
     render(<FiltersPanel {...baseProps} />);
     expect(screen.queryByText("OpenSky Gap Filler")).toBeNull();
+  });
+});
+
+describe("FiltersPanel 3D view section", () => {
+  it("offers the altitude exaggeration, since the map can be tilted", () => {
+    render(<FiltersPanel {...baseProps} />);
+    expect(screen.getByText("3D view")).toBeInTheDocument();
+    expect(screen.getByRole("slider", { name: /altitude exaggeration/i })).toBeInTheDocument();
   });
 });

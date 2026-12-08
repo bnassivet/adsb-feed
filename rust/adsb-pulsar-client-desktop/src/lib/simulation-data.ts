@@ -1,6 +1,6 @@
 /**
  * Reference point the 20 flight routes below were authored around
- * (matches MapInner's DEFAULT_CENTER). Routes are translated by the delta
+ * (matches `DEFAULT_CENTER` in `map-defaults.ts`). Routes are translated by the delta
  * between this origin and the configured receiver location at runtime.
  */
 export const SIMULATION_ORIGIN = { lat: 45.5, lng: -73.6 };
@@ -508,7 +508,7 @@ export function summarizeTrajectory(trajectory: AgentTrajectory): TrajectorySumm
 }
 
 /**
- * A trajectory's full planned route as Leaflet positions.
+ * A trajectory's full planned route as `[lat, lng]` positions.
  *
  * Drawn on the map as a polyline so the generated geometry is visible in full,
  * rather than only the portion the aircraft has already flown.

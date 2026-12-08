@@ -3,6 +3,11 @@
 > **Follow-up (2026-11-18):** [MAP_ENGINES.md](MAP_ENGINES.md) re-tests OpenLayers
 > (its slowness was one `Feature` per point; with deck.gl it matches Leaflet) and
 > measures Cesium. Note the shipping baseline has used deck.gl dots since 2026-11-09.
+>
+> **Since 2026-12-08** the app's map is MapLibre + deck.gl and the plain `leaflet`
+> variant is gone from the bench (it rendered the deleted `MapInner`). The ratio
+> baseline is now `deckgl` (Leaflet + deck.gl dots, still a devDependency). The
+> tables below are kept as measured.
 
 Question: should the desktop map leave Leaflet for speed, and if so for what?
 Five variants were measured on identical synthetic data (seeded, 10k → 1M

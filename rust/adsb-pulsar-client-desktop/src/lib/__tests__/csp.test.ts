@@ -3,7 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { tileConfig } from "../basemap";
 import { SEA_HOSTS } from "../sea";
-import { RELIEF_HOST } from "../relief";
+import { RELIEF_DEM_HOST, RELIEF_HOST } from "../relief";
 
 /**
  * The CSP lives in two places kept in sync by hand -- `tauri.conf.json` and
@@ -62,8 +62,19 @@ describe("CSP covers the cached basemap", () => {
 });
 
 describe("CSP covers the sea overlays and the relief", () => {
-  // Plain Leaflet tile layers, not the tile cache: images only.
-  it.each([...SEA_HOSTS, RELIEF_HOST])("tauri.conf.json allows images from %s", (src) => {
+  // Leaflet shows these as <img> tiles (img-src). MapLibre downloads every
+  // tile with fetch (connect-src) and the cached relief DEM goes through the
+  // tile cache, so the map-gl engine needs both directives.
+  it.each([...SEA_HOSTS, RELIEF_HOST, RELIEF_DEM_HOST])("tauri.conf.json allows images from %s", (src) => {
     expect(directive(confCsp, "img-src")).toContain(src);
+  });
+
+  it.each([...SEA_HOSTS, RELIEF_DEM_HOST])("tauri.conf.json lets MapLibre fetch %s", (src) => {
+    expect(directive(confCsp, "connect-src")).toContain(src);
+  });
+
+  // Radar frames are PNG data: URLs; MapLibre's image source fetches them.
+  it("tauri.conf.json lets MapLibre fetch data: URLs (the radar frames)", () => {
+    expect(directive(confCsp, "connect-src")).toContain("data:");
   });
 });

@@ -1,6 +1,6 @@
 /**
  * Range lines: receiver → selected aircraft. Pure geometry and text; the map
- * layer (`RangeLinesLayer` in MapInner) only draws what these return.
+ * layer (`lib/map-gl/layers/range-lines.ts`) only draws what these return.
  */
 import type { AircraftTrack } from "./types";
 import {

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code when working with the Tauri desktop a
 
 ## Project Overview
 
-Desktop aircraft tracker built with Tauri v2 (Rust backend) + Next.js 16 + React 19. Connects to dump1090 via the `adsb-pulsar-client` library and displays real-time aircraft positions on an interactive Leaflet map.
+Desktop aircraft tracker built with Tauri v2 (Rust backend) + Next.js 16 + React 19. Connects to dump1090 via the `adsb-pulsar-client` library and displays real-time aircraft positions on a MapLibre GL + deck.gl map that can be tilted and rotated, with aircraft drawn at their altitude.
 
 ## Architecture
 
@@ -15,7 +15,7 @@ Desktop aircraft tracker built with Tauri v2 (Rust backend) + Next.js 16 + React
 - **Message source**: dump1090 TCP, or MQTT (`source_kind`) — `MessageSource` in `adsb-pulsar-client`
 - **Frontend**: Next.js 16 App Router + React 19 (`src/`)
 - **Styling**: Tailwind CSS v4
-- **Map**: Leaflet via react-leaflet (dynamic import, SSR disabled)
+- **Map**: MapLibre GL 6 + deck.gl 9 interleaved (`src/components/map-gl/MapGlInner.tsx`, dynamic import, SSR disabled). MapLibre owns the ground (`buildStyle`), deck.gl every piece of app data (one pure builder per feature in `src/lib/map-gl/layers/`)
 - **Build**: Next.js `output: 'export'` for Tauri static file serving
 
 ### Source Layout
@@ -131,7 +131,7 @@ Test stack: **Vitest** + jsdom + @testing-library/react + @testing-library/user-
 
 | Directory | Tests | What's Covered |
 |-----------|-------|----------------|
-| `src/lib/__tests__/` | ~476 | `altitudeToColor`, `zoomToH3Resolution`, `computeH3Density`, `formatBytes`/`timeAgo`, `track-ordering`, `aircraft-icon`, `verticalTendency`/`formatVerticalRate`/`altitudeHistory`/`altitudeSparklinePoints`/`altitudeRange`/`formatTrackTime`, **DuckDB command wrappers** (`commands.test.ts` — incl. import), **scenario playback/convert/commands** (`scenario-*.test.ts`, incl. `scenario-describe-api`) |
+| `src/lib/__tests__/` | ~476 | `altitudeToColor`, `zoomToH3Resolution`, `computeH3Density`, `formatBytes`/`timeAgo`, `track-ordering`, `verticalTendency`/`formatVerticalRate`/`altitudeHistory`/`altitudeSparklinePoints`/`altitudeRange`/`formatTrackTime`, **DuckDB command wrappers** (`commands.test.ts` — incl. import), **scenario playback/convert/commands** (`scenario-*.test.ts`, incl. `scenario-describe-api`) |
 | `src/contexts/__tests__/` | ~23 | `appendPosition`, `mergePositionInto` message_count accumulation |
 | `src/hooks/__tests__/` | ~278 | `useLocalStorage`, `useAircraftTracks` filter logic, `useSimulatedTracks` heading/interpolation, **`useAgentSimulatedTracks`** time-based sampling + hold-then-despawn, **`useScenarios`** CRUD + hex-collision guard, **`useScenarioPlayback`** master clock (under StrictMode), **scenario chat tools** |
 | `src/components/__tests__/` | ~426 | `ConnectionStatus` states, `MetricsBar` formatting + import button, `Filters` interactions, `AircraftTable` selection/RxTS/Msg#, `AltitudeLegend`, `AircraftDetailsPanel` fold/unfold/identity/tendency/sparkline/axes, **`SimulationPanel`** form/error/clear + scenario add/remove/offset, **`ScenarioBar`** picker/transport/delete-confirm |
@@ -149,7 +149,7 @@ npx vitest run --reporter=verbose # Verbose with test names
 - `vitest.config.ts` — jsdom environment, `@/` path alias, setup files
 
 **Not tested (and why):**
-- `MapInner.tsx` — Leaflet internals need complex DOM mocking for minimal value
+- `MapGlInner.tsx` — WebGL glue, and jsdom has no WebGL. Its decisions live in pure modules under `src/lib/map-gl/` (style, altitude, pointer, picker, zoom, layer builders), which are tested; keep it that way when adding to the map
 
 ### CI Gate
 
@@ -195,7 +195,7 @@ npm test && npm run lint
 - Pure utility functions go in `src/lib/` — fully testable without React
 - Hooks that contain pure logic should export the pure function separately for direct testing
 - Components use `"use client"` directive (Next.js App Router)
-- Map components use `dynamic()` with `{ ssr: false }` for Leaflet compatibility
+- Map components use `dynamic()` with `{ ssr: false }`: MapLibre needs `window`, `document` and WebGL
 
 ### AircraftTrack type (src/lib/types.ts)
 - `first_seen: number` — ms epoch of first detection; set once in `AircraftTrackingContext`, never updated by `mergePositionInto`
@@ -269,7 +269,7 @@ This bit twice, in two different ways:
    share a clock and an aircraft silently becomes unreachable.
    `useScenarios.addTrajectory` calls `uniqueHexIdent` to prevent it.
 2. Across the saved/staged split, React keys map markers by hex and threw
-   *"Encountered two children with the same key"* from `MapInner`. Committing a
+   *"Encountered two children with the same key"* from the map (then Leaflet, with one React marker per aircraft). Committing a
    trajectory refetches the scenario **before** the staged set is filtered, so
    for one render the same aircraft is in both feeds. A fresh generation can
    also return a hex the scenario already holds.
@@ -409,9 +409,9 @@ Each aircraft has **its own clock**, so they start and stop independently. Gener
 
 The fold's open state is `useLocalStorage<boolean | null>("adsb-sim-generate-open", null)`. The `null` third value is load-bearing: while the user has expressed no preference the fold is *derived* — open while `trajectories` is empty, closed once it fills — and a deliberate toggle is remembered and wins from then on. Deriving it during render (`genOpenPref ?? trajectories.length === 0`) keeps it out of an effect that would fight the user under StrictMode. Two-valued state cannot tell "closed by default" from "the user closed it".
 
-The `SimulationPanel` lists each trajectory (waypoints, duration, altitude range, leg count when >1, phases), supports multi-select, and exposes Start/Pause/Resume/Stop plus a per-trajectory `<input type="range">` timeline. `MapInner` draws the **planned route** of every visible trajectory as a dashed polyline (`simulatedRoutes` prop) so the generated geometry is visible in full.
+The `SimulationPanel` lists each trajectory (waypoints, duration, altitude range, leg count when >1, phases), supports multi-select, and exposes Start/Pause/Resume/Stop plus a per-trajectory `<input type="range">` timeline. The map draws the **planned route** of every visible trajectory as a dashed line (`simulatedRoutes` prop, `lib/map-gl/layers/sim-routes.ts`) so the generated geometry is visible in full.
 
-**Multi-leg routes are drawn per leg.** A generated route can now be a sequence of legs — "come from here, work this area, then head over there" — and each waypoint carries an optional `leg_index`. `routeLegs()` splits the route at those boundaries and `MapInner` draws one polyline per leg, cycling `SIM_LEG_COLORS`; a single-leg route keeps the original blue, so nothing changes for simple results. Each leg repeats the previous leg's last point as its own first, otherwise there is a visible gap at every boundary. Playback needs no changes at all: `t_offset_s` stays monotonic across legs, so `sampleTrajectory`/`trailUpTo` are unaffected.
+**Multi-leg routes are drawn per leg.** A generated route can now be a sequence of legs — "come from here, work this area, then head over there" — and each waypoint carries an optional `leg_index`. `routeLegs()` splits the route at those boundaries and the map draws one line per leg, cycling `SIM_LEG_COLORS`; a single-leg route keeps the original blue, so nothing changes for simple results. Each leg repeats the previous leg's last point as its own first, otherwise there is a visible gap at every boundary. Playback needs no changes at all: `t_offset_s` stays monotonic across legs, so `sampleTrajectory`/`trailUpTo` are unaffected.
 
 **Show/hide is a third axis, independent of transport.** `isVisible(entry)` is
 just `state !== "stopped"`, so before this existed the only way to take an
@@ -540,8 +540,9 @@ Requires `adsb-agent` (:8000) and `adsb-simulation-agent` (:8300) running; witho
   settings change, that reloads every visible tile. Tests need `import "fake-indexeddb/auto"`. Its files
   live under the **webview's** data dir, keyed by origin (`~/Library/WebKit/adsb-pulsar-client-desktop/…`
   under `tauri dev`), not in `<app-data>`; `locate_tile_cache` finds them for the Settings display.
-- **Map render benchmark** (`npm run bench`, findings in `docs/MAP_BENCH.md`). Bench pages exist only when `BENCH=1` (`pageExtensions` includes `bench.tsx`). Of the GPU libraries, only `@deck.gl/*` ship (map dots, `DeckDotsOverlay`); MapLibre, OpenLayers and Cesium stay devDependencies. Engine comparison (OL second test, Cesium, runtime engine choice): `docs/MAP_ENGINES.md`. Cesium cannot go through webpack (the minifier corrupts its ESM build); the bench loads the prebuilt `Cesium.js` from `/vendor/cesium/`. Two lessons from the first run:
+- **Map render benchmark** (`npm run bench`, findings in `docs/MAP_BENCH.md`). Bench pages exist only when `BENCH=1` (`pageExtensions` includes `bench.tsx`). MapLibre and `@deck.gl/*` ship (the map); OpenLayers, Cesium and Leaflet stay devDependencies, for the bench's comparison variants (Leaflet's `deckgl` variant is the ratio baseline). Engine comparison (OL second test, Cesium, runtime engine choice): `docs/MAP_ENGINES.md`. Cesium cannot go through webpack (the minifier corrupts its ESM build); the bench loads the prebuilt `Cesium.js` from `/vendor/cesium/`. Two lessons from the first run:
   - Frame-time metrics measure the **display** as much as the code. On this machine the display sleeps after 10 min, and the 4K monitor runs at 30 Hz. Halfway through, every variant dropped together from 432 to 35 frames per gesture. A shift that hits all variants at once is the environment. Trust frame numbers only when each result's `idleHz` is ≥ 45. The driver logs a `⚠` below that and holds `caffeinate` for the whole run.
+  - **Phase 1 tooling** (MAP_ENGINES.md → Phase 1 results). `npm run bench -- --net dsl|mobile` throttles fixture tiles; `--gpu software` (SwiftShader), `--dpr 2` and `--cpu-throttle N` stand in for a weaker machine; `npm run bench:checks` is the pass/fail occlusion and deck.gl/MapLibre-shim probe; `npm run bench:summary` prints every metric. Shared build/server/context setup lives in `bench/server.mjs`. Lessons: Node imports `src/bench/*.ts` with **type stripping only**, so no parameter properties or enums there; MapLibre's default `maxPitch` (60) silently clamps `calculateCameraOptionsFromTo`; and a SwiftShader gesture can outlast the 60 s timeout because input queues behind multi-second frames (DNF = "timeout: gesture", not a hang).
   - **p95 hides freeze-type costs.** The old `DotsLayer` rebuilt every marker on `moveend`, which showed up as one 2.4 s frame at 1M points while p95 stays at 10 ms. Read the worst frame and the settle time too.
 - **The big dot set on the map is *history*, not DB History.** At startup, `AircraftTrackingContext` preloads `trackHistoryHours` (default 24 h, about 200k points on real data) through `preloadHistory` (`lib/history-preload.ts`: Arrow, one shared request for StrictMode's two mounts) into `historyTracks`. Never move it back to the JSON `queryBbox`: at its 1M-row limit that built 1M records plus 218 MB of JSON in the Rust process. Only the DB History panel's *Load* fills `dbHistoryTracks`. Any map-rendering change must therefore cover all four dot sets, or it misses the main case. Measure real view sizes over Quack (`ATTACH 'quack:localhost:9494' (TYPE quack, TOKEN …, READ_ONLY)`). Since DuckDB 2.0 a query that names *only* the attached catalog (`edge.positions JOIN edge.flights`, or after `USE edge`) is pushed to the server whole and may join; one that goes through the local shadowing views, or mixes in local tables beyond one remote scan, still fails with *"Multiple streaming scans … not supported"*, so copy each slice locally first (`adsb-data-engine/tests/quack_pushdown.rs`).
 - **SQL workbook** (DESIGN.md → SQL Workbook): free-form sessions in `adsb-data-engine/src/workbook/`.
@@ -564,6 +565,13 @@ Requires `adsb-agent` (:8000) and `adsb-simulation-agent` (:8300) running; witho
 - **A scroll-into-view effect must key on the selection, not on the list.** The old table's
   effect depended on its row array, rebuilt every 500 ms flush, so a selected row snapped the
   view back twice a second.
+- **The MapLibre map** (DESIGN.md → MapGlInner). Things that cost time once:
+  - MapLibre's zoom is the old Leaflet zoom **minus 1** (512 px tiles). Everything handed to the app goes through `toAppZoom` / `fromAppZoom` (`lib/map-gl/zoom.ts`); no threshold in the app changed.
+  - **deck.gl skips uploading an array it already holds and applies props at its next render.** Data rewritten every frame must be a *new exact-length view* each frame (`subarray`); reused or alternating buffers drew stray lines whenever frames dropped.
+  - deck.gl 9.4.1 reads `map.transform`, gone in MapLibre 6: `exposeTransform` restores it, and `deck-compat-canary.test.ts` fails when it is no longer needed.
+  - On a Mac, Ctrl + click is a *left* press with `ctrlKey`, which MapLibre also uses to rotate: menus open on a secondary press released in place (`isSecondaryPress`, `isClick`).
+  - `maxPitch: 85` is set explicitly; MapLibre's default 60 silently clamps camera placement.
+  - The old map's layer code is gone; the bench's `deckgl` and `canvas` variants still use Leaflet (devDependency), with `src/lib/deck-leaflet/` and `canvas-dots-layer.ts`.
 - Root `.gitignore` has `lib/` which silently ignores `src/lib/`. Negated with `!**/src/lib/`
 - Tauri v2 commands silently fail without proper permissions in `capabilities/default.json`
 - `create-next-app` fails if `src-tauri/` exists — scaffold manually or use temp dir

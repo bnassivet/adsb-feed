@@ -17,6 +17,7 @@ import {
 } from "@/lib/tile-cache/prefetchJob";
 import { TILE_CACHE_LIMITS, validateTileCacheSettings } from "@/lib/tile-cache/settings";
 import { sharedTileStore } from "@/lib/tile-cache/shared";
+import { isRetina } from "@/lib/tile-cache/retina";
 import type { TileCacheStats, TileStore, ZoomCoverage } from "@/lib/tile-cache/store";
 import { useTileCacheSettings } from "@/hooks/useTileCacheSettings";
 
@@ -46,11 +47,6 @@ type Notice = { type: "success" | "error"; text: string } | null;
 
 function tileCount(n: number): string {
   return `${n.toLocaleString()} ${n === 1 ? "tile" : "tiles"}`;
-}
-
-/** Leaflet's own retina test: tiles fetched for prefetch must match what the map will ask for. */
-function isRetina(): boolean {
-  return typeof window !== "undefined" && (window.devicePixelRatio ?? 1) > 1;
 }
 
 /**

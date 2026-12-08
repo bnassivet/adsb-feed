@@ -1,7 +1,8 @@
 /**
  * Animated wind particles: the field sampler and the particle simulation
- * behind the map's particle layer. Pure functions, no DOM and no Leaflet --
- * the layer in MapInner owns the canvas, the projection and the frame loop.
+ * behind the map's particle layer. Pure functions, no DOM and no map --
+ * `MapGlInner` owns the frame loop, `lib/map-gl/layers/weather.ts` the
+ * trails and the drawing.
  *
  * Runs every animation frame for a couple of thousand particles, so the state
  * is struct-of-arrays and the hot path allocates nothing.
@@ -44,6 +45,12 @@ export interface Particles {
   reborn: Uint8Array;
 }
 
+/**
+ * Chooses where a particle is (re-)seeded, writing `[lat, lon]` into `out`;
+ * false when it found no place, and the particle goes anywhere in the bounds.
+ */
+export type Spawn = (random: () => number, out: number[]) => boolean;
+
 export interface StepOptions {
   /** Seconds since the previous frame. */
   dtS: number;
@@ -51,6 +58,8 @@ export interface StepOptions {
   pxPerKtS: number;
   /** Degrees of longitude per screen pixel at the current zoom. */
   degPerPx: number;
+  /** Where re-seeded particles go; anywhere in the bounds without it. */
+  spawn?: Spawn;
 }
 
 /** A longer frame gap (a backgrounded tab resuming) is treated as this long. */
@@ -222,20 +231,28 @@ export function speedBucketLabel(bucket: number): string {
   return `${edges[bucket - 1]}–${edges[bucket]}`;
 }
 
-function seed(p: Particles, i: number, bounds: GeoBounds, random: () => number): void {
-  p.lat[i] = bounds.south + random() * (bounds.north - bounds.south);
-  p.lon[i] = bounds.west + random() * (bounds.east - bounds.west);
+const spawned = [0, 0];
+
+function seed(p: Particles, i: number, bounds: GeoBounds, random: () => number, spawn?: Spawn): void {
+  if (spawn?.(random, spawned)) {
+    p.lat[i] = spawned[0];
+    p.lon[i] = spawned[1];
+  } else {
+    p.lat[i] = bounds.south + random() * (bounds.north - bounds.south);
+    p.lon[i] = bounds.west + random() * (bounds.east - bounds.west);
+  }
   p.maxAge[i] = MIN_PARTICLE_AGE_S + random() * (MAX_PARTICLE_AGE_S - MIN_PARTICLE_AGE_S);
   p.age[i] = 0;
   p.speedKt[i] = 0;
   p.reborn[i] = 1;
 }
 
-/** `count` particles scattered over `bounds`, at staggered ages. */
+/** `count` particles scattered over `bounds` (or where `spawn` puts them), at staggered ages. */
 export function createParticles(
   count: number,
   bounds: GeoBounds,
   random: () => number = Math.random,
+  spawn?: Spawn,
 ): Particles {
   const p: Particles = {
     count,
@@ -247,7 +264,7 @@ export function createParticles(
     reborn: new Uint8Array(count),
   };
   for (let i = 0; i < count; i++) {
-    seed(p, i, bounds, random);
+    seed(p, i, bounds, random, spawn);
     // Otherwise every particle created together respawns together, and the
     // whole layer visibly blinks every few seconds.
     p.age[i] = random() * p.maxAge[i];
@@ -266,7 +283,7 @@ export function stepParticles(
   p: Particles,
   field: WindField,
   bounds: GeoBounds,
-  { dtS, pxPerKtS, degPerPx }: StepOptions,
+  { dtS, pxPerKtS, degPerPx, spawn }: StepOptions,
   random: () => number = Math.random,
 ): void {
   const dt = Math.min(Math.max(dtS, 0), MAX_STEP_S);
@@ -277,21 +294,21 @@ export function stepParticles(
     p.reborn[i] = 0;
     p.age[i] += dt;
     if (p.age[i] >= p.maxAge[i]) {
-      seed(p, i, bounds, random);
+      seed(p, i, bounds, random, spawn);
       continue;
     }
 
     const lat = p.lat[i];
     const lon = p.lon[i];
     if (!sampleWind(field, lat, lon, uv)) {
-      seed(p, i, bounds, random);
+      seed(p, i, bounds, random, spawn);
       continue;
     }
 
     const nextLon = lon + uv[0] * scale;
     const nextLat = lat + uv[1] * scale * Math.cos(lat * DEG);
     if (nextLat < bounds.south || nextLat > bounds.north || nextLon < bounds.west || nextLon > bounds.east) {
-      seed(p, i, bounds, random);
+      seed(p, i, bounds, random, spawn);
       continue;
     }
 

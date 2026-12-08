@@ -1,0 +1,148 @@
+import type { SeaSettings } from "@/lib/sea";
+import { DEPTH_ATTRIBUTION, EMODNET_WMS_URL, SEAMARK_ATTRIBUTION, SEAMARK_MAX_NATIVE_ZOOM, SEAMARK_MIN_ZOOM, SEAMARK_URL } from "@/lib/sea";
+import type { RadarView } from "@/lib/radar";
+import { RELIEF_DEM_ATTRIBUTION, RELIEF_DEM_MAX_ZOOM, RELIEF_DEM_URL } from "@/lib/relief";
+import { describe, it, expect } from "vitest";
+import { tileConfig } from "../../basemap";
+import { buildStyle, BASEMAP_SOURCE } from "../style";
+
+describe("buildStyle: the ground, as one MapLibre style", () => {
+  it("is a version 8 style with a themed background under the base map", () => {
+    const s = buildStyle({ basemap: tileConfig("dark"), theme: "dark" });
+    expect(s.version).toBe(8);
+    expect(s.layers.map((l) => l.id)).toEqual(["background", "basemap"]);
+    const bg = s.layers[0];
+    expect(bg.type).toBe("background");
+    expect(buildStyle({ basemap: tileConfig("light"), theme: "light" }).layers[0]).not.toEqual(bg);
+  });
+
+  it("reads the base map through the tile cache, keyed by provider", () => {
+    const s = buildStyle({ basemap: tileConfig("dark"), theme: "dark" });
+    expect(s.sources[BASEMAP_SOURCE]).toEqual({
+      type: "raster",
+      tiles: ["cached://esri-dark/{z}/{x}/{y}"],
+      tileSize: 256,
+      maxzoom: 16,
+      attribution: tileConfig("dark").attribution,
+    });
+  });
+
+  it("never puts the provider's real URL (CARTO's carries the key) in the style", () => {
+    const s = buildStyle({ basemap: tileConfig("dark", "secret"), theme: "dark" });
+    expect(JSON.stringify(s)).not.toContain("secret");
+    expect(s.sources[BASEMAP_SOURCE]).toMatchObject({ tiles: ["cached://carto-dark/{z}/{x}/{y}"], maxzoom: 20 });
+  });
+
+  it("keeps the same source and layer ids across themes, so setStyle's diff swaps tiles only", () => {
+    const a = buildStyle({ basemap: tileConfig("dark"), theme: "dark" });
+    const b = buildStyle({ basemap: tileConfig("light"), theme: "light" });
+    expect(Object.keys(a.sources)).toEqual(Object.keys(b.sources));
+    expect(a.layers.map((l) => l.id)).toEqual(b.layers.map((l) => l.id));
+  });
+});
+
+
+describe("buildStyle: the ground under the data", () => {
+  const sea: SeaSettings = { seamarks: true, seamarkOpacity: 0.9, depthColours: true, depthContours: false, depthOpacity: 0.4 };
+  const radar: RadarView = {
+    bounds: [44, -2, 48, 3],
+    images: [
+      { validTimeMs: 1, url: "data:image/png;base64,AA" },
+      { validTimeMs: 2, url: "data:image/png;base64,BB" },
+    ],
+    shownMs: 2,
+  };
+  const full = (theme: "light" | "dark" = "light") =>
+    buildStyle({ basemap: tileConfig(theme), theme, relief: { show: true, opacity: 0.6 }, sea, radar, radarOpacity: 0.7 });
+  type AnyLayer = { type: string; minzoom?: number; paint: Record<string, unknown> };
+  const layer = (s: ReturnType<typeof buildStyle>, id: string) => s.layers.find((l) => l.id === id) as unknown as AnyLayer;
+
+  it("stacks base map, relief, depth, radar, then seamarks, as Leaflet's panes did", () => {
+    expect(full().layers.map((l) => l.id)).toEqual(["background", "basemap", "relief", "sea-depth", "radar-1", "radar-2", "seamarks"]);
+  });
+
+  it("leaves out what is switched off", () => {
+    const s = buildStyle({ basemap: tileConfig("light"), theme: "light" });
+    expect(s.layers.map((l) => l.id)).toEqual(["background", "basemap"]);
+    expect(Object.keys(s.sources)).toEqual([BASEMAP_SOURCE]);
+  });
+
+  it("shades relief from Terrarium elevation, darkening only, by the relief opacity", () => {
+    const s = full();
+    expect(s.sources.relief).toMatchObject({ type: "raster-dem", encoding: "terrarium", tiles: [RELIEF_DEM_URL], maxzoom: RELIEF_DEM_MAX_ZOOM, attribution: RELIEF_DEM_ATTRIBUTION });
+    const paint = layer(s, "relief").paint;
+    expect(layer(s, "relief").type).toBe("hillshade");
+    expect(paint["hillshade-shadow-color"]).toBe("rgba(0,0,0,0.6)");
+    expect(paint["hillshade-highlight-color"]).toBe("rgba(255,255,255,0)");
+  });
+
+  it("asks EMODnet for 512 px Web Mercator WMS tiles of the chosen depth layers", () => {
+    const s = full();
+    const src = s.sources["sea-depth"] as { tiles: string[]; tileSize: number; attribution: string };
+    expect(src.tileSize).toBe(512);
+    expect(src.attribution).toBe(DEPTH_ATTRIBUTION);
+    const url = new URL(src.tiles[0].replace("{bbox-epsg-3857}", "BBOX"));
+    expect(url.origin + url.pathname).toBe(EMODNET_WMS_URL);
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({
+      service: "WMS",
+      request: "GetMap",
+      version: "1.3.0",
+      layers: "emodnet:mean_multicolour",
+      crs: "EPSG:3857",
+      bbox: "BBOX",
+      width: "512",
+      height: "512",
+      transparent: "true",
+      format: "image/png",
+    });
+  });
+
+  it("dims the sea overlays and the radar at night, as Leaflet did", () => {
+    expect(layer(full("light"), "sea-depth").paint["raster-opacity"]).toBeCloseTo(0.4);
+    expect(layer(full("dark"), "sea-depth").paint["raster-opacity"]).toBeCloseTo(0.4 * 0.85);
+    expect(layer(full("dark"), "seamarks").paint["raster-opacity"]).toBeCloseTo(0.9 * 0.85);
+    expect(layer(full("dark"), "radar-2").paint["raster-opacity"]).toBeCloseTo(0.7 * 0.85);
+  });
+
+  it("shows seamarks from app zoom SEAMARK_MIN_ZOOM (one less in MapLibre's zoom)", () => {
+    expect(layer(full(), "seamarks").minzoom).toBe(SEAMARK_MIN_ZOOM - 1);
+    expect(full().sources.seamarks).toMatchObject({ tiles: [SEAMARK_URL], tileSize: 256, maxzoom: SEAMARK_MAX_NATIVE_ZOOM, attribution: SEAMARK_ATTRIBUTION });
+  });
+
+  it("loads every radar frame and shows one: a frame change is an opacity change only", () => {
+    const s = full();
+    expect(s.sources["radar-1"]).toEqual({
+      type: "image",
+      url: "data:image/png;base64,AA",
+      // [south, west, north, east] -> corners clockwise from top-left.
+      coordinates: [[-2, 48], [3, 48], [3, 44], [-2, 44]],
+    });
+    expect(layer(s, "radar-1").paint["raster-opacity"]).toBe(0);
+    expect(layer(s, "radar-2").paint["raster-opacity"]).toBeCloseTo(0.7);
+    const next = buildStyle({ basemap: tileConfig("light"), theme: "light", radar: { ...radar, shownMs: 1 }, radarOpacity: 0.7 });
+    expect(next.sources["radar-1"]).toEqual(s.sources["radar-1"]);
+    expect(layer(next, "radar-1").paint["raster-opacity"]).toBeCloseTo(0.7);
+  });
+
+  it("puts no data layer into the style: those are deck.gl's", () => {
+    for (const l of full().layers) expect(["background", "raster", "hillshade"]).toContain(l.type);
+  });
+});
+
+// deck.gl layers are not style sources, so MapLibre's attribution control
+// would not credit them: each credit rides on an empty source of its own.
+describe("buildStyle: credits for data drawn by deck.gl", () => {
+  it("adds an empty, drawn source per credit, after the ground", () => {
+    const s = buildStyle({ basemap: tileConfig("light"), theme: "light", attributions: ["OpenAIP", "AWC"] });
+    expect(s.sources["credit-0"]).toEqual({ type: "geojson", data: { type: "FeatureCollection", features: [] }, attribution: "OpenAIP" });
+    expect((s.sources["credit-1"] as { attribution: string }).attribution).toBe("AWC");
+    expect(s.layers.slice(-2).map((l) => [l.id, l.type])).toEqual([
+      ["credit-0", "circle"],
+      ["credit-1", "circle"],
+    ]);
+  });
+
+  it("adds none without credits", () => {
+    expect(Object.keys(buildStyle({ basemap: tileConfig("light"), theme: "light" }).sources)).toEqual([BASEMAP_SOURCE]);
+  });
+});

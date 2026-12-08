@@ -22,7 +22,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { MapboxOverlay } from "@deck.gl/mapbox";
 import { installBench, BENCH_VIEW, type BenchParams } from "../harness";
 import { benchStyle, CITY_VIEW } from "../maplibre-style";
-import { exposeTransform } from "../maplibre-compat";
+import { exposeTransform } from "@/lib/map-gl/maplibre-compat";
 import { buildLayers } from "./DeckGlLeaflet";
 
 export const PITCH_3D = 60;
@@ -78,6 +78,12 @@ export function MapLibreDeckGlVariant({ params, ...opts }: { params: BenchParams
               map.on("moveend", cb);
               return () => map.off("moveend", cb);
             },
+            // Only meaningful with tiles; the flat/3d variants have none and are idle at once.
+            whenIdle: () =>
+              new Promise<void>((resolve) => {
+                if (map.loaded() && !map.isMoving()) resolve();
+                else map.once("idle", () => resolve());
+              }),
           },
           params,
         ),

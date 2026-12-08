@@ -1,7 +1,7 @@
 /**
  * Sea overlays: OpenSeaMap seamarks and EMODnet depth (colours and contours).
- * Both are keyless image tiles drawn by Leaflet; nothing goes through Rust or
- * the tile cache. Sources and the choice of layers:
+ * Both are keyless image tiles, raster sources in the MapLibre style
+ * (`buildStyle`); nothing goes through Rust or the tile cache. Sources and the choice of layers:
  * `docs/plans/2026-11-19-sea-overlays.md`.
  */
 

@@ -1,8 +1,5 @@
 @import "tailwindcss";
 
-/* Leaflet requires specific CSS */
-@import "leaflet/dist/leaflet.css";
-
 /* Custom scrollbar for dark theme */
 ::-webkit-scrollbar {
   width: 8px;
@@ -22,8 +19,8 @@
   background: #64748b;
 }
 
-/* Dark-themed Leaflet tooltips — matches DetectionRadar / Recharts style */
-.leaflet-tooltip {
+/* Dark-themed map tooltip (MapTooltip) — matches DetectionRadar / Recharts style */
+.map-tooltip {
   background-color: rgba(30, 41, 59, 0.92); /* slate-800 + slight transparency */
   border: 1px solid #334155; /* slate-700 */
   border-radius: 4px;
@@ -32,38 +29,6 @@
   line-height: 1.4;
   padding: 6px 8px;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
-}
-
-/* Tooltip arrows — match dark background */
-.leaflet-tooltip-top::before {
-  border-top-color: rgba(30, 41, 59, 0.92);
-}
-.leaflet-tooltip-bottom::before {
-  border-bottom-color: rgba(30, 41, 59, 0.92);
-}
-.leaflet-tooltip-left::before {
-  border-left-color: rgba(30, 41, 59, 0.92);
-}
-.leaflet-tooltip-right::before {
-  border-right-color: rgba(30, 41, 59, 0.92);
-}
-
-/* Selected aircraft marker — renders above other markers */
-.selected-marker {
-  z-index: 1000 !important;
-}
-
-/* Static ring around selected aircraft */
-.selected-ring {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 44px;
-  height: 44px;
-  margin: -22px 0 0 -22px;
-  border: 2px solid rgba(255, 255, 255, 0.8);
-  border-radius: 50%;
-  pointer-events: none;
 }
 
 /* AI chat: CopilotKit's dark theme (turned on by the `dark` class in
