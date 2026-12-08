@@ -28,6 +28,8 @@ export interface ChunkOptions {
   colorMode: AltitudeColorMode;
   theme: MapTheme;
   alpha: number;
+  /** See `DotBufferOptions.withAltitude`. */
+  withAltitude?: boolean;
 }
 
 export interface DotChunks {
@@ -56,7 +58,7 @@ interface ChunkState {
 const headOf = (t: AircraftTrack): unknown => (isColumnar(t.positions) ? t.positions : t.positions[0]);
 
 const sameOpts = (a: ChunkOptions, b: ChunkOptions) =>
-  a.colorMode === b.colorMode && a.theme === b.theme && a.alpha === b.alpha;
+  a.colorMode === b.colorMode && a.theme === b.theme && a.alpha === b.alpha && !!a.withAltitude === !!b.withAltitude;
 
 function stillValid(prev: DotChunks, tracks: readonly AircraftTrack[], opts: ChunkOptions): boolean {
   const { opts: o, frozenUpTo, head } = prev.state;

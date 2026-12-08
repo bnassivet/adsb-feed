@@ -1,8 +1,9 @@
 /**
- * Wind barb glyphs as SVG markup, for Leaflet `divIcon`s.
+ * Wind barb glyphs as SVG markup, packed into the barb layer's icon atlas
+ * (`lib/map-gl/layers/weather.ts`).
  *
- * Kept out of MapInner so the geometry is unit-tested: the map component
- * itself is not (Leaflet needs a real DOM layout).
+ * Kept out of the map component so the geometry is unit-tested: the map
+ * itself is not (it needs WebGL).
  */
 import { barbParts, type Wind } from "./weather";
 

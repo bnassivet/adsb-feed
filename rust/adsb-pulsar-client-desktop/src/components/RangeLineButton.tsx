@@ -1,7 +1,7 @@
 "use client";
 
-/** Receiver magenta — the receiver marker's colour, so a range line reads as "from the receiver". */
-export const RANGE_LINE_COLOR = "#e91e90";
+import { RANGE_LINE_COLOR } from "@/lib/map-colors";
+export { RANGE_LINE_COLOR };
 
 /** Tooltip shared by the map button and the details-panel toggle. */
 export function rangeLineTitle({

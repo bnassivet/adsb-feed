@@ -23,7 +23,7 @@ export const LABEL_PADDING_X = 4;
 export const LABEL_HEIGHT = 14;
 export const CANDIDATES_PER_RING = 8;
 
-/** Matches `aircraftIconHtml`: 24px, or 36px when selected. */
+/** Matches the aircraft icon (`aircraftData`): 24px, or 36px when selected. */
 const ICON_HALF = 12;
 const ICON_HALF_SELECTED = 18;
 const INNER_GAP = 4;

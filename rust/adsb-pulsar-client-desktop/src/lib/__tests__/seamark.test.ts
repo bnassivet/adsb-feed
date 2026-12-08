@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { seamarkCellsKey, cellsBounds, describeSeamark, lightText, nearestSeamark, type Seamark } from "../seamark";
+import { seamarkCellsKey, cellsBounds, describeSeamark, lightText, nearestSeamark, seamarkTooltipHtml, type Seamark } from "../seamark";
 
 describe("cellsBounds", () => {
   it("gives a box inside the key's cells that Rust maps back to the same cells", () => {
@@ -96,5 +96,14 @@ describe("nearestSeamark", () => {
   it("picks the closest within reach", () => {
     expect(nearestSeamark(items, { x: 8, y: 1 }, project, 5)?.id).toBe("n2");
     expect(nearestSeamark(items, { x: 5, y: 9 }, project, 5)).toBeNull();
+  });
+});
+
+describe("seamarkTooltipHtml", () => {
+  it("is the description, escaped: OpenStreetMap tags are user-edited", () => {
+    const h = seamarkTooltipHtml({ id: "n1", lat: 0, lon: 0, tags: { "seamark:type": "buoy_lateral", "seamark:name": "<script>x</script>" } });
+    expect(h).toContain("&lt;script&gt;");
+    expect(h).not.toContain("<script>");
+    expect(h).toMatch(/^<div style="font-weight:600">/);
   });
 });

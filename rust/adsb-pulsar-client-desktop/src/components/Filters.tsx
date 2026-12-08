@@ -8,6 +8,7 @@ import { AirspaceControls, type AirspaceControlsProps } from "./AirspaceControls
 import { MetarControls, type MetarControlsProps } from "./MetarControls";
 import { RadarControls, type RadarControlsProps } from "./RadarControls";
 import { SeaControls, type SeaControlsProps } from "./SeaControls";
+import { AltitudeExaggerationControl } from "./AltitudeExaggerationControl";
 import { ReliefControls, type ReliefControlsProps } from "./ReliefControls";
 import type { ReactNode } from "react";
 import { compileCallsignQuery } from "@/lib/callsign-match";
@@ -532,41 +533,43 @@ export function FiltersPanel({ filters, onChange, trackCount, totalCount, showHi
         </Section>
       )}
 
-      {/* ── Map Layers: weather first, then what is drawn under the traffic ── */}
-      {(weather || radar || metar || airspaces || sea || relief) && (
-        <Section title="Map Layers">
-          {weather && (
-            <Section title="Weather" nested>
-              <WeatherControls {...weather} />
-            </Section>
-          )}
-          {radar && (
-            <Section title="Rain radar" nested>
-              <RadarControls {...radar} />
-            </Section>
-          )}
-          {metar && (
-            <Section title="METAR" nested>
-              <MetarControls {...metar} />
-            </Section>
-          )}
-          {airspaces && (
-            <Section title="Airspaces" nested>
-              <AirspaceControls {...airspaces} />
-            </Section>
-          )}
-          {sea && (
-            <Section title="Sea" nested>
-              <SeaControls {...sea} />
-            </Section>
-          )}
-          {relief && (
-            <Section title="Relief" nested>
-              <ReliefControls {...relief} />
-            </Section>
-          )}
+      {/* ── Map Layers: weather first, then what is drawn under the traffic.
+             Always present: the 3D view's controls live here. ── */}
+      <Section title="Map Layers">
+        {weather && (
+          <Section title="Weather" nested>
+            <WeatherControls {...weather} />
+          </Section>
+        )}
+        {radar && (
+          <Section title="Rain radar" nested>
+            <RadarControls {...radar} />
+          </Section>
+        )}
+        {metar && (
+          <Section title="METAR" nested>
+            <MetarControls {...metar} />
+          </Section>
+        )}
+        {airspaces && (
+          <Section title="Airspaces" nested>
+            <AirspaceControls {...airspaces} />
+          </Section>
+        )}
+        {sea && (
+          <Section title="Sea" nested>
+            <SeaControls {...sea} />
+          </Section>
+        )}
+        {relief && (
+          <Section title="Relief" nested>
+            <ReliefControls {...relief} />
+          </Section>
+        )}
+        <Section title="3D view" nested>
+          <AltitudeExaggerationControl />
         </Section>
-      )}
+      </Section>
 
       {/* ── Density Overlay ── */}
       <Section title="Density Overlay">

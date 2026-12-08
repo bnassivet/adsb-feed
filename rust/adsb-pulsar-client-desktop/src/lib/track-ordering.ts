@@ -2,12 +2,12 @@ import type { AircraftTrack } from "./types";
 import { trackKey } from "./types";
 
 /**
- * Returns a new array with selected tracks moved to the end (last = top layer in Leaflet),
+ * Returns a new array with selected tracks moved to the end (last = drawn on top),
  * preserving relative order within each group.
  */
 export function orderTracksWithSelectedLast(
   tracks: AircraftTrack[],
-  selectedHexIdents: Set<string>,
+  selectedHexIdents: ReadonlySet<string>,
 ): AircraftTrack[] {
   if (selectedHexIdents.size === 0) return tracks;
   const nonSelected: AircraftTrack[] = [];

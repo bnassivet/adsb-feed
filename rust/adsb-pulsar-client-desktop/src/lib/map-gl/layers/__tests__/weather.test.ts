@@ -1,0 +1,213 @@
+import { describe, it, expect } from "vitest";
+import type { IconLayer, LineLayer } from "@deck.gl/layers";
+import { BARB_SIZE, levelAltitudeM, screenSpawner, windBarbData, windBarbLayer, WindTrails, windParticleLayer, TRAIL_KEEP } from "../weather";
+import { hpaToPressureAltitudeFt, pressureAltitudeToHpa, type WeatherSnapshot, type WindFields } from "@/lib/weather";
+import { windBarbSvg } from "@/lib/wind-barb";
+import { createParticles, PARTICLE_COLORS, speedBucket } from "@/lib/wind-particles";
+import { screenHeading } from "../../screen-heading";
+
+const uniform = (dir: number, speed: number, n = 4): WindFields => ({ wind_dir_deg: Array(n).fill(dir), wind_speed_kt: Array(n).fill(speed) });
+const snapshot: WeatherSnapshot = {
+  version: 1,
+  source: "open-meteo",
+  attribution: "",
+  model: "best_match",
+  fetched_at_ms: 0,
+  valid_time_ms: 0,
+  grid: { lat0: 46, lon0: -3, dlat: 1, dlon: 1, nlat: 2, nlon: 2 },
+  surface: { ...uniform(270, 10), mslp_hpa: [1013.2, 1013, 1013, null as unknown as number] },
+  levels: { "250": { wind_dir_deg: [270, 90, 0, null as unknown as number], wind_speed_kt: [62, 3, 100, 10] } },
+};
+
+describe("hpaToPressureAltitudeFt", () => {
+  it("inverts pressureAltitudeToHpa on both sides of the tropopause", () => {
+    for (const ft of [0, 10_000, 34_000, 45_000]) expect(hpaToPressureAltitudeFt(pressureAltitudeToHpa(ft))).toBeCloseTo(ft, 3);
+  });
+});
+
+describe("levelAltitudeM", () => {
+  it("puts the surface on the ground and a pressure level at its ISA height", () => {
+    expect(levelAltitudeM("surface")).toBe(0);
+    expect(levelAltitudeM(250)).toBeCloseTo(hpaToPressureAltitudeFt(250) * 0.3048, 6);
+  });
+});
+
+describe("windBarbData", () => {
+  const data = windBarbData(snapshot, 250, "dark");
+
+  it("one barb per grid point with a wind, at the level's altitude", () => {
+    expect(data).toHaveLength(3);
+    expect(data[0].position).toEqual([-3, 46, levelAltitudeM(250)]);
+    expect(data[0].dirDeg).toBe(270);
+  });
+
+  it("draws the glyph pointing north (the layer turns it), shared by speed to the nearest 5 kt", () => {
+    const [a, , c] = data;
+    expect(a.icon.id).toBe("barb-dark-60");
+    expect(decodeURIComponent(a.icon.url.split(",")[1])).toBe(windBarbSvg({ dirDeg: 0, speedKt: 60 }, "#e2e8f0", BARB_SIZE));
+    expect(a.icon).toMatchObject({ width: BARB_SIZE, height: BARB_SIZE, anchorX: BARB_SIZE / 2, anchorY: BARB_SIZE / 2 });
+    expect(c.icon.id).toBe("barb-dark-100");
+    expect(windBarbData(snapshot, 250, "light")[0].icon.id).toBe("barb-light-60");
+  });
+
+  it("describes the level, the wind and the pressure", () => {
+    expect(data[0].tooltip).toContain("FL340");
+    expect(data[0].tooltip).toContain("270° / 62 kt");
+    expect(data[0].tooltip).toContain("1013.2 hPa");
+    expect(data[2].tooltip).toContain("MSL pressure: <span style=\"color:#fff\">1013.0 hPa");
+  });
+
+  it("is empty for a level the snapshot lacks", () => {
+    expect(windBarbData(snapshot, 500, "dark")).toEqual([]);
+  });
+});
+
+describe("windBarbLayer", () => {
+  it("faces the camera and turns each barb into the wind as seen on screen", () => {
+    const layer = windBarbLayer(windBarbData(snapshot, 250, "dark"), { camera: { bearing: 30, pitch: 40 } }) as IconLayer;
+    expect(layer.props.billboard).toBe(true);
+    expect(layer.props.pickable).toBe(true);
+    const getAngle = layer.props.getAngle as (d: { dirDeg: number }) => number;
+    expect(getAngle({ dirDeg: 270 })).toBeCloseTo(-screenHeading(270, 30, 40));
+    expect(layer.props.updateTriggers).toMatchObject({ getAngle: [30, 40] });
+  });
+});
+
+describe("WindTrails", () => {
+  const bounds = { south: 46, west: -3, north: 47, east: -2 };
+  const make = () => {
+    const p = createParticles(2, bounds, () => 0.5);
+    p.speedKt.fill(65);
+    return p;
+  };
+
+  it("draws nothing for a particle just seeded: it has no past", () => {
+    const p = make();
+    const trails = new WindTrails(4);
+    const out = trails.record(p, 1000, "dark");
+    expect(out.length).toBe(0);
+  });
+
+  it("joins each particle's recent positions, newest brightest, fading by TRAIL_KEEP", () => {
+    const p = make();
+    const trails = new WindTrails(4);
+    trails.record(p, 1000, "dark");
+    p.reborn.fill(0);
+    p.lon[0] += 0.1;
+    let out = trails.record(p, 1000, "dark");
+    // Particle 1 did not move: a zero-length segment is skipped.
+    expect(out.length).toBe(1);
+    expect(Array.from(out.source.slice(0, 3))).toEqual([Math.fround(p.lon[0] - 0.1), Math.fround(p.lat[0]), 1000]);
+    expect(Array.from(out.target.slice(0, 3))).toEqual([Math.fround(p.lon[0]), Math.fround(p.lat[0]), 1000]);
+    const bucket = speedBucket(65);
+    const alpha = Number(PARTICLE_COLORS.dark[bucket].match(/[\d.]+\)$/)![0].slice(0, -1));
+    expect(out.color[3]).toBe(Math.round(alpha * 255));
+
+    p.lon[0] += 0.1;
+    out = trails.record(p, 1000, "dark");
+    expect(out.length).toBe(2);
+    // Newest first, then the older one faded by one frame.
+    expect(out.color[7]).toBe(Math.round(alpha * TRAIL_KEEP * 255));
+  });
+
+  it("keeps at most trailLength segments a particle", () => {
+    const p = make();
+    const trails = new WindTrails(3);
+    trails.record(p, 0, "dark");
+    p.reborn.fill(0);
+    for (let i = 0; i < 6; i++) {
+      p.lon[0] += 0.01;
+      trails.record(p, 0, "dark");
+    }
+    expect(trails.record(p, 0, "dark").length).toBeLessThanOrEqual(3);
+  });
+
+  it("forgets a particle's past when it respawns, so no streak crosses the map", () => {
+    const p = make();
+    const trails = new WindTrails(4);
+    trails.record(p, 0, "dark");
+    p.reborn.fill(0);
+    p.lon[0] += 0.1;
+    trails.record(p, 0, "dark");
+    p.reborn[0] = 1;
+    p.lon[0] = -2.9;
+    expect(trails.record(p, 0, "dark").length).toBe(0);
+  });
+
+  // After a move the map seeds a new set of particles, the same size. The
+  // first simulation step clears their "reborn" flags before anything is
+  // recorded, so the trails must notice the new set itself -- or new particle
+  // i is drawn joined to old particle i: a long line per particle, flashing.
+  it("forgets every trail when handed a new set of particles", () => {
+    const old = make();
+    const trails = new WindTrails(4);
+    trails.record(old, 0, "dark");
+    old.reborn.fill(0);
+    old.lon[0] += 0.1;
+    trails.record(old, 0, "dark");
+
+    const fresh = createParticles(2, bounds, () => 0.9);
+    fresh.reborn.fill(0);
+    expect(trails.record(fresh, 0, "dark").length).toBe(0);
+  });
+
+  // deck.gl applies props when it renders and skips uploading a buffer it
+  // already holds: an array reused across frames could be drawn with another
+  // frame's length over stale GPU data -- lines flashing during a pan.
+  it("hands out a new array of exactly this frame's segments, every frame", () => {
+    const p = make();
+    const trails = new WindTrails(4);
+    trails.record(p, 0, "dark");
+    p.reborn.fill(0);
+    p.lon[0] += 0.1;
+    const frames = [1, 2, 3].map(() => {
+      p.lon[0] += 0.1;
+      return trails.record(p, 0, "dark");
+    });
+    for (const f of frames) {
+      expect(f.source.length).toBe(f.length * 3);
+      expect(f.target.length).toBe(f.length * 3);
+      expect(f.color.length).toBe(f.length * 4);
+    }
+    expect(new Set(frames.map((f) => f.source)).size).toBe(3);
+  });
+});
+
+describe("windParticleLayer", () => {
+  it("is a binary line layer, never picked", () => {
+    const p = createParticles(1, { south: 46, west: -3, north: 47, east: -2 }, () => 0.5);
+    const layer = windParticleLayer(new WindTrails(2).record(p, 0, "dark")) as LineLayer;
+    expect(layer.id).toBe("wind-particles");
+    expect(layer.props.pickable).toBe(false);
+    expect(layer.props.widthUnits).toBe("pixels");
+    expect((layer.props.data as { attributes: object }).attributes).toHaveProperty("getSourcePosition");
+  });
+});
+
+describe("screenSpawner", () => {
+  const bounds = { south: 46, west: -3, north: 47, east: -2 };
+  // A fake camera: x across the bounds' longitudes, y down its latitudes,
+  // except the top tenth of the screen, which is sky.
+  const unproject = (x: number, y: number): [number, number] | null =>
+    y < 10 ? null : [-3 + x / 100, 47 - (y - 10) / 90];
+
+  it("seeds at a random screen point, unprojected", () => {
+    const spawn = screenSpawner(unproject, 100, 100, bounds);
+    const out = [0, 0];
+    const values = [0.5, 0.55];
+    let i = 0;
+    expect(spawn(() => values[i++], out)).toBe(true);
+    expect(out[1]).toBeCloseTo(-2.5);
+    expect(out[0]).toBeCloseTo(47 - 45 / 90);
+  });
+
+  it("retries points in the sky or off the grid, then gives up", () => {
+    const spawn = screenSpawner(unproject, 100, 100, bounds);
+    const out = [0, 0];
+    const values = [0.5, 0.01, 0.5, 0.5];
+    let i = 0;
+    expect(spawn(() => values[i++], out)).toBe(true);
+    expect(i).toBe(4);
+    expect(screenSpawner(() => [10, 10], 100, 100, bounds)(() => 0.5, out)).toBe(false);
+  });
+});

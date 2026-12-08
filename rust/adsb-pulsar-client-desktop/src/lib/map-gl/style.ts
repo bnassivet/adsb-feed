@@ -1,0 +1,157 @@
+import type { LayerSpecification, SourceSpecification, StyleSpecification } from "maplibre-gl";
+import type { TileConfig } from "../basemap";
+import type { MapTheme } from "../colors";
+import type { RadarView } from "../radar";
+import { RELIEF_DEM_ATTRIBUTION, RELIEF_DEM_MAX_ZOOM, RELIEF_DEM_URL } from "../relief";
+import {
+  depthLayers,
+  DEPTH_ATTRIBUTION,
+  EMODNET_WMS_URL,
+  SEAMARK_ATTRIBUTION,
+  SEAMARK_MAX_NATIVE_ZOOM,
+  SEAMARK_MIN_ZOOM,
+  SEAMARK_URL,
+  type SeaSettings,
+} from "../sea";
+import { cachedTileUrl } from "../tile-cache/protocol";
+import { fromAppZoom } from "./zoom";
+
+/**
+ * The ground, as one MapLibre style. MapLibre owns what drapes over terrain
+ * (base map, relief, sea, radar); deck.gl owns every piece of app data
+ * (`buildDeckLayers`). Pure: `MapGlInner` applies it with
+ * `map.setStyle(style, { diff: true })`, so ids must stay stable across
+ * settings or the diff rebuilds what it could have patched.
+ *
+ * Stacked as Leaflet's panes were: base map, relief (250), sea depth (320),
+ * radar (340), seamarks (345). Attributions travel with each source, so the
+ * attribution control lists exactly what is shown.
+ */
+export interface GroundSettings {
+  basemap: TileConfig;
+  theme: MapTheme;
+  relief?: { show: boolean; opacity: number };
+  sea?: SeaSettings;
+  /** The radar frames and the one shown; null or absent while the layer is off. */
+  radar?: RadarView | null;
+  radarOpacity?: number;
+  /** Credits for what deck.gl draws (airspaces, METARs, weather): not style sources otherwise. */
+  attributions?: readonly string[];
+}
+
+export const BASEMAP_SOURCE = "basemap";
+
+/** Shown until tiles arrive, and where a tile fails: the base map's own tone. */
+const BACKGROUND: Record<MapTheme, string> = { light: "#f2efe9", dark: "#1f1f1f" };
+/** Bright overlays a little less bright at night, as on the Leaflet map. */
+const NIGHT_FACTOR = 0.85;
+
+/**
+ * EMODnet as WMS GetMap tiles in Web Mercator. 512 px: the server takes
+ * ~0.8 s a tile, so fewer, bigger tiles (as on Leaflet).
+ */
+function wmsTileUrl(layers: string): string {
+  const q = new URLSearchParams({
+    service: "WMS",
+    request: "GetMap",
+    version: "1.3.0",
+    layers,
+    styles: "",
+    format: "image/png",
+    transparent: "true",
+    crs: "EPSG:3857",
+    width: "512",
+    height: "512",
+  });
+  // MapLibre substitutes the token; URLSearchParams would escape its braces.
+  return `${EMODNET_WMS_URL}?${q}&bbox={bbox-epsg-3857}`;
+}
+
+export function buildStyle({ basemap, theme, relief, sea, radar, radarOpacity = 0, attributions = [] }: GroundSettings): StyleSpecification {
+  const night = theme === "dark" ? NIGHT_FACTOR : 1;
+  const sources: Record<string, SourceSpecification> = {
+    [BASEMAP_SOURCE]: {
+      type: "raster",
+      // Through the tile cache: the URL names the provider, never the real
+      // URL, which for CARTO carries the API key.
+      tiles: [cachedTileUrl(basemap.provider)],
+      tileSize: 256,
+      maxzoom: basemap.maxZoom,
+      attribution: basemap.attribution,
+    },
+  };
+  const layers: LayerSpecification[] = [
+    { id: "background", type: "background", paint: { "background-color": BACKGROUND[theme] } },
+    { id: "basemap", type: "raster", source: BASEMAP_SOURCE },
+  ];
+
+  // Relief: MapLibre cannot multiply a hillshade raster over the base map,
+  // so it shades elevation itself. Shadows only, at the relief opacity:
+  // like multiply, flat ground and lit slopes leave the map unchanged.
+  if (relief?.show) {
+    sources.relief = {
+      type: "raster-dem",
+      encoding: "terrarium",
+      tiles: [RELIEF_DEM_URL],
+      tileSize: 256,
+      maxzoom: RELIEF_DEM_MAX_ZOOM,
+      attribution: RELIEF_DEM_ATTRIBUTION,
+    };
+    layers.push({
+      id: "relief",
+      type: "hillshade",
+      source: "relief",
+      paint: {
+        "hillshade-shadow-color": `rgba(0,0,0,${relief.opacity})`,
+        "hillshade-highlight-color": "rgba(255,255,255,0)",
+        "hillshade-accent-color": `rgba(0,0,0,${relief.opacity / 2})`,
+      },
+    });
+  }
+
+  const depth = sea ? depthLayers({ colours: sea.depthColours, contours: sea.depthContours }) : null;
+  if (sea && depth) {
+    sources["sea-depth"] = { type: "raster", tiles: [wmsTileUrl(depth)], tileSize: 512, attribution: DEPTH_ATTRIBUTION };
+    layers.push({ id: "sea-depth", type: "raster", source: "sea-depth", paint: { "raster-opacity": sea.depthOpacity * night } });
+  }
+
+  // Every frame loaded, one shown: changing frame changes paint only, so the
+  // diff patches an opacity and the animation never flashes blank.
+  if (radar) {
+    const [s, w, n, e] = radar.bounds;
+    for (const img of radar.images) {
+      const id = `radar-${img.validTimeMs}`;
+      sources[id] = {
+        type: "image",
+        url: img.url,
+        coordinates: [
+          [w, n],
+          [e, n],
+          [e, s],
+          [w, s],
+        ],
+      };
+      layers.push({
+        id,
+        type: "raster",
+        source: id,
+        paint: { "raster-opacity": img.validTimeMs === radar.shownMs ? radarOpacity * night : 0, "raster-fade-duration": 0 },
+      });
+    }
+  }
+
+  if (sea?.seamarks) {
+    sources.seamarks = { type: "raster", tiles: [SEAMARK_URL], tileSize: 256, maxzoom: SEAMARK_MAX_NATIVE_ZOOM, attribution: SEAMARK_ATTRIBUTION };
+    layers.push({ id: "seamarks", type: "raster", source: "seamarks", minzoom: fromAppZoom(SEAMARK_MIN_ZOOM), paint: { "raster-opacity": sea.seamarkOpacity * night } });
+  }
+
+  // MapLibre credits only sources a drawn layer uses: an empty source with a
+  // layer that draws nothing carries each credit.
+  attributions.forEach((attribution, i) => {
+    const id = `credit-${i}`;
+    sources[id] = { type: "geojson", data: { type: "FeatureCollection", features: [] }, attribution };
+    layers.push({ id, type: "circle", source: id });
+  });
+
+  return { version: 8, sources, layers };
+}

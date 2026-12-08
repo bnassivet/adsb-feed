@@ -5,8 +5,8 @@ const MAX_SHOWN = 6;
 
 /**
  * The airspaces stacked under the cursor, lowest first. A box rather than a
- * Leaflet tooltip: airspaces overlap, Leaflet reports only the top polygon, and
- * interactive polygons would steal hover from the density layer underneath.
+ * map tooltip: airspaces overlap, a pick reports only the top polygon, and
+ * pickable polygons would steal hover from the density layer underneath.
  */
 export function AirspaceInfo({ stack }: { stack: Airspace[] }) {
   if (stack.length === 0) return null;

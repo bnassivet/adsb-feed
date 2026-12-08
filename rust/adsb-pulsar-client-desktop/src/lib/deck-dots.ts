@@ -14,7 +14,9 @@ export type Rgb = [number, number, number];
 
 export interface DotBuffers {
   length: number;
-  /** Interleaved lng, lat. */
+  /** Floats per point: 2 (lng, lat), or 3 with altitude in metres. */
+  size: 2 | 3;
+  /** Interleaved lng, lat[, altitude m]. */
   positions: Float32Array;
   /** Interleaved r, g, b, a. */
   colors: Uint8Array;
@@ -37,7 +39,12 @@ export interface DotBufferOptions {
   /** Pack each track from this position index on (chunked trails,
    *  `deck-dot-chunks.ts`). A track with nothing past it is left out. */
   from?: (t: AircraftTrack) => number;
+  /** Add each point's altitude in metres as z (unknown: on the ground), for
+   *  a map that can be pitched (MapLibre). */
+  withAltitude?: boolean;
 }
+
+const FT_TO_M = 0.3048;
 
 const rgbCache = new Map<string, Rgb>();
 
@@ -80,7 +87,8 @@ export function buildDotBuffers(tracks: readonly AircraftTrack[], opts: DotBuffe
   const starts = new Uint32Array(kept.length + 1);
   for (let k = 0; k < kept.length; k++) starts[k + 1] = starts[k] + kept[k].positions.length - (firsts?.[k] ?? 0);
   const length = starts[kept.length];
-  const positions = new Float32Array(length * 2);
+  const size = opts.withAltitude ? 3 : 2;
+  const positions = new Float32Array(length * size);
   const colors = new Uint8Array(length * 4);
   const alpha = Math.round(Math.max(0, Math.min(1, opts.alpha)) * 255);
 
@@ -93,14 +101,17 @@ export function buildDotBuffers(tracks: readonly AircraftTrack[], opts: DotBuffe
     const trackRgb = opts.colorMode === "plot" ? null : cssToRgb(cachedAltitudeToColor(t.altitude, opts.theme));
     if (isColumnar(p)) {
       for (let i = 0; i < n; i++) {
-        positions[2 * (base + i)] = p.lng[first + i];
-        positions[2 * (base + i) + 1] = p.lat[first + i];
+        positions[size * (base + i)] = p.lng[first + i];
+        positions[size * (base + i) + 1] = p.lat[first + i];
       }
     } else {
       for (let i = 0; i < n; i++) {
-        positions[2 * (base + i)] = p[first + i][1];
-        positions[2 * (base + i) + 1] = p[first + i][0];
+        positions[size * (base + i)] = p[first + i][1];
+        positions[size * (base + i) + 1] = p[first + i][0];
       }
+    }
+    if (size === 3) {
+      for (let i = 0; i < n; i++) positions[3 * (base + i) + 2] = (altAt(t, first + i) ?? 0) * FT_TO_M;
     }
     for (let i = 0; i < n; i++) {
       const rgb = trackRgb ?? cssToRgb(cachedAltitudeToColor(altAt(t, first + i), opts.theme));
@@ -111,7 +122,7 @@ export function buildDotBuffers(tracks: readonly AircraftTrack[], opts: DotBuffe
       colors[o + 3] = alpha;
     }
   }
-  return { length, positions, colors, starts, tracks: kept, ...(firsts ? { firsts } : {}) };
+  return { length, size, positions, colors, starts, tracks: kept, ...(firsts ? { firsts } : {}) };
 }
 
 export interface LocatedDot {

@@ -247,7 +247,7 @@ src/
 | **Provider Component** | `{Name}Provider` | `AircraftTrackingProvider` |
 | **Context Hook** | `use{Name}Context` | `useAircraftTrackingContext` |
 | **Consumer Hook** | `use{Name}` | `useAircraftTracks` (filters + derives) |
-| **Component** | `PascalCase.tsx` | `MapInner.tsx`, `DBHistoryPanel.tsx` |
+| **Component** | `PascalCase.tsx` | `MapGlInner.tsx`, `DBHistoryPanel.tsx` |
 | **Analytics Utility** | `camelCase.ts` | `db-history-analytics.ts` |
 | **Utility** | `camelCase.ts` | `colors.ts`, `commands.ts` |
 
@@ -584,35 +584,39 @@ revealed every other hidden live aircraft.
 
 ---
 
-### Pattern 10: Stable Leaflet Icons in a Busy Map
+### Pattern 10: Stable deck.gl Data in a Busy Map
 
-**Use case**: many markers whose look changes rarely, on a map that re-renders often —
-`MapInner` re-renders about twice a second with live traffic.
+**Use case**: layer data whose content changes rarely, on a map that re-renders often —
+`MapGlInner` re-renders about twice a second with live traffic.
 
 ```typescript
-// MapInner.tsx — WeatherBarbsLayer
+// MapGlInner.tsx — wind barbs: the data object changes only when the barbs do
 const barbs = useMemo(
-  () => gridPoints(snapshot).map((p) => ({
-    ...p,
-    icon: L.divIcon({ html: windBarbSvg(windAt(p), color, 32), className: "" }),
-  })),
-  [snapshot, level, color],   // NOT every render
+  () => (weather && weatherBarbs ? windBarbData(weather, weatherLevel, mapTheme) : []),
+  [weather, weatherBarbs, weatherLevel, mapTheme],   // NOT every render
 );
-return barbs.map((b) => <Marker key={b.key} position={[b.lat, b.lon]} icon={b.icon} />);
+
+// lib/map-gl/layers/weather.ts — what the camera changes goes in updateTriggers
+new IconLayer({
+  id: "wind-barbs",
+  data: barbs,
+  getAngle: (d) => -screenHeading(d.dirDeg, camera.bearing, camera.pitch),
+  updateTriggers: { getAngle: [camera.bearing, camera.pitch] },
+});
 ```
 
-**The trap**: react-leaflet calls `setIcon` whenever the `icon` prop changes *identity*,
-and `L.divIcon(...)` inline in render is a new object every time. With ~190 weather barbs
-that is ~380 DOM rebuilds a second for data that changes hourly — invisible in tests,
-expensive on a Pi-class machine.
+**The trap**: deck.gl decides what to recompute from `data` *identity* and from
+`updateTriggers`. Data rebuilt inline in render re-runs every accessor and re-uploads
+every buffer on each render; an accessor whose result depends on something outside
+`data` (the camera) without an `updateTriggers` entry silently keeps stale values.
 
 **Rules**:
-- Build icons in a `useMemo` keyed on what the glyph actually depends on.
-- Keep the glyph itself (`windBarbSvg`) a pure function in `src/lib/`, so the geometry is
-  tested even though `MapInner` is not.
-- Credits for an overlay go on `map.attributionControl` (add on mount, remove on
-  unmount). A tile layer's `attribution` is fixed at creation; changing it means
-  remounting — and reloading — every tile.
+- Build layer data in a `useMemo` keyed on what it actually depends on.
+- List in `updateTriggers` every outside value an accessor reads.
+- Keep the builders (`windBarbData`, `windBarbLayer`) pure in `src/lib/map-gl/layers/`,
+  so ids, data, accessors and triggers are tested even though `MapGlInner` is not.
+- Credits for deck.gl data go into the style (`buildStyle` `attributions`, empty sources),
+  not into a DOM control of their own: the attribution control lists the style's sources.
 
 ---
 
@@ -648,83 +652,88 @@ assert `"available"`. The happy-path test cannot fail on this bug.
 
 ---
 
-### Pattern 12: Canvas Animation Layer — Pure Core, Imperative Shell
+### Pattern 12: Frame-Loop Layer — Pure Core, Imperative Shell
 
-**Use case**: something that redraws every animation frame on the map — here
-`WindParticlesLayer`, ~2,500 wind particles at 60 fps.
+**Use case**: something that changes every animation frame on the map — here the wind
+particles, ~2,500 particles with 16-position trails at 60 fps.
 
 ```typescript
 // lib/wind-particles.ts — pure, struct-of-arrays, allocates nothing per frame
-stepParticles(particles, field, bounds, { dtS, pxPerKtS, degPerPx });
+stepParticles(particles, field, bounds, { dtS, pxPerKtS, degPerPx, spawn });
 
-// MapInner.tsx — all mutable frame state lives inside one effect
+// MapGlInner.tsx — all mutable frame state lives inside one effect
 useEffect(() => {
-  const canvas = L.DomUtil.create("canvas", "", pane);
+  const trails = new WindTrails();
   let particles: Particles | null = null;
   let frame = 0;
-  const tick = (now: number) => { stepParticles(/* ... */); draw(); frame = requestAnimationFrame(tick); };
-  const stop = () => { cancelAnimationFrame(frame); particles = null; ctx.clearRect(/* ... */); };
-  const reset = () => { stop(); /* resize, re-anchor, re-seed */ frame = requestAnimationFrame(tick); };
-  map.on("movestart zoomstart", stop);
-  map.on("moveend resize", reset);
-  reset();
-  return () => { map.off(/* ... */); cancelAnimationFrame(frame); canvas.remove(); };
-}, [map, snapshot, level, theme]);
+  const seedView = () => { particles = createParticles(/* ... sized to the screen */); };
+  const tick = (now: number) => {
+    frame = requestAnimationFrame(tick);
+    stepParticles(/* ... */);
+    particleLayerRef.current = windParticleLayer(trails.record(particles, z, theme), { modelMatrix });
+    pushLayers();                 // splices the particle layer into the deck.gl list
+  };
+  seedView();
+  map.on("moveend", seedView);
+  frame = requestAnimationFrame(tick);
+  return () => { cancelAnimationFrame(frame); map.off("moveend", seedView); };
+}, [ready, weather, weatherLevel, weatherParticles, mapTheme]);
 ```
 
 **Why not React state**: a frame loop in `useState` re-renders the whole map sixty times a
-second. Keep per-frame state in closure variables inside the effect; React only decides
-*whether* the layer exists and with which inputs.
+second. Keep per-frame state in closure variables inside the effect and hand deck.gl the
+new layer directly (`overlay.setProps`); React only decides *whether* the layer exists and
+with which inputs.
 
 **Rules**:
 - Put the maths in `src/lib/` as pure functions over typed arrays, with injectable
-  `random`, so motion, respawn and clamping are unit-tested — `MapInner` is not.
-- No allocation on the hot path: write results into a caller-owned `out` array
-  (`sampleWind`, `projectMercator`) instead of returning `{ x, y }` or calling Leaflet
-  helpers that build `LatLng`/`Point` objects per call.
+  `random` and spawn, so motion, respawn and clamping are unit-tested — `MapGlInner` is not.
+- No allocation on the hot path: write results into caller-owned arrays.
+- **Hand deck.gl a new exact-length view every frame** (`subarray`). deck.gl applies props
+  at its next render and skips uploading an array it already holds, so a reused array (or
+  two alternating ones) is drawn with another frame's length over stale GPU data.
+- **Key history on the thing it belongs to.** `WindTrails` resets when the particle set
+  changes identity; otherwise each re-seeded particle draws a line from its predecessor.
 - Clamp `dt`. `requestAnimationFrame` stops in a background tab; the first frame back
   must not advance the simulation by minutes.
-- Flag discontinuities. A respawned particle has no previous screen position — draw
-  nothing for it that frame, or every respawn is a line across the map.
-- Batch draw calls by style: one `stroke()` per colour, not per element.
-- Clear on `movestart`/`zoomstart`, rebuild on `moveend`: pixels drawn in a pane drift
-  with the map during a pan and are wrong after a zoom.
-- Give the canvas its own pane with `pointer-events: none`, placed below the marker pane,
-  so it never swallows clicks or tooltips.
+- Flag discontinuities. A respawned particle has no previous position — draw nothing for
+  it that frame, or every respawn is a line across the map.
+- Positions in map coordinates move with the map for free; never pick the layer, so it
+  cannot swallow clicks or tooltips.
 
 ---
 
-### Pattern 13: Leaflet Layer Configured Through a Ref
+### Pattern 13: Global Handler Configured Through a Getter
 
-**Use case**: an imperative Leaflet layer whose behaviour depends on settings that
-change while it is on the map — here `CachedBasemap`, whose tile cache settings
-are edited in Settings. Rebuilding a tile layer reloads every visible tile, so
-settings must reach it **without** a rebuild.
+**Use case**: an imperative piece whose behaviour depends on settings that change while
+the map is up — here the tile cache protocol, whose settings are edited in Settings.
+Changing the style source reloads every visible tile, and MapLibre's `addProtocol` is
+global to the page, so settings must reach the handler **without** re-registering it.
 
 ```typescript
-const ctxRef = useRef<CacheContext | null>(null);
-
-// 1. Settings → ref. Cheap, runs on every change, never touches the layer.
+// hooks/useTileCacheContext.ts — settings → ref; returns a stable getter
 useEffect(() => {
-  ctxRef.current = { store, enabled, footprint };
-}, [store, enabled, footprint]);
+  ctxRef.current = { store, enabled, footprint, onStored, onStoreError };
+}, [enabled, radiusNm, maxBytes, lat, lon]);
+return useCallback(() => ctxRef.current ?? FALLBACK, []);
 
-// 2. Layer lifecycle keyed only on what genuinely needs a new layer.
-useEffect(() => {
-  const layer = createCachedTileLayer(tile, () => ctxRef.current ?? FALLBACK);
-  layer.addTo(map);
-  return () => { layer.remove(); };
-}, [map, tile]);
+// MapGlInner.tsx — registered once, reads the context per tile
+registerCachedProtocol({ addProtocol }, createCachedTileHandler({
+  tile: (provider) => BASEMAPS.find((t) => t.provider === provider),
+  context: cacheContext,          // the getter, not the value
+  retina: isRetina,
+}));
 ```
 
 **Rules**:
-- Declare the ref-writing effect **before** the layer effect: effects run in order,
-  so the first tile already sees the settings.
-- Pass a **getter**, not the value: the layer reads the context per tile.
-- Memoise the inputs of the layer effect (`useMemo(() => tileConfig(theme), [theme])`):
-  an object rebuilt each render would rebuild the layer each render.
-- Put the per-item logic (`loadTile`) in `src/lib/` as a pure async function and
-  test it directly; the Leaflet shell then only wires DOM events.
+- Pass a **getter**, not the value: the handler reads the context per tile.
+- A global registration (`addProtocol`) is made once and kept on `globalThis`; later calls
+  only swap the handler it forwards to. A module variable would be reset by Fast Refresh
+  and register twice.
+- Keep what the style references stable (`cached://<provider>/{z}/{x}/{y}`, no settings in
+  the URL), so a settings change never makes the style diff replace the source.
+- Put the per-item logic (`loadTile`, `createCachedTileHandler`) in `src/lib/` as pure async
+  functions and test them directly; the map then only wires them in.
 
 ---
 

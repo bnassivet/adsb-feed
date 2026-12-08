@@ -146,7 +146,7 @@ The bridge throttles ~50k msg/s down to ~2 UI updates/sec while persisting every
 |:---:|:---:|:---:|
 | ![Live tracking map](adsb-pulsar-client-desktop/docs/screenshots/live-tracking.png) | ![DB History panel](adsb-pulsar-client-desktop/docs/screenshots/db-history.png) | ![Aircraft details](adsb-pulsar-client-desktop/docs/screenshots/aircraft-details.png) |
 
-**Real-time tracking** on an interactive Leaflet map with altitude-based colors, heading-rotated markers, polyline trails, and H3 density overlays.
+**Real-time tracking** on a MapLibre GL + deck.gl map that tilts and rotates, with aircraft at their altitude, altitude-based colors, heading-rotated aircraft, line trails, and H3 density overlays.
 
 **Map layers** under one *Map Layers* section: weather, Météo-France rain radar (with a last-hour animation), METAR with QNH, openAIP airspaces, seamarks and sea depth, relief, plus *What's here?* (ground height, sea depth) and the selected aircraft's height above ground. See [the desktop README](adsb-pulsar-client-desktop/README.md#map-layers).
 

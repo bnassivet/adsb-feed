@@ -747,7 +747,7 @@ export default function Dashboard() {
     [receiverLocation],
   );
 
-  // Map flyTo callback — set by MapInner via prop, called by copilot panMapTo tool
+  // Map flyTo callback — set by the map (MapGlInner) via prop, called by copilot panMapTo tool
   const flyToRef = useRef<((lat: number, lng: number, zoom: number) => void) | null>(null);
   const flyTo = useCallback((lat: number, lng: number, zoom: number) => {
     flyToRef.current?.(lat, lng, zoom);
@@ -2212,7 +2212,7 @@ export default function Dashboard() {
           <div className="flex flex-1 min-h-0 overflow-hidden">
             <div className="relative flex-1 min-w-0">
               {radarTimelineShown && radarFrames.frames && (
-                // Beside the Leaflet container, not inside it: no wheel or drag reaches the map.
+                // Beside the map container, not inside it: no wheel or drag reaches the map.
                 // bottom-12 clears the attribution, which wraps to two lines when
                 // radar, airspace and METAR credits are all shown.
                 <div className="pointer-events-none absolute inset-x-0 bottom-12 z-[1000] flex justify-center">

@@ -329,3 +329,33 @@ describe("stepParticles", () => {
     expect(particles.reborn[0]).toBe(0);
   });
 });
+
+// On a tilted map the view reaches the horizon: spread evenly over that
+// ground, particles are sparse where the eye looks. A spawn hook lets the map
+// seed them where they land evenly on screen instead.
+describe("spawn hook", () => {
+  const at = (lat: number, lon: number) => (_r: () => number, out: number[] | Float64Array) => {
+    out[0] = lat;
+    out[1] = lon;
+    return true;
+  };
+
+  it("createParticles seeds where the hook says", () => {
+    const p = createParticles(3, BOUNDS, sequence(0.5), at(46.2, -2.7));
+    expect(Array.from(p.lat)).toEqual([46.2, 46.2, 46.2]);
+    expect(Array.from(p.lon)).toEqual([-2.7, -2.7, -2.7]);
+  });
+
+  it("stepParticles re-seeds through it too", () => {
+    const p = createParticles(1, BOUNDS, sequence(0.5));
+    p.age[0] = p.maxAge[0];
+    stepParticles(p, createWindField(snapshot(), 250)!, BOUNDS, { ...STEP, spawn: at(46.9, -2.1) }, sequence(0.5));
+    expect([p.lat[0], p.lon[0], p.reborn[0]]).toEqual([46.9, -2.1, 1]);
+  });
+
+  it("falls back to anywhere in the bounds when the hook finds no place", () => {
+    const p = createParticles(1, BOUNDS, sequence(0.25), () => false);
+    expect(p.lat[0]).toBe(46.25);
+    expect(p.lon[0]).toBe(-2.75);
+  });
+});

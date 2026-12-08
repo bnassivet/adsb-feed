@@ -13,7 +13,9 @@
     "bench": "node --no-warnings bench/run.mjs",
     "bench:fixtures": "node --no-warnings bench/fixtures.mjs",
     "bench:table": "node --no-warnings bench/table.mjs",
-    "bench:trails": "node --no-warnings bench/trails.mjs"
+    "bench:trails": "node --no-warnings bench/trails.mjs",
+    "bench:checks": "node --no-warnings bench/checks.mjs",
+    "bench:summary": "node --no-warnings bench/summary.mjs"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",
@@ -25,7 +27,10 @@
     "@copilotkit/react-core": "^1.85.0",
     "@copilotkit/react-ui": "^1.85.0",
     "@deck.gl/core": "9.4.1",
+    "@deck.gl/extensions": "9.4.1",
+    "@deck.gl/geo-layers": "9.4.1",
     "@deck.gl/layers": "9.4.1",
+    "@deck.gl/mapbox": "9.4.1",
     "@lezer/highlight": "^1.2.5",
     "@tanstack/react-table": "^8.21.3",
     "@tanstack/react-virtual": "^3.13.23",
@@ -35,16 +40,14 @@
     "@tauri-apps/plugin-store": "^2",
     "apache-arrow": "^21.1.0",
     "h3-js": "^4.4.0",
-    "leaflet": "^1.9.4",
+    "maplibre-gl": "6.17.0",
     "next": "^16",
     "react": "^19",
     "react-dom": "^19",
-    "react-leaflet": "^5",
     "recharts": "^3.7.0",
     "uuid": "^14.0.0"
   },
   "devDependencies": {
-    "@deck.gl/mapbox": "9.4.1",
     "@playwright/test": "1.65.0",
     "@tailwindcss/postcss": "^4",
     "@tauri-apps/cli": "^2",
@@ -63,7 +66,7 @@
     "eslint-config-next": "^16",
     "fake-indexeddb": "^6.2.7",
     "jsdom": "^28.1.0",
-    "maplibre-gl": "6.17.0",
+    "leaflet": "^1.9.4",
     "ol": "10.11.0",
     "pmtiles": "4.5.0",
     "postcss": "^8",

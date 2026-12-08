@@ -1,7 +1,8 @@
 "use client";
 
 /** Amber: the colour the route path is drawn in on the map. */
-export const FLIGHT_PATH_COLOR = "#f59e0b";
+import { FLIGHT_PATH_COLOR } from "@/lib/map-colors";
+export { FLIGHT_PATH_COLOR };
 
 /** Tooltip shared by the map button and the details panel's eye. */
 export function flightPathTitle({ active, hasRoute = false }: { active: boolean; hasRoute?: boolean }): string {

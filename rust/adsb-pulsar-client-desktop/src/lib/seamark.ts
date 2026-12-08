@@ -183,3 +183,12 @@ export function nearestSeamark(
   }
   return best;
 }
+
+const escapeHtml = (s: string) =>
+  s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+/** Tooltip HTML for a seamark, escaped: OpenStreetMap tags are user-edited. */
+export function seamarkTooltipHtml(s: Seamark): string {
+  const { title, lines } = describeSeamark(s.tags);
+  return [`<div style="font-weight:600">${escapeHtml(title)}</div>`, ...lines.map((l) => `<div>${escapeHtml(l)}</div>`)].join("");
+}

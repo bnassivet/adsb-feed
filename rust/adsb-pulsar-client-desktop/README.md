@@ -17,8 +17,9 @@ Connects to a [dump1090](https://github.com/flightaware/dump1090) receiver — d
 ## Features
 
 ### Real-Time Tracking
-- Live aircraft positions on a Leaflet map with altitude-based color coding
-- Heading-rotated markers, polyline trails, and high-density dot rendering
+- Live aircraft positions on a MapLibre GL + deck.gl map with altitude-based color coding
+- Tilt and rotate the map: aircraft, trails and labels are drawn at their altitude (exaggeration adjustable)
+- Heading-rotated aircraft, line trails, and GPU dot rendering for hundreds of thousands of points
 - Configurable filters: callsign search, altitude range, ground speed range
 - Metrics dashboard: messages/sec, throughput, queue depth, error rate, uptime
 
@@ -135,7 +136,7 @@ endpoint: [docs/map-layers-external-endpoints.svg](../../docs/map-layers-externa
 │  ┌──────────────────────┐    ┌────────────────────────────┐ │
 │  │     Rust Backend      │    │    Next.js 16 Frontend     │ │
 │  │                       │    │                            │ │
-│  │  dump1090 TCP ──────────── Tauri Events ──► Leaflet Map │ │
+│  │  dump1090 TCP ──────────── Tauri Events ──► MapLibre Map│ │
 │  │   or MQTT     bridge  │    │              ──► Data Table │ │
 │  │       │               │    │              ──► Charts     │ │
 │  │       ▼               │    │                            │ │
@@ -262,7 +263,7 @@ those hosts anyway.
 | Desktop framework | [Tauri v2](https://v2.tauri.app/) (Rust) |
 | Frontend | [Next.js 16](https://nextjs.org/) + [React 19](https://react.dev/) |
 | Styling | [Tailwind CSS v4](https://tailwindcss.com/) |
-| Map | [Leaflet](https://leafletjs.com/) via [react-leaflet](https://react-leaflet.js.org/) |
+| Map | [MapLibre GL](https://maplibre.org/) + [deck.gl](https://deck.gl/), interleaved |
 | Database | [DuckDB](https://duckdb.org/) 2.0.1, embedded or remote over Quack, via the `adsb-data-engine` crate |
 | SQL editor | [CodeMirror 6](https://codemirror.net/) (`@codemirror/lang-sql`) |
 | Serialization | [Apache Arrow IPC](https://arrow.apache.org/) for query results |

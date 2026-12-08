@@ -33,6 +33,19 @@ Cargo target. It never writes the dev database. The first `make up-load` builds
 the desktop into `rust/target-desktop-load`: about ten minutes and several GB,
 once.
 
+**Press Start in the load window.** The desktop does not start its feed on its
+own, so an unattended run records no frames: `load-report` then leaves the
+windows out as "no batch reached the UI (feed stopped?)". For a ramp, start the
+stack at a small count (`LOAD_AIRCRAFT=250`), press Start, then
+`make restart-load LOAD_PROFILE=ramp LOAD_AIRCRAFT=4000`, so every step is
+measured. (The 2026-12-08 engine comparison ran this way on both maps; Leaflet
+is gone since, so there is no flag left to set.)
+
+**At 4000 aircraft the feed's MQTT publisher fails** about 20 s into the step,
+does not reconnect, and logs one warning per dropped line: unattended, the feed
+log reached 50 GB in six hours. Watch `.run/load/logs/feed.log` for
+"Retry queue" and stop the feed when it appears.
+
 ## What simulates what
 
 `rust/adsb-load-sim` is a dump1090 stand-in: a TCP server on `[dump1090] port`
@@ -153,7 +166,7 @@ day, profile and count gets `-2`. Before blaming the UI, read across the row:
   A `last_queue_wait_ms` above zero in `perf.jsonl` means the writer is a whole
   queue (16 s) behind.
 - `paint p95` high while `merge` and `map commit` are low: time goes somewhere
-  outside React (Leaflet DOM, deck.gl uploads, layout). Profile in Safari's Web
+  outside React (deck.gl uploads, MapLibre rendering, layout). Profile in Safari's Web
   Inspector, which attaches to the webview.
 
 ## Suspected bottlenecks, to confirm
@@ -161,10 +174,12 @@ day, profile and count gets `-2`. Before blaming the UI, read across the row:
 Found by reading the code before any run. Each one is a separate fix, to be
 approved on its own.
 
-1. `MapInner.tsx`: a DOM `<Marker>` and `<Tooltip>` per live aircraft, and `aircraftIcon()` builds a new `L.divIcon` every render (about 4000 icon rebuilds a second at 2000).
-   **Confirmed by `npm run bench:trails`, open:** about 40 ms per flush at 2000
-   aircraft with trail dots and labels off, whatever the trail size. It is the
-   largest per-flush cost left, and shows as one ~100 ms frame per flush.
+1. ~~`MapInner.tsx`: a DOM `<Marker>` and `<Tooltip>` per live aircraft, and `aircraftIcon()` builds a new `L.divIcon` every render (about 4000 icon rebuilds a second at 2000).~~
+   **Confirmed by `npm run bench:trails` (about 40 ms per flush at 2000
+   aircraft), then gone with Leaflet:** on the MapLibre map aircraft are one
+   deck.gl `IconLayer`, with no DOM per aircraft. The 2026-12-08 L1 on both
+   engines: frame p95 88 → 22 ms, fps p50 41 → 60
+   (`rust/adsb-pulsar-client-desktop/docs/MAP_ENGINES.md` → Phase 2 results).
 2. ~~`useAircraftTracks.ts`: the `history` array changes identity every flush, so `DeckDotsOverlay` rebuilds and re-uploads the whole history buffer every 500 ms.~~
    **Confirmed (it applied to the live set too) and fixed:** dot buffers are
    now chunked (`lib/deck-dot-chunks.ts`), and only the newest points are
@@ -186,7 +201,7 @@ approved on its own.
    through a 32-flush queue. The second L1 still lost ~9% to the ~215 ms
    in-loop write.
 5. `AircraftTrackingContext.tsx`: `shift()` at the 100k cap is O(n); `AircraftDetailsPanel` scans the full positions array every render.
-6. `MapInner.tsx` `toLatLngs`: a WeakMap keyed on a positions array that is mutated in place, so live line trails may never extend (possibly a correctness bug; L2 shows it).
+6. ~~`MapInner.tsx` `toLatLngs`: a WeakMap keyed on a positions array that is mutated in place, so live line trails may never extend.~~ Gone with Leaflet; the MapLibre path layer (`lib/map-gl/layers/tracks.ts`) is built from each flush's data. L2 has still not been run.
 7. `matchesFilters` recompiles the callsign query once per track.
 
 ## Open after the ramp (L3, 2026-12-04)
@@ -195,15 +210,13 @@ Found or measured during the first ramp and its follow-ups, and not done.
 Each one waits for its own decision.
 
 **Map**
-- **The fps drop at ~1.9M trail points.** At a constant 2000 aircraft, frame
-  p95 went from ~90 to ~230 ms within one 5 s sample at ~1.88M points, and fps
-  from 41 to ~20. Not yet explained. Next step: rerun `bench:trails` just below
-  and just above that count to see which limit is hit (GPU memory, or the
-  number of chunk layers).
-- **Trail length cap** (see suspect 2): keeps the total under the drop,
-  whatever its cause. A product decision.
-- **Aircraft markers on the GPU** (suspect 1): the ~40 ms per-flush floor.
-- Suspects 3, 5, 6 and 7 above are still unmeasured.
+- ~~**The fps drop at ~1.9M trail points.**~~ Seen on Leaflet (frame p95 ~90 →
+  ~230 ms at ~1.88M points). On MapLibre the 2026-12-08 L1 held 59–60 fps up to
+  2.6M points, so it is not reproduced; it was never explained.
+- **Trail length cap** (see suspect 2): no longer needed for the frame rate on
+  MapLibre; still a lever for memory. A product decision.
+- ~~**Aircraft markers on the GPU** (suspect 1).~~ Done by the MapLibre port.
+- Suspects 3, 5 and 7 above are still unmeasured.
 
 **Memory** (load desktop, debug build; `footprint -p <pid>`, never `ps` RSS,
 which also counts memory already freed: 11.5 GB RSS was 987 MB of real use)
@@ -236,14 +249,16 @@ which also counts memory already freed: 11.5 GB RSS was 987 MB of real use)
   button or the chat's `stopFeed` tool); who stopped it is unconfirmed.
   `stop_feed` aborts its tasks without logging, so a stop leaves no trace;
   logging it is a small fix.
-- Not yet run: L2, L4, L5 (soak), L6, L7, and a ramp to 4000.
+- Ramp to 4000: run on 2026-12-08, but the feed's MQTT publisher fails ~20 s
+  into the 4000 step (see *Press Start*, above).
+- Not yet run: L2, L4, L5 (soak), L6, L7.
 - The Arrow paths for OpenSky history and the aircraft summary are covered by
   tests only; the load database has no OpenSky rows.
 
 ## The trails bench
 
 `npm run bench:trails` (in `rust/adsb-pulsar-client-desktop`) renders the
-shipping `MapInner` in WebKit with 2000 live aircraft. Trails grow in place
+shipping map (`MapGlInner`, MapLibre + deck.gl) in WebKit with 2000 live aircraft. Trails grow in place
 every 500 ms, as in the app. It crosses trail size, trail dots and labels, and
 gives the per-flush and per-frame cost of each. Use it to check a map change
 before an L1: it takes minutes, has no stack, and repeats exactly. Results go

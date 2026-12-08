@@ -94,6 +94,14 @@ describe("updateDotChunks", () => {
     expect(next.reset).toBe(true);
   });
 
+  it("starts over when altitude is added: frozen chunks have two floats a point", () => {
+    const ts = [track("A", 12)];
+    const first = updateDotChunks(null, ts, OPTS, 10);
+    const next = updateDotChunks(first, ts.slice(), { ...OPTS, withAltitude: true }, 10);
+    expect(next.reset).toBe(true);
+    for (const buf of [...next.frozen, next.hot]) expect(buf.size).toBe(3);
+  });
+
   it("a new aircraft joins without a reset", () => {
     const ts = [track("A", 6), track("B", 6)];
     const first = updateDotChunks(null, ts, OPTS, 10);

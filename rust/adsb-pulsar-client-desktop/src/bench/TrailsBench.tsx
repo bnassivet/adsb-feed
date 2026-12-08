@@ -1,14 +1,14 @@
 "use client";
 /**
  * Trails bench page (`npm run bench:trails`, docs/LOAD_TEST.md): the shipping
- * MapInner under a live fleet whose trails grow in place, as in the app.
+ * map (MapGlInner, MapLibre + deck.gl) under a live fleet whose trails grow in place, as in the app.
  * Answers "what does a flush cost as trail points pile up, and how much of it
  * is drawing the trail dots or the labels?".
  *
  *   /bench/trails/?aircraft=2000&points=1250&positions=1&labels=1
  */
 import { useEffect, useRef, useState } from "react";
-import { MapInner } from "@/components/MapInner";
+import { MapGlInner } from "@/components/map-gl/MapGlInner";
 import type { AircraftTrack } from "@/lib/types";
 import { BENCH_CENTER } from "./data";
 import { nextFrame } from "./harness";
@@ -101,7 +101,7 @@ export default function TrailsBench() {
 
   return (
     <div style={{ position: "fixed", inset: 0 }}>
-      <MapInner
+      <MapGlInner
         tracks={data.tracks}
         historyTracks={[]}
         mapTheme="dark"
