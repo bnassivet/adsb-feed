@@ -4,13 +4,13 @@ Captures aircraft positions from a dump1090 receiver, moves them over an MQTT ed
 records them in DuckDB, and shows them live and historically in a Tauri desktop app with
 AI agents on top. An optional Pulsar leg feeds the separate Spark/Delta analytics pipeline.
 
-| Flight Details & Short History | DB History & Analytics | AI Chat |
+| Flight Details & Short History | DB History & Analytics 2D-3D| AI Chat |
 |:---:|:---:|:---:|
-| <a href="rust/adsb-pulsar-client-desktop/docs/screenshots/adsb-tracker-flight-details-short-history.png"><img src="rust/adsb-pulsar-client-desktop/docs/screenshots/adsb-tracker-flight-details-short-history.png" alt="Flight details with short track history" width="260"></a> | <a href="rust/adsb-pulsar-client-desktop/docs/screenshots/adsb-tracker-dbhistory-analytics.png"><img src="rust/adsb-pulsar-client-desktop/docs/screenshots/adsb-tracker-dbhistory-analytics.png" alt="DB History panel with analytics" width="260"></a> | <a href="rust/adsb-pulsar-client-desktop/docs/screenshots/adsb-feed_chat-ai_2026-06-07.png"><img src="rust/adsb-pulsar-client-desktop/docs/screenshots/adsb-feed_chat-ai_2026-06-07.png" alt="AI chat assistant" width="260"></a> |
+| <a href="rust/adsb-pulsar-client-desktop/docs/screenshots/adsb-tracker-flight-details-short-history.png"><img src="rust/adsb-pulsar-client-desktop/docs/screenshots/adsb-tracker-flight-details-short-history.png" alt="Flight details with short track history" width="260"></a> | <a href="rust/adsb-pulsar-client-desktop/docs/screenshots/adsb-tracker-dbhistory-analytics.png"><img src="rust/adsb-pulsar-client-desktop/docs/screenshots/adsb-tracker-dbhistory-analytics.png" alt="DB History panel with analytics" width="260"></a> | <a href="rust/adsb-pulsar-client-desktop/docs/screenshots/adsb-tracker-ai-chat.png"><img src="rust/adsb-pulsar-client-desktop/docs/screenshots/adsb-tracker-ai-chat.png" alt="AI chat assistant" width="260"></a> |
 
-| H3 Density Details | H3 Density Statistics |
-|:---:|:---:|
-| <a href="rust/adsb-pulsar-client-desktop/docs/screenshots/adsb-tracker-h3-density-details.png"><img src="rust/adsb-pulsar-client-desktop/docs/screenshots/adsb-tracker-h3-density-details.png" alt="H3 hexagonal density details" width="260"></a> | <a href="rust/adsb-pulsar-client-desktop/docs/screenshots/adsb-tracker-h3-density-statistics.png"><img src="rust/adsb-pulsar-client-desktop/docs/screenshots/adsb-tracker-h3-density-statistics.png" alt="H3 hexagonal density statistics" width="260"></a> |
+| H3 Density Details | Various metrics and monitoring | 3D Tracks View - Gap filing with external API
+|:---:|:---:|:---:|
+| <a href="rust/adsb-pulsar-client-desktop/docs/screenshots/adsb-tracker-h3-density-details.png"><img src="rust/adsb-pulsar-client-desktop/docs/screenshots/adsb-tracker-h3-density-details.png" alt="H3 hexagonal density details" width="260"></a> | <a href="rust/adsb-pulsar-client-desktop/docs/screenshots/adsb-tracker-metrics-erroneous-sql.png"><img src="rust/adsb-pulsar-client-desktop/docs/screenshots/adsb-tracker-metrics-erroneous-sql.png" alt="Various metrics and monitoring" width="260"></a> | <a href="rust/adsb-pulsar-client-desktop/docs/screenshots/adsb-tracker-tracks-3d-with-opensky.png"><img src="rust/adsb-pulsar-client-desktop/docs/screenshots/adsb-tracker-tracks-3d-with-opensky.png" alt="3D track, OPenSky gapfiler" width="260"></a> |
 
 <sub>Click a screenshot for the full-size image.</sub>
 
