@@ -108,6 +108,8 @@ export interface MapProps {
   weatherBarbs?: boolean;
   /** Draw animated wind particles. */
   weatherParticles?: boolean;
+  /** Draw the wind speed as a colour field under the particles. */
+  weatherField?: boolean;
   /** Rejected positions to draw: point, label and H3 cell. */
   rejectedPositions?: RejectedPosition[];
 }

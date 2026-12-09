@@ -5544,11 +5544,13 @@ last browsed window. The weather then describes the page's window, not the panel
 | `hooks/useWeatherSnapshot.ts` | Hydrate, `adsb:weather`, re-check availability on `adsb:status`; the service view from `adsb:weather-service`, and the pending enable/disable request |
 | `lib/weather-history.ts` | Reading *recorded* weather: payload validation, nearest recorded hour, the analysis span, `weatherTimesFor`, the two mode selectors, the bounded LRU |
 | `hooks/useHistoricalWeather.ts` | Two instants in, two slots out. A sibling of `useWeatherSnapshot`, never an extension: pull-by-time versus push, and the consumer needs two weathers at once |
-| `components/WeatherControls.tsx` | Toggle, level picker, Barbs / Particles display toggles, validity, stale badge, credit; the *Fetch weather* switch and service status |
+| `components/WeatherControls.tsx` | Toggle, level picker, Barbs / Particles / Speed field display toggles, validity, stale badge, credit; the *Fetch weather* switch and service status |
 | `lib/map-gl/layers/weather.ts` `windBarbData` / `windBarbLayer` | One barb per grid point at the level's altitude, MSL pressure tooltip |
 | `lib/wind-particles.ts` | Field sampler, particle simulation, speed buckets and colours — pure, unit-tested |
 | `lib/map-gl/layers/weather.ts` `WindTrails` / `windParticleLayer` / `screenSpawner` | Particle trails as a binary deck.gl `LineLayer`, rewritten every frame (MapGlInner → *Wind particles*) |
-| `components/WindSpeedLegend.tsx` | Particle colour key under the altitude legend, shown only while particles are drawn |
+| `lib/wind-field-raster.ts` | The speed field as an image: u/v upsampled (clamped Catmull-Rom), Mercator-spaced rows, the continuous speed ramp — pure, unit-tested |
+| `lib/map-gl/layers/weather.ts` `windFieldLayer` | The field as a deck.gl `BitmapLayer` at the level's altitude, one cached image per raster |
+| `components/WindSpeedLegend.tsx` | Speed key under the altitude legend: particle buckets, or the field's continuous ramp while the field is drawn |
 
 **Interpolation.** Horizontally bilinear, on **u/v components** — averaging 350° and 010° as
 numbers gives 180°. Vertically linear in ln(p) between the two levels bracketing the
@@ -5598,6 +5600,39 @@ data `lib/weather.ts` already interpolates. The design, in the order a frame run
 
 Known limit: view bounds that cross the antimeridian are not handled; a ±300 NM receiver grid does not
 reach it in practice.
+
+**Speed field.** The Windy look: the wind speed as a colour field under the particles, which
+then turn one neutral colour per theme (`PARTICLE_NEUTRAL`), because the field carries the
+speed and the particles only the flow. Off by default (`adsb-weather-field`).
+
+- **Built once per snapshot and level**, in a `useMemo`, never per frame. `windFieldLayer` keeps
+  one `ImageData` per raster in a `WeakMap`: the deck layers are rebuilt on every bearing or
+  pitch change, and a new image object would upload the texture again each time.
+- **u/v is interpolated, not speed**, as for the particles and the per-aircraft wind: speed
+  interpolation would hide the calm between two opposite winds.
+- **Catmull-Rom, clamped to the cell's corners.** On an 11 x 17 grid, bilinear shows every
+  cell as a diamond. The clamp keeps a sharp step from ringing past its samples. Where the
+  4 x 4 stencil reaches a missing value it falls back to bilinear; a cell with a missing
+  corner is transparent, as `sampleWind` returns nothing there.
+- **Rows are evenly spaced in Web Mercator y.** `BitmapLayer`'s default image coordinate
+  system is the projected (Mercator) plane: rows spaced evenly in latitude would drift
+  several percent off across ten degrees, and the colours would no longer sit under the
+  particles. (`_imageCoordinateSystem: 'lnglat'` would reproject in the shader instead, but it
+  is an experimental prop.)
+- **Ramp**: 0–120 kt in 20 kt stops, the particle buckets' hues plus a purple jet core, shared
+  by the image and the legend (`WIND_SPEED_RAMP`), and the same for both themes; the layer's
+  opacity (0.55) lets the base map through.
+- **At the level's altitude**, like the barbs and particles: four 3D corners and the shared
+  `modelMatrix`. It is the last ground layer, so the particles are slotted in right above it.
+
+**The data is the limit, not the drawing.** The grid is 1° (about 11 x 17 points within
+300 NM); Windy draws ~9 km model output. The field shows the regional pattern (where the jet
+is, how fast) smoothly, but nothing finer than the grid: no valley or coastal effects. A
+denser point grid costs Open-Meteo calls (0.5° hourly would be ~27,000 a day against the
+10,000 free). Full-resolution bulk files were measured (Open-Meteo's `s3://openmeteo`
+`data_spatial/`, 2026-12-09): 19–43 MB per forecast hour for ARPEGE Europe / IFS 0.25°,
+~118 MB for IFS native, the whole domain and every variable per file. Too big for the edge,
+and set aside.
 
 **Per-aircraft wind.** The details panel shows the wind at the aircraft's pressure altitude
 with head/tail and crosswind components along its track — for **live** selections only
@@ -5821,7 +5856,8 @@ Incidentally confirming the two legs are independent: the SBS feed was down thro
 | `adsb-data-engine/src/storage.rs` | `weather_snapshots` DDL, insert with dedupe, listing, fetch |
 | `adsb-data-engine/src/share.rs` | `OBSERVED_TABLES`, per-table remote views |
 | `src/lib/weather.ts`, `src/lib/wind-particles.ts` | Interpolation; particle field and simulation |
-| `src/lib/map-gl/layers/weather.ts`, `src/components/map-gl/MapGlInner.tsx` | Barb and particle layers; the particle frame loop |
+| `src/lib/wind-field-raster.ts` | Speed field image and colour ramp |
+| `src/lib/map-gl/layers/weather.ts`, `src/components/map-gl/MapGlInner.tsx` | Barb, particle and speed-field layers; the particle frame loop |
 | `src/hooks/useCopilotTools.ts`, `src/hooks/useCopilotContext.ts` | `setWeatherLayer`, `getWindAloft`, weather readable |
 | `adsb-agent/src/adsb_agent/tools.py`, `prompt_sections.yaml` | Fallback schemas, routing guideline |
 | `scripts/render-config.py`, `scripts/stack.sh` | `[weather]` rendering, start/stop/doctor |

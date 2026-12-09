@@ -70,6 +70,8 @@ const weather: WeatherControlsProps = {
   onToggleBarbs: vi.fn(),
   showParticles: false,
   onToggleParticles: vi.fn(),
+  showField: false,
+  onToggleField: vi.fn(),
   levels: [850, 250],
   availability: "available",
   validTimeMs: 0,

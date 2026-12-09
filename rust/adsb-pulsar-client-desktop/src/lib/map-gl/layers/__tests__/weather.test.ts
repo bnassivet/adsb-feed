@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import type { IconLayer, LineLayer } from "@deck.gl/layers";
-import { BARB_SIZE, levelAltitudeM, screenSpawner, windBarbData, windBarbLayer, WindTrails, windParticleLayer, TRAIL_KEEP } from "../weather";
+import type { BitmapLayer, IconLayer, LineLayer } from "@deck.gl/layers";
+import { BARB_SIZE, levelAltitudeM, screenSpawner, windBarbData, windBarbLayer, WindTrails, windParticleLayer, TRAIL_KEEP, windFieldLayer, WIND_FIELD_OPACITY, PARTICLE_NEUTRAL_RGBA } from "../weather";
 import { hpaToPressureAltitudeFt, pressureAltitudeToHpa, type WeatherSnapshot, type WindFields } from "@/lib/weather";
 import { windBarbSvg } from "@/lib/wind-barb";
 import { createParticles, PARTICLE_COLORS, speedBucket } from "@/lib/wind-particles";
@@ -209,5 +209,59 @@ describe("screenSpawner", () => {
     expect(spawn(() => values[i++], out)).toBe(true);
     expect(i).toBe(4);
     expect(screenSpawner(() => [10, 10], 100, 100, bounds)(() => 0.5, out)).toBe(false);
+  });
+});
+
+describe("WindTrails neutral palette", () => {
+  it("paints every segment the theme's neutral colour when the field carries the speed", () => {
+    const p = createParticles(1, { south: 46, west: -3, north: 47, east: -2 }, () => 0.5);
+    p.speedKt.fill(110); // the red bucket in the speed palette
+    const trails = new WindTrails(4);
+    trails.record(p, 0, "dark", "neutral");
+    p.reborn.fill(0);
+    p.lon[0] += 0.1;
+    const out = trails.record(p, 0, "dark", "neutral");
+    const [r, g, b] = PARTICLE_NEUTRAL_RGBA.dark;
+    expect(Array.from(out.color.slice(0, 3))).toEqual([r, g, b]);
+  });
+});
+
+describe("windFieldLayer", () => {
+  const raster = {
+    width: 3,
+    height: 3,
+    data: new Uint8ClampedArray(36),
+    bounds: { south: 44, west: -4, north: 46, east: -2 },
+  };
+
+  it("is a bitmap over the raster's bounds, never picked", () => {
+    const layer = windFieldLayer(raster, { level: "surface" }) as BitmapLayer;
+    expect(layer.id).toBe("wind-field");
+    expect(layer.props.pickable).toBe(false);
+    expect(layer.props.bounds).toEqual([[-4, 44, 0], [-4, 46, 0], [-2, 46, 0], [-2, 44, 0]]);
+    expect(layer.props.opacity).toBe(WIND_FIELD_OPACITY);
+  });
+
+  it("sits at the level's altitude, with the barbs and particles", () => {
+    const layer = windFieldLayer(raster, { level: 250, opacity: 0.4 }) as BitmapLayer;
+    const z = levelAltitudeM(250);
+    expect((layer.props.bounds as unknown as number[][]).every((corner) => corner[2] === z)).toBe(true);
+    expect(layer.props.opacity).toBe(0.4);
+  });
+
+  it("hands deck.gl the pixels and their size", () => {
+    const layer = windFieldLayer(raster, { level: "surface" }) as BitmapLayer;
+    const image = layer.props.image as unknown as { width: number; height: number; data: Uint8ClampedArray };
+    expect(image.width).toBe(3);
+    expect(image.height).toBe(3);
+    expect(image.data).toBe(raster.data);
+  });
+
+  it("reuses the image for the same raster, so a camera move does not re-upload the texture", () => {
+    const a = windFieldLayer(raster, { level: "surface" }) as BitmapLayer;
+    const b = windFieldLayer(raster, { level: "surface", opacity: 0.3 }) as BitmapLayer;
+    expect(b.props.image).toBe(a.props.image);
+    const other = windFieldLayer({ ...raster }, { level: "surface" }) as BitmapLayer;
+    expect(other.props.image).not.toBe(a.props.image);
   });
 });

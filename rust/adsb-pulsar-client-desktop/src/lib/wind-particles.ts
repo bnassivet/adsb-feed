@@ -98,6 +98,15 @@ export const PARTICLE_COLORS: Record<MapTheme, readonly string[]> = {
   ],
 };
 
+/**
+ * One trail colour per theme for when the speed field is drawn under the
+ * particles: the field carries the speed, the particles only the flow.
+ */
+export const PARTICLE_NEUTRAL: Record<MapTheme, string> = {
+  dark: "rgba(255, 255, 255, 0.8)",
+  light: "rgba(15, 23, 42, 0.7)",
+};
+
 const DEG = Math.PI / 180;
 const GRID_EPS = 1e-9;
 

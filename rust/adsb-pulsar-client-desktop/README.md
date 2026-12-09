@@ -107,7 +107,7 @@ opacity slider; hover information can be switched off where there is any.
 
 | Layer | What it shows | Source | Needs |
 |---|---|---|---|
-| Weather | Winds aloft as barbs or particles, MSL pressure | Open-Meteo, through the optional weather service | MQTT source |
+| Weather | Winds aloft as barbs, particles or a colour speed field, MSL pressure | Open-Meteo, through the optional weather service | MQTT source |
 | Rain radar | Latest 5-minute rainfall over France; *Animate last hour* with a time bar on the map | Météo-France (Données Publiques Radar) | free API key |
 | METAR | Stations coloured by flight category; QNH gives the selected aircraft its altitude MSL | AviationWeather.gov | — |
 | Airspaces | Controlled and special-use airspace, filter by type; the ones above the selected aircraft, with inside / below / above | openAIP | free API key |
