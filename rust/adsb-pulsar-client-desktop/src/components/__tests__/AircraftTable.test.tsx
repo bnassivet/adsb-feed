@@ -3,6 +3,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AircraftTable } from "../AircraftTable";
 import type { AircraftTrack, TrackSection } from "@/lib/types";
+import { altitudeToColor, readableOn } from "@/lib/colors";
 
 // Sorting moved into the grid (DataGrid); the spread is kept so the tests read as before.
 const defaultSortProps = {} as const;
@@ -869,5 +870,31 @@ describe("search, filters and range selection", () => {
     await user.click(screen.getByRole("columnheader", { name: /Hdg/ }));
     const keys = screen.getAllByTestId(/^row-/).map(r => r.getAttribute("data-key"));
     expect(keys).toEqual(["B", "C", "A"]);
+  });
+});
+
+describe("AircraftTable altitude colour", () => {
+  const PANEL_BG = "#0f172a";
+  const cell = () => screen.getByText("12,000") as HTMLElement;
+  const cssRgb = (c: string) => c.replace(/\s+/g, "");
+
+  it("follows the map's light theme, made readable on the dark panel", () => {
+    render(<AircraftTable tracks={[makeTrack("A1", { altitude: 12000 })]} mapTheme="light" />);
+    const expected = readableOn(altitudeToColor(12000, "light"), PANEL_BG, 4.5);
+    expect(cssRgb(cell().style.color)).toBe(expected);
+    // Same hue family as the map: green at 12,000 ft, not the dark scale's cyan.
+    expect(expected).not.toBe(altitudeToColor(12000, "dark"));
+  });
+
+  it("keeps the dark scale in dark theme", () => {
+    render(<AircraftTable tracks={[makeTrack("A1", { altitude: 12000 })]} mapTheme="dark" />);
+    expect(cssRgb(cell().style.color)).toBe(altitudeToColor(12000, "dark"));
+  });
+
+  it("recolours when the theme changes", () => {
+    const tracks = [makeTrack("A1", { altitude: 12000 })];
+    const { rerender } = render(<AircraftTable tracks={tracks} mapTheme="dark" />);
+    rerender(<AircraftTable tracks={tracks} mapTheme="light" />);
+    expect(cssRgb(cell().style.color)).toBe(readableOn(altitudeToColor(12000, "light"), PANEL_BG, 4.5));
   });
 });

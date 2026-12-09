@@ -11,6 +11,7 @@ import { cssToRgb } from "@/lib/deck-dots";
 import { buildDensityTooltip } from "@/lib/density-tooltip";
 import type { DensityAltitudeRange, DensityProperties } from "@/lib/h3-density";
 import { zoomToH3Resolution, type DensityMetric, type DensityTooltipMode } from "@/lib/types";
+import { DEFAULT_DENSITY_INTENSITY } from "@/lib/density-intensity";
 import { toAppZoom } from "../zoom";
 import type { Rgba } from "./tracks";
 
@@ -23,6 +24,14 @@ export function densityAltitudeRange(min: number, max: number): DensityAltitudeR
 export function densityResolution(maplibreZoom: number): number {
   return zoomToH3Resolution(Math.round(toAppZoom(maplibreZoom)));
 }
+
+/**
+ * Opacity ceilings for any intensity: the cells sit over the base map and the
+ * traffic, and must never hide either.
+ */
+export const DENSITY_MAX_FILL_ALPHA = 0.6;
+export const DENSITY_MAX_LINE_ALPHA = 0.9;
+
 
 const isAltitude = (m: DensityMetric) => m === "altitude" || m === "altitude_min" || m === "altitude_max";
 
@@ -47,7 +56,10 @@ export function densityCells(
   theme: MapTheme,
   tooltipMode: DensityTooltipMode,
   receiver?: { lat: number; lng: number; alt: number | null },
+  /** Multiplies fill and outline opacity, up to the ceilings above. */
+  intensity: number = DEFAULT_DENSITY_INTENSITY,
 ): DensityCell[] {
+  const k = intensity > 0 ? intensity : DEFAULT_DENSITY_INTENSITY;
   const describe = (p: DensityProperties) => buildDensityTooltip(tooltipMode, p, metric, receiver);
   return fc.features.map((f) => {
     const p = f.properties;
@@ -64,8 +76,8 @@ export function densityCells(
       fillA = fillOpacity;
       lineA = 0.4;
     }
-    const a = (x: number): Rgba => [rgb[0], rgb[1], rgb[2], Math.round(x * 255)];
-    return new DensityCell(f.geometry.coordinates[0], a(fillA), a(lineA), p, describe);
+    const a = (x: number, max: number): Rgba => [rgb[0], rgb[1], rgb[2], Math.round(Math.min(max, x * k) * 255)];
+    return new DensityCell(f.geometry.coordinates[0], a(fillA, DENSITY_MAX_FILL_ALPHA), a(lineA, DENSITY_MAX_LINE_ALPHA), p, describe);
   });
 }
 

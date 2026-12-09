@@ -26,6 +26,7 @@ import { rangeLineData, rangeLineLayers } from "@/lib/map-gl/layers/range-lines"
 import { flightPathLayers } from "@/lib/map-gl/layers/flight-path";
 import { simRouteLayer, simRoutePaths } from "@/lib/map-gl/layers/sim-routes";
 import { densityAltitudeRange, densityCells, densityLayer, densityResolution } from "@/lib/map-gl/layers/density";
+import { DEFAULT_DENSITY_INTENSITY } from "@/lib/density-intensity";
 import { computeH3Density } from "@/lib/h3-density";
 import { airspaceData, airspaceLayer } from "@/lib/map-gl/layers/airspaces";
 import { metarData, metarLayer } from "@/lib/map-gl/layers/metars";
@@ -143,6 +144,7 @@ export function MapGlInner(props: MapProps) {
     densityAltitudeMin,
     densityAltitudeMax,
     densityTooltipMode,
+    densityIntensity = DEFAULT_DENSITY_INTENSITY,
     eventsOfInterest = NO_EVENTS,
     rejectedPositions = NO_REJECTED,
     openSky = null,
@@ -270,8 +272,8 @@ export function MapGlInner(props: MapProps) {
   const density = useMemo(() => {
     if (!showDensity) return [];
     const fc = computeH3Density(densityTracks, densityMetric, densityRes, densityAltitudeRange(densityAltitudeMin, densityAltitudeMax));
-    return densityCells(fc, densityMetric, mapTheme, densityTooltipMode, receiverLocation);
-  }, [showDensity, densityTracks, densityMetric, densityRes, densityAltitudeMin, densityAltitudeMax, mapTheme, densityTooltipMode, receiverLocation]);
+    return densityCells(fc, densityMetric, mapTheme, densityTooltipMode, receiverLocation, densityIntensity);
+  }, [showDensity, densityTracks, densityMetric, densityRes, densityAltitudeMin, densityAltitudeMax, mapTheme, densityTooltipMode, receiverLocation, densityIntensity]);
 
   const events = useMemo(() => eventLayers(eventsOfInterest), [eventsOfInterest]);
   const rejected = useMemo(

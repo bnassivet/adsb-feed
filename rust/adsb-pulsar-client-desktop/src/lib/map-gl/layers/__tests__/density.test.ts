@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { PolygonLayer } from "@deck.gl/layers";
-import { densityAltitudeRange, densityCells, densityLayer, densityResolution } from "../density";
+import { DENSITY_MAX_FILL_ALPHA, DENSITY_MAX_LINE_ALPHA, densityAltitudeRange, densityCells, densityLayer, densityResolution } from "../density";
 import { computeH3Density } from "@/lib/h3-density";
 import { altitudeToColor, densityColor } from "@/lib/colors";
 import { cssToRgb } from "@/lib/deck-dots";
@@ -53,6 +53,41 @@ describe("densityCells", () => {
     const [c] = densityCells(fc, "positions", "dark", "extended", receiver);
     expect(c.tooltip).toBe(buildDensityTooltip("extended", fc.features[0].properties, "positions", receiver));
     expect(densityCells(fc, "positions", "dark", "off")[0].tooltip).toBeNull();
+  });
+});
+
+describe("densityCells intensity", () => {
+  const fc = computeH3Density(tracks, "positions", 7);
+  const alpha = (c: { fill: number[]; line: number[] }) => [c.fill[3], c.line[3]];
+
+  it("defaults to the unscaled look", () => {
+    expect(densityCells(fc, "positions", "dark", "off", undefined, 1).map(alpha))
+      .toEqual(densityCells(fc, "positions", "dark", "off").map(alpha));
+  });
+
+  it("scales fill and outline opacity, colour unchanged", () => {
+    const alt = computeH3Density(tracks, "altitude", 7);
+    const [base] = densityCells(alt, "altitude", "light", "off");
+    const [strong] = densityCells(alt, "altitude", "light", "off", undefined, 2);
+    expect(strong.fill.slice(0, 3)).toEqual(base.fill.slice(0, 3));
+    expect(strong.fill[3]).toBe(Math.round(0.16 * 255));
+    expect(strong.line[3]).toBe(Math.round(0.4 * 255));
+    const [faint] = densityCells(alt, "altitude", "light", "off", undefined, 0.5);
+    expect(faint.fill[3]).toBe(Math.round(0.04 * 255));
+  });
+
+  it("stays transparent at any intensity", () => {
+    for (const c of densityCells(fc, "positions", "light", "off", undefined, 100)) {
+      expect(c.fill[3]).toBeLessThanOrEqual(Math.round(DENSITY_MAX_FILL_ALPHA * 255));
+      expect(c.line[3]).toBeLessThanOrEqual(Math.round(DENSITY_MAX_LINE_ALPHA * 255));
+    }
+    expect(DENSITY_MAX_FILL_ALPHA).toBeLessThanOrEqual(0.6);
+  });
+
+  it("treats a non-positive or invalid intensity as the default", () => {
+    const base = densityCells(fc, "positions", "dark", "off").map(alpha);
+    expect(densityCells(fc, "positions", "dark", "off", undefined, NaN).map(alpha)).toEqual(base);
+    expect(densityCells(fc, "positions", "dark", "off", undefined, -1).map(alpha)).toEqual(base);
   });
 });
 

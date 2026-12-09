@@ -71,6 +71,8 @@ export interface MapProps {
   densityAltitudeMin: number;
   densityAltitudeMax: number;
   densityTooltipMode: DensityTooltipMode;
+  /** Opacity factor of the H3 cells, 1 = default (`lib/density-intensity.ts`). */
+  densityIntensity?: number;
   liveColorMode: AltitudeColorMode;
   historyColorMode: AltitudeColorMode;
   importedTracks?: AircraftTrack[];
