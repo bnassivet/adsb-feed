@@ -42,6 +42,9 @@ export interface DotBufferOptions {
   /** Add each point's altitude in metres as z (unknown: on the ground), for
    *  a map that can be pitched (MapLibre). */
   withAltitude?: boolean;
+  /** Leave out tracks with fewer positions. Default 2: one point is no trail
+   *  of dots, but it is a place to hang a leg from (`map-gl/layers/legs.ts`). */
+  minPoints?: number;
 }
 
 const FT_TO_M = 0.3048;
@@ -79,7 +82,7 @@ export function buildDotBuffers(tracks: readonly AircraftTrack[], opts: DotBuffe
   const from = opts.from;
   const kept = tracks.filter(
     (t) =>
-      t.positions.length >= 2 &&
+      t.positions.length >= (opts.minPoints ?? 2) &&
       (!opts.only || opts.only.has(trackKey(t))) &&
       (!from || from(t) < t.positions.length),
   );

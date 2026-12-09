@@ -18,7 +18,7 @@ Connects to a [dump1090](https://github.com/flightaware/dump1090) receiver — d
 
 ### Real-Time Tracking
 - Live aircraft positions on a MapLibre GL + deck.gl map with altitude-based color coding
-- Tilt and rotate the map: aircraft, trails and labels are drawn at their altitude (exaggeration adjustable)
+- Tilt and rotate the map: aircraft, trails and labels are drawn at their altitude (exaggeration adjustable; ground legs as lines or markers, with adjustable opacity)
 - Heading-rotated aircraft, line trails, and GPU dot rendering for hundreds of thousands of points
 - Configurable filters: callsign search, altitude range, ground speed range
 - Metrics dashboard: messages/sec, throughput, queue depth, error rate, uptime

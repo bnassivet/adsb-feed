@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { ScatterplotLayer } from "@deck.gl/layers";
-import { DotLayerBuilder, DOT_STYLE, SELECTED_EXTRA_RADIUS, dotSets } from "../deck-dot-layers";
+import { DotLayerBuilder, DOT_STYLE, SELECTED_EXTRA_RADIUS, dotSets, legSets } from "../deck-dot-layers";
 import type { AircraftTrack, Positions } from "../types";
 import { altitudeMatrix } from "../map-gl/altitude";
 
@@ -121,13 +121,6 @@ describe("dotSets", () => {
 });
 
 describe("DotLayerBuilder in 3D (the MapLibre map)", () => {
-  type LineData = {
-    length: number;
-    attributes: { getSourcePosition: { value: Float32Array; size: number }; getTargetPosition: { value: Float32Array; size: number } };
-  };
-  const lineData = (layers: unknown[], id: string) =>
-    (layers as ScatterplotLayer[]).find((l) => l.id === id)!.props.data as unknown as LineData;
-
   it("draws dots facing the camera when asked, so a tilted map shows discs, not ellipses", () => {
     const sets = [{ type: "live" as const, tracks: [A], colorMode: "plot" as const }];
     const billboard = new DotLayerBuilder({ withAltitude: true, billboard: true }).build(sets, NONE, "dark") as ScatterplotLayer[];
@@ -136,57 +129,32 @@ describe("DotLayerBuilder in 3D (the MapLibre map)", () => {
     expect(flat[0].props.billboard).toBe(false);
   });
 
-  it("adds no drop lines unless asked (a flat map has nothing to drop)", () => {
+  it("draws no legs: those are LegLayerBuilder's (lib/map-gl/layers/legs.ts), in both styles", () => {
     const layers = new DotLayerBuilder({ withAltitude: true }).build(
       [{ type: "live", tracks: [A, B], colorMode: "plot" }],
       new Set(["A"]),
       "dark",
     );
-    expect(ids(layers).some((id) => id.includes("drop"))).toBe(false);
+    expect(ids(layers).some((id) => id.includes("drop") || id.includes("leg"))).toBe(false);
+  });
+});
+
+describe("legSets", () => {
+  const inputs = {
+    historyTracks: [A], dbHistoryTracks: [], importedTracks: [B], tracks: [A, B],
+    showPositions: true, historyColorMode: "plot" as const, liveColorMode: "track" as const,
+  };
+
+  it("gives the leg builder the same sets in line style, where there are no dots", () => {
+    expect(dotSets({ ...inputs, trajectoryStyle: "line" })).toEqual([]);
+    expect(legSets(inputs).map((s) => s.type)).toEqual(["history", "imported", "live"]);
   });
 
-  it("drops a line from each live aircraft's current position to the ground, below the dots", () => {
-    const layers = new DotLayerBuilder({ withAltitude: true }).build(
-      [{ type: "live", tracks: [A, B], colorMode: "plot" }],
-      NONE,
-      "dark",
-      { dropLines: true },
-    );
-    expect(ids(layers)).toEqual(["live-drop-heads", "live-hot"]);
-    const d = lineData(layers, "live-drop-heads");
-    expect(d.length).toBe(2);
-    const src = d.attributes.getSourcePosition.value;
-    const dst = d.attributes.getTargetPosition.value;
-    // A's last point: -73.2, 45.2 at 12,000 ft.
-    expect(Array.from(src.slice(0, 3))).toEqual([expect.closeTo(-73.2), expect.closeTo(45.2), expect.closeTo(3657.6)]);
-    expect(Array.from(dst.slice(0, 3))).toEqual([expect.closeTo(-73.2), expect.closeTo(45.2), 0]);
+  it("is what the dot style draws", () => {
+    expect(dotSets({ ...inputs, trajectoryStyle: "dots" })).toEqual(legSets(inputs));
   });
 
-  it("drops a curtain under every point of the selected tracks, in every set", () => {
-    const layers = new DotLayerBuilder({ withAltitude: true }).build(
-      [{ type: "history", tracks: [A, B], colorMode: "plot" }],
-      new Set(["A"]),
-      "dark",
-      { dropLines: true },
-    );
-    expect(ids(layers)).toEqual(["history-drop-selected", "history-hot", "history-selected"]);
-    expect(lineData(layers, "history-drop-selected").length).toBe(3);
-  });
-
-  it("lets drop lines follow the altitude scale like the dots", () => {
-    const m = altitudeMatrix(2);
-    const layers = new DotLayerBuilder({ withAltitude: true }).build(
-      [{ type: "live", tracks: [A], colorMode: "plot" }],
-      NONE,
-      "dark",
-      { dropLines: true, modelMatrix: m },
-    ) as ScatterplotLayer[];
-    expect(layers.every((l) => l.props.modelMatrix === m)).toBe(true);
-  });
-
-  it("does not pick drop lines: hovering a stem must not show a dot tooltip", () => {
-    const b = new DotLayerBuilder({ withAltitude: true });
-    b.build([{ type: "live", tracks: [A], colorMode: "plot" }], NONE, "dark", { dropLines: true });
-    expect(b.pick("live-drop-heads", 0)).toBeNull();
+  it("leaves live out when positions are hidden", () => {
+    expect(legSets({ ...inputs, showPositions: false }).map((s) => s.type)).toEqual(["history", "imported"]);
   });
 });

@@ -9,6 +9,7 @@ import { MetarControls, type MetarControlsProps } from "./MetarControls";
 import { RadarControls, type RadarControlsProps } from "./RadarControls";
 import { SeaControls, type SeaControlsProps } from "./SeaControls";
 import { AltitudeExaggerationControl } from "./AltitudeExaggerationControl";
+import { TrackLegsControl } from "./TrackLegsControl";
 import { ReliefControls, type ReliefControlsProps } from "./ReliefControls";
 import { BuildingsControls, type BuildingsControlsProps } from "./BuildingsControls";
 import type { ReactNode } from "react";
@@ -576,6 +577,7 @@ export function FiltersPanel({ filters, onChange, trackCount, totalCount, showHi
         )}
         <Section title="3D view" nested>
           <AltitudeExaggerationControl />
+          <TrackLegsControl />
         </Section>
       </Section>
 
