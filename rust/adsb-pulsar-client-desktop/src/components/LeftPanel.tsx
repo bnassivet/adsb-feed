@@ -52,6 +52,15 @@ interface LeftPanelProps {
   onClearImported: () => void;
   includeImportedInDensity: boolean;
   onToggleIncludeImportedInDensity: () => void;
+  /** Whether OpenSky tracks count in the H3 density (off: receiver data only). */
+  includeOpenSkyInDensity: boolean;
+  onToggleIncludeOpenSkyInDensity: () => void;
+  /** H3 resolution per app zoom level; the editor shows only with a change handler. */
+  densityResolutions?: readonly number[];
+  /** The map's app zoom, highlighted in the editor. */
+  densityResolutionZoom?: number | null;
+  onDensityResolutionChange?: (appZoom: number, res: number) => void;
+  onDensityResolutionReset?: () => void;
   showReceiver: boolean;
   onToggleReceiver: () => void;
   hasReceiverLocation: boolean;

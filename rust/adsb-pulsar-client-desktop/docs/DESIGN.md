@@ -774,6 +774,8 @@ accumulation even when users navigate to Settings or other pages.
 - `historyColorMode: AltitudeColorMode`: Color mode for history tracks (persisted)
 - `showImported: boolean`: Visibility of imported GeoJSON tracks (persisted)
 - `includeImportedInDensity: boolean`: Include imported tracks in H3 density (persisted)
+- `includeOpenSkyInDensity: boolean`: Include OpenSky tracks in H3 density (persisted, off by default)
+- `densityResolutions: number[]`: H3 resolution per app zoom level (persisted, normalised on read; see *H3 resolution per zoom*)
 - `selectedHexIdents: Set<string>`: Currently selected aircraft hex_idents (multi-select via Ctrl/Cmd click, Shift range)
 - `lastSelectedHexIdent: string | null`: Anchor for shift-range selection and auto-scroll target
 - `hiddenSections: Map<TrackSection, Set<string>>`: Per-section track visibility — maps each `TrackSection` to a set of hidden hex_idents. Group visibility is derived (not stored separately)
@@ -4019,6 +4021,9 @@ The application includes a built-in simulation mode that animates 20 aircraft al
 | `adsb-history-color-mode` | `AltitudeColorMode` | `"track"` | Color mode for history tracks |
 | `adsb-show-imported` | `boolean` | `true` | Toggle visibility of imported tracks |
 | `adsb-include-imported-density` | `boolean` | `false` | Include imported in H3 density |
+| `adsb-include-opensky-density` | `boolean` | `false` | Include OpenSky tracks in H3 density |
+| `adsb-density-resolution-by-zoom` | `number[]` (23) | built-in rule | H3 resolution per app zoom 1-23 |
+| `adsb-density-resolution-editor-open` | `boolean` | `false` | "Cell size per zoom" fold state |
 | `adsb-density-intensity-dark`, `adsb-density-intensity-light` | `number` | `1` | Opacity factor of the H3 cells, one per map theme (`useDensityIntensity`), 0.25–4 (slider 25–400 %); the slider shows and sets the current theme's. A stored value out of range reads as the default. Fill alpha is capped at 0.6 and outline at 0.9 (`DENSITY_MAX_*_ALPHA` in `lib/map-gl/layers/density.ts`), so the cells stay transparent at any setting |
 | `adsb-details-panel-open` | `boolean` | `true` | Details panel expanded vs. collapsed |
 | `adsb-details-panel-width` | `number` | `280` | Details panel width in px (200–480) |
@@ -4202,12 +4207,35 @@ There is no separate `hiddenGroups` state. Group visibility is **derived**:
 
 ### Density Overlay Independence
 
-The H3 density overlay is **not affected** by per-track or per-group visibility toggles. `densityTracks` is computed from unfiltered track arrays:
+The H3 density overlay is **not affected** by per-track or per-group visibility toggles. `densityTracks` is computed from unfiltered track arrays by `selectDensityTracks` (`lib/density-tracks.ts`):
 
-- **Live mode**: `allTracks + history + (imported if includeImportedInDensity)`
+- **Live mode**: `allTracks + history + (imported if includeImportedInDensity) + (live OpenSky tracks if includeOpenSkyInDensity)`
 - **Analysis mode**: `analysis`
 
-Density is controlled exclusively by the left panel toggles (`showDensity`, `includeImportedInDensity`, altitude range). This separation ensures that density always represents "what coverage do I have" regardless of which individual tracks are visible on the map.
+**OpenSky tracks are left out unless *Include OpenSky* is ticked** (`includeOpenSkyInDensity`, off by default). That covers both modes. Recorded OpenSky flights reach `history` when *Include OpenSky history* is on, and they reach `analysis` when added from the table. Every one of them carries `source: "opensky"` (`isOpenSkyTrack`). Without this filter the receiver's coverage map showed hexes it never heard. The DB History statistics are unaffected: they are queried server-side from `positions`, which never holds OpenSky rows.
+
+Density is controlled exclusively by the left panel toggles (`showDensity`, `includeImportedInDensity`, `includeOpenSkyInDensity`, altitude range). This separation ensures that density always represents "what coverage do I have" regardless of which individual tracks are visible on the map.
+
+### H3 resolution per zoom
+
+The density's cell size at each zoom level is a table the user edits while the map runs. It is
+under *Cell size per zoom* in the density section (`DensityResolutionEditor`), and the pure logic
+is in `lib/h3-zoom-resolution.ts`.
+
+- The table has **one entry per app (Leaflet-unit) zoom level, 1-23**. That is MapLibre's default
+  range 0-22, shifted by `toAppZoom`. Values are H3 resolutions 0-15. Each option shows H3's
+  average edge length (`getHexagonEdgeLengthAvg`), so the user picks a size, not a bare number.
+- **The defaults are the built-in rule**, `zoomToH3Resolution` (≤5→3, 6→4, 7→5, 8-9→6, 10-11→7,
+  12-13→8, ≥14→7). `DEFAULT_RESOLUTION_TABLE` is built by calling it, so an untouched table draws
+  what the app always drew. *Reset to defaults* restores it.
+- **Normalised on read** (`normalizeResolutionTable`). A missing, non-numeric or out-of-range entry
+  falls back to its zoom's default or is clamped, so a stale or hand-edited localStorage value
+  never breaks the map.
+- `densityResolution(zoom, table)` reads it when a move ends, as before. Rejected positions use the
+  same `densityRes` for their cells, so they follow the table too.
+- The map reports its rounded app zoom on `moveend` (`onZoomEnd`). The editor highlights that row,
+  so a change can be seen on the map at once.
+- DB History statistics are not affected: they do not use this table.
 
 ### Track labels
 

@@ -6,6 +6,7 @@ import { altitudeToColor, densityColor } from "@/lib/colors";
 import { cssToRgb } from "@/lib/deck-dots";
 import { buildDensityTooltip } from "@/lib/density-tooltip";
 import { zoomToH3Resolution } from "@/lib/types";
+import { DEFAULT_RESOLUTION_TABLE, withResolution } from "@/lib/h3-zoom-resolution";
 import { track } from "./fixtures";
 
 const tracks = [
@@ -23,6 +24,12 @@ describe("densityAltitudeRange", () => {
 describe("densityResolution", () => {
   it("uses the app's (Leaflet) zoom, rounded, as on the Leaflet map", () => {
     expect(densityResolution(6.6)).toBe(zoomToH3Resolution(8));
+  });
+
+  it("reads a user's table, keyed by app zoom", () => {
+    const table = withResolution(DEFAULT_RESOLUTION_TABLE, 8, 11);
+    expect(densityResolution(6.6, table)).toBe(11);
+    expect(densityResolution(5.6, table)).toBe(zoomToH3Resolution(7));
   });
 });
 

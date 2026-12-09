@@ -36,6 +36,8 @@ const baseProps = {
   onClearImported: vi.fn(),
   includeImportedInDensity: false,
   onToggleIncludeImportedInDensity: vi.fn(),
+  includeOpenSkyInDensity: false,
+  onToggleIncludeOpenSkyInDensity: vi.fn(),
   showReceiver: true,
   onToggleReceiver: vi.fn(),
   showPositions: true,
