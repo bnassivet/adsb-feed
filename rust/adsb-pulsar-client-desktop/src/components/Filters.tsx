@@ -10,6 +10,7 @@ import { RadarControls, type RadarControlsProps } from "./RadarControls";
 import { SeaControls, type SeaControlsProps } from "./SeaControls";
 import { AltitudeExaggerationControl } from "./AltitudeExaggerationControl";
 import { ReliefControls, type ReliefControlsProps } from "./ReliefControls";
+import { BuildingsControls, type BuildingsControlsProps } from "./BuildingsControls";
 import type { ReactNode } from "react";
 import { compileCallsignQuery } from "@/lib/callsign-match";
 import { SavedFiltersControl } from "./SavedFilters";
@@ -92,6 +93,8 @@ interface Props {
   sea?: SeaControlsProps;
   /** Relief controls. Optional: without them there is no relief section. */
   relief?: ReliefControlsProps;
+  /** Buildings controls. Optional: without them there is no buildings section. */
+  buildings?: BuildingsControlsProps;
   savedFilters?: SavedFiltersProps;
 }
 
@@ -134,7 +137,7 @@ const SOURCE_OPTIONS: { value: TrackSource; label: string; title: string }[] = [
   { value: "opensky", label: "OpenSky", title: "Only OpenSky tracks and positions, live and history" },
 ];
 
-export function FiltersPanel({ filters, onChange, trackCount, totalCount, showHistory, onToggleHistory, includeOpenSkyHistory, onToggleIncludeOpenSkyHistory, historyCount, historyWindowCount, showDensity, onToggleDensity, densityMetric, onDensityMetricChange, densityAltitudeMin, densityAltitudeMax, onDensityAltitudeChange, densityTooltipMode, onDensityTooltipModeChange, liveColorMode, onLiveColorModeChange, historyColorMode, onHistoryColorModeChange, importedCount, showImported, onToggleImported, onClearImported, includeImportedInDensity, onToggleIncludeImportedInDensity, showReceiver, onToggleReceiver, hasReceiverLocation, showPositions, onTogglePositions, showLabels, onToggleLabels, historySliderMin, historySliderMax, historySliderRange, onHistoryTimeChange, showEvents, onToggleEvents, eventsCount, eventFilterMode, onEventFilterModeChange, eventUpcomingDays, onEventUpcomingDaysChange, eventTimeRangeStart, eventTimeRangeEnd, onEventTimeRangeChange, weather, openSky, airspaces, metar, radar, sea, relief, savedFilters }: Props) {
+export function FiltersPanel({ filters, onChange, trackCount, totalCount, showHistory, onToggleHistory, includeOpenSkyHistory, onToggleIncludeOpenSkyHistory, historyCount, historyWindowCount, showDensity, onToggleDensity, densityMetric, onDensityMetricChange, densityAltitudeMin, densityAltitudeMax, onDensityAltitudeChange, densityTooltipMode, onDensityTooltipModeChange, liveColorMode, onLiveColorModeChange, historyColorMode, onHistoryColorModeChange, importedCount, showImported, onToggleImported, onClearImported, includeImportedInDensity, onToggleIncludeImportedInDensity, showReceiver, onToggleReceiver, hasReceiverLocation, showPositions, onTogglePositions, showLabels, onToggleLabels, historySliderMin, historySliderMax, historySliderRange, onHistoryTimeChange, showEvents, onToggleEvents, eventsCount, eventFilterMode, onEventFilterModeChange, eventUpcomingDays, onEventUpcomingDaysChange, eventTimeRangeStart, eventTimeRangeEnd, onEventTimeRangeChange, weather, openSky, airspaces, metar, radar, sea, relief, buildings, savedFilters }: Props) {
   const callsignError = filters.callsignRegex
     ? compileCallsignQuery(filters.callsign, true).error
     : null;
@@ -564,6 +567,11 @@ export function FiltersPanel({ filters, onChange, trackCount, totalCount, showHi
         {relief && (
           <Section title="Relief" nested>
             <ReliefControls {...relief} />
+          </Section>
+        )}
+        {buildings && (
+          <Section title="Buildings" nested>
+            <BuildingsControls {...buildings} />
           </Section>
         )}
         <Section title="3D view" nested>

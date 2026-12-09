@@ -97,6 +97,7 @@ const NO_REJECTED: RejectedPosition[] = [];
 const METAR_PICK_PX = 10;
 const sameStack = (a: Airspace[], b: Airspace[]) => a.length === b.length && a.every((x, i) => x.id === b[i].id);
 const NO_RELIEF = { show: false, opacity: 0 };
+const NO_BUILDINGS = { show: false, opacity: 0 };
 const NO_SEA: SeaSettings = { seamarks: false, seamarkOpacity: 0, depthColours: false, depthContours: false, depthOpacity: 0 };
 
 /** Every base map the cache can be asked for, so a tile request needs no React state. */
@@ -114,6 +115,7 @@ export function MapGlInner(props: MapProps) {
     metarHoverInfo = true,
     metarNowMs = 0,
     relief = NO_RELIEF,
+    buildings = NO_BUILDINGS,
     sea = NO_SEA,
     seamarkItems = NO_SEAMARKS,
     onSeamarkCells,
@@ -173,6 +175,7 @@ export function MapGlInner(props: MapProps) {
   // Keyed on values, not on the settings objects, which the page may rebuild
   // every render: an unchanged ground is then not even diffed.
   const { show: reliefShow, opacity: reliefOpacity } = relief;
+  const { show: buildingsShow, opacity: buildingsOpacity } = buildings;
   const { seamarks, seamarkOpacity, depthColours, depthContours, depthOpacity } = sea;
   const hasAirspaces = airspaces.length > 0;
   const hasMetars = metars.length > 0;
@@ -188,11 +191,12 @@ export function MapGlInner(props: MapProps) {
         basemap: tileConfig(mapTheme, CARTO_API_KEY),
         theme: mapTheme,
         relief: { show: reliefShow, opacity: reliefOpacity },
+        buildings: { show: buildingsShow, opacity: buildingsOpacity },
         sea: { seamarks, seamarkOpacity, depthColours, depthContours, depthOpacity },
         radar,
         radarOpacity,
       }),
-    [mapTheme, reliefShow, reliefOpacity, seamarks, seamarkOpacity, depthColours, depthContours, depthOpacity, radar, radarOpacity, hasAirspaces, hasMetars, weatherCredit],
+    [mapTheme, reliefShow, reliefOpacity, buildingsShow, buildingsOpacity, seamarks, seamarkOpacity, depthColours, depthContours, depthOpacity, radar, radarOpacity, hasAirspaces, hasMetars, weatherCredit],
   );
   // Altitude grows with the pitch: none on a flat map, exaggerated height when
   // tilted (Map Layers → 3D view), one factor for every layer.

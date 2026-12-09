@@ -36,11 +36,12 @@
 33. [Rain radar (Météo-France)](#rain-radar-météo-france)
 34. [Sea overlays (OpenSeaMap, EMODnet)](#sea-overlays-openseamap-emodnet)
 35. [Relief (hillshade)](#relief-hillshade)
-36. [What's here? and height above ground](#whats-here-and-height-above-ground)
-37. [Observability (Prometheus)](#observability-prometheus)
-38. [Track Table (DataGrid)](#track-table-datagrid)
-39. [Message Rate History & Statistics](#message-rate-history--statistics)
-40. [SQL Workbook](#sql-workbook)
+36. [Buildings (3D)](#buildings-3d)
+37. [What's here? and height above ground](#whats-here-and-height-above-ground)
+38. [Observability (Prometheus)](#observability-prometheus)
+39. [Track Table (DataGrid)](#track-table-datagrid)
+40. [Message Rate History & Statistics](#message-rate-history--statistics)
+41. [SQL Workbook](#sql-workbook)
 
 ---
 
@@ -1078,7 +1079,7 @@ behind the switch.
 
 | | MapLibre (style) | deck.gl (layers) |
 |---|---|---|
-| Owns | the **ground**: base map, `hillshade` relief from Terrarium elevation, EMODnet depth, OpenSeaMap seamarks, radar frames. What will drape over terrain in phase 3 | **everything that comes from React state**: dots, tracks, aircraft, labels, H3 density, airspaces, METARs, events, rejected positions, receivers, range lines, flight path, simulated routes, OpenSky, wind barbs and particles, the picker's rubber band |
+| Owns | the **ground**: base map, `hillshade` relief from Terrarium elevation, EMODnet depth, OpenSeaMap seamarks, radar frames, `fill-extrusion` buildings. What will drape over terrain in phase 3 | **everything that comes from React state**: dots, tracks, aircraft, labels, H3 density, airspaces, METARs, events, rejected positions, receivers, range lines, flight path, simulated routes, OpenSky, wind barbs and particles, the picker's rubber band |
 | Described by | `buildStyle(settings)` (`src/lib/map-gl/style.ts`, pure), applied with `map.setStyle(style, { diff: true })`. Ids stay stable across settings so the diff patches rather than rebuilds | one pure builder per feature in `src/lib/map-gl/layers/`, assembled in a `useMemo`, applied with `overlay.setProps({ layers })` |
 | Picking | none: the ground is not interactive | one `deck.pickObject`, whose priority is the draw order |
 
@@ -1089,7 +1090,7 @@ events. Everything the map *decides* lives in pure, tested modules under
 `src/lib/map-gl/`; the glue itself is not unit-tested.
 
 **Draw order** (bottom to top). Ground, in the style: base map, relief, sea
-depth, radar, seamarks. Then deck.gl: airspaces, METARs, density (all three on
+depth, radar, seamarks, buildings. Then deck.gl: airspaces, METARs, density (all three on
 the ground), wind particles, track paths (history, DB History, imported, live),
 simulated routes, flight path, receivers, the four dot sets, events, rejected
 positions, OpenSky, wind barbs, range lines, aircraft, labels, and the picker's
@@ -6382,6 +6383,7 @@ section (`Filters.tsx`, `Section nested`):
 | Airspaces | layer, opacity, hover info, types | `adsb-show-airspaces`, `adsb-airspace-*` |
 | Sea | seamarks (+ *Describe on hover*), depth colours, depth contours, two opacities | `adsb-show-seamarks`, `adsb-seamark-*`, `adsb-show-depth-*`, `adsb-depth-opacity` |
 | Relief | layer, opacity | `adsb-show-relief`, `adsb-relief-opacity` |
+| Buildings | layer, opacity | `adsb-show-buildings`, `adsb-buildings-opacity` |
 
 Every layer is off by default. The Map Layers parent is always shown: its last
 nested section, **3D view**, holds the altitude exaggeration. OpenSky is not one of them: it has its own top-level
@@ -6418,6 +6420,7 @@ per animation frame. Traffic stays clickable above them.
 | Depth colours, contours | `ows.emodnet-bathymetry.eu/wms` | webview | — | HTTP cache (100 days) |
 | Depth at a point | `rest.emodnet-bathymetry.eu/depth_sample` | Rust | — | none |
 | Relief | `s3.amazonaws.com/elevation-tiles-prod/terrarium` (shaded by MapLibre's `hillshade`) | webview | — | HTTP cache |
+| Buildings | `tiles.openfreemap.org/planet` (TileJSON, then dated `.pbf` vector tiles) | webview | — | HTTP cache |
 | Ground height | `s3.amazonaws.com/elevation-tiles-prod/terrarium` | Rust | — | disk, for good |
 | Weather (winds, pressure) | `api.open-meteo.com/v1/forecast` | weather service, via MQTT | — | retained MQTT message |
 | Flight info (route, airline, airframe) | `api.adsbdb.com/v0/aircraft/{hex}`, `/v0/callsign/{cs}` | Rust (`adsb-data-server`, `web-lookup`) | — | DuckDB `aircraft_info` 30 d, `flight_routes` 1 d, "unknown" 1 d |
@@ -6833,6 +6836,34 @@ Filters → Map Layers → Relief, off by default (`adsb-show-relief`, `adsb-rel
   tile provider.
 
 **Not yet:** offline relief (phase 4); 3D terrain (phase 3).
+
+## Buildings (3D)
+
+Filters → Map Layers → Buildings, off by default (`adsb-show-buildings`,
+`adsb-buildings-opacity`, 80 %). Plan: `docs/plans/2026-12-09-map-buildings.md`.
+
+- **Source:** OpenFreeMap's hosted OpenStreetMap vector tiles (OpenMapTiles
+  schema, keyless). The style points at the TileJSON
+  (`tiles.openfreemap.org/planet`), not at a tile template, because the tile
+  paths carry the release date. Constants in `src/lib/buildings.ts`.
+- **Layer:** one MapLibre `fill-extrusion` on the `building` source layer,
+  last in the style so it stands above every flat overlay. Height is
+  `render_height` (6 m when OSM has none, about two thirds of buildings),
+  base `render_min_height`. Outlines flagged `hide_3d` are skipped: their
+  `building:part` pieces are drawn instead, and drawing both would z-fight.
+- **From app zoom 14** (MapLibre 13), where the tiles start carrying buildings.
+  Flat footprints at pitch 0; heights appear as the map tilts.
+- **Occlusion:** deck.gl is interleaved, so a roof hides an aircraft behind it.
+  Ground layers (density, airspaces, METARs) use `depthCompare: "always"` and
+  therefore paint over roofs.
+- Colour per theme (`BUILDINGS_COLOR`), opacity dimmed at night like the other
+  overlays. Not in the tile cache: HTTP cache only. CSP: `connect-src` in both
+  files (the worker fetches the TileJSON and the tiles), pinned by `csp.test.ts`.
+
+**Not yet:**
+- **Offline.** That needs PMTiles around the airports (phase 4).
+- **Terrain.** There is no `style.terrain`, so extrusions stand at sea level (phase 3).
+- **Height reference.** Building heights are above ground; ADS-B altitude is pressure altitude, so comparing the two needs QNH and the ground height.
 
 ## What's here? and height above ground
 

@@ -47,6 +47,7 @@ export interface MapProps {
   sea?: SeaSettings;
   seamarkItems?: Seamark[];
   relief?: { show: boolean; opacity: number };
+  buildings?: { show: boolean; opacity: number };
   onSeamarkCells?: (key: string | null) => void;
   tracks: AircraftTrack[];
   historyTracks: AircraftTrack[];

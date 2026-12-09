@@ -2,6 +2,7 @@ import type { SeaSettings } from "@/lib/sea";
 import { DEPTH_ATTRIBUTION, EMODNET_WMS_URL, SEAMARK_ATTRIBUTION, SEAMARK_MAX_NATIVE_ZOOM, SEAMARK_MIN_ZOOM, SEAMARK_URL } from "@/lib/sea";
 import type { RadarView } from "@/lib/radar";
 import { RELIEF_DEM_ATTRIBUTION, RELIEF_DEM_MAX_ZOOM, RELIEF_DEM_URL } from "@/lib/relief";
+import { BUILDINGS_ATTRIBUTION, BUILDINGS_COLOR, BUILDINGS_MIN_ZOOM, BUILDINGS_SOURCE_LAYER, BUILDINGS_TILEJSON } from "@/lib/buildings";
 import { describe, it, expect } from "vitest";
 import { tileConfig } from "../../basemap";
 import { buildStyle, BASEMAP_SOURCE } from "../style";
@@ -53,12 +54,34 @@ describe("buildStyle: the ground under the data", () => {
     shownMs: 2,
   };
   const full = (theme: "light" | "dark" = "light") =>
-    buildStyle({ basemap: tileConfig(theme), theme, relief: { show: true, opacity: 0.6 }, sea, radar, radarOpacity: 0.7 });
-  type AnyLayer = { type: string; minzoom?: number; paint: Record<string, unknown> };
+    buildStyle({ basemap: tileConfig(theme), theme, relief: { show: true, opacity: 0.6 }, sea, radar, radarOpacity: 0.7, buildings: { show: true, opacity: 0.8 } });
+  type AnyLayer = { type: string; minzoom?: number; filter?: unknown; "source-layer"?: string; paint: Record<string, unknown> };
   const layer = (s: ReturnType<typeof buildStyle>, id: string) => s.layers.find((l) => l.id === id) as unknown as AnyLayer;
 
-  it("stacks base map, relief, depth, radar, then seamarks, as Leaflet's panes did", () => {
-    expect(full().layers.map((l) => l.id)).toEqual(["background", "basemap", "relief", "sea-depth", "radar-1", "radar-2", "seamarks"]);
+  it("stacks base map, relief, depth, radar, seamarks as Leaflet's panes did, then buildings on top", () => {
+    expect(full().layers.map((l) => l.id)).toEqual(["background", "basemap", "relief", "sea-depth", "radar-1", "radar-2", "seamarks", "buildings"]);
+  });
+
+  it("extrudes OpenFreeMap's OSM buildings from their own TileJSON", () => {
+    const s = full();
+    expect(s.sources.buildings).toEqual({ type: "vector", url: BUILDINGS_TILEJSON, attribution: BUILDINGS_ATTRIBUTION });
+    const b = layer(s, "buildings");
+    expect(b.type).toBe("fill-extrusion");
+    expect(b["source-layer"]).toBe(BUILDINGS_SOURCE_LAYER);
+    expect(b.minzoom).toBe(BUILDINGS_MIN_ZOOM - 1);
+    expect(b.paint["fill-extrusion-height"]).toEqual(["coalesce", ["get", "render_height"], 6]);
+    expect(b.paint["fill-extrusion-base"]).toEqual(["coalesce", ["get", "render_min_height"], 0]);
+    expect(b.paint["fill-extrusion-opacity"]).toBeCloseTo(0.8);
+  });
+
+  it("skips outlines whose building parts are drawn instead (hide_3d)", () => {
+    expect(layer(full(), "buildings").filter).toEqual(["!=", ["get", "hide_3d"], true]);
+  });
+
+  it("colours buildings per theme and dims them at night", () => {
+    expect(layer(full("light"), "buildings").paint["fill-extrusion-color"]).toBe(BUILDINGS_COLOR.light);
+    expect(layer(full("dark"), "buildings").paint["fill-extrusion-color"]).toBe(BUILDINGS_COLOR.dark);
+    expect(layer(full("dark"), "buildings").paint["fill-extrusion-opacity"]).toBeCloseTo(0.8 * 0.85);
   });
 
   it("leaves out what is switched off", () => {
@@ -125,7 +148,7 @@ describe("buildStyle: the ground under the data", () => {
   });
 
   it("puts no data layer into the style: those are deck.gl's", () => {
-    for (const l of full().layers) expect(["background", "raster", "hillshade"]).toContain(l.type);
+    for (const l of full().layers) expect(["background", "raster", "hillshade", "fill-extrusion"]).toContain(l.type);
   });
 });
 

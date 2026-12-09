@@ -41,7 +41,7 @@ def csp(agent_port: str) -> str:
         "https://*.tile.openstreetmap.org "
         "https://*.basemaps.cartocdn.com https://server.arcgisonline.com "
         "https://tiles.openseamap.org https://ows.emodnet-bathymetry.eu "
-        "https://s3.amazonaws.com data: "
+        "https://s3.amazonaws.com https://tiles.openfreemap.org data: "
         f"http://localhost:{agent_port} http://127.0.0.1:{agent_port}"
     )
 

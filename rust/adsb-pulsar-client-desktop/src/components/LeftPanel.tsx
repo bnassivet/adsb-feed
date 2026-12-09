@@ -9,6 +9,7 @@ import type { MetarControlsProps } from "./MetarControls";
 import type { RadarControlsProps } from "./RadarControls";
 import type { SeaControlsProps } from "./SeaControls";
 import type { ReliefControlsProps } from "./ReliefControls";
+import type { BuildingsControlsProps } from "./BuildingsControls";
 
 const MIN_PANEL_WIDTH = 180;
 const MAX_PANEL_WIDTH = 400;
@@ -84,6 +85,8 @@ interface LeftPanelProps {
   sea?: SeaControlsProps;
   /** Relief controls. Optional: without them the panel has no relief section. */
   relief?: ReliefControlsProps;
+  /** Buildings controls. Optional: without them the panel has no buildings section. */
+  buildings?: BuildingsControlsProps;
   /** Saved regex filters. Optional: without them there is no picker. */
   savedFilters?: SavedFiltersProps;
   /** Rendered below the filters. A slot rather than typed props so the

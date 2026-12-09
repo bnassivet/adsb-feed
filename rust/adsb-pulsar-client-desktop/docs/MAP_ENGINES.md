@@ -748,7 +748,9 @@ host. Every remote host above, in contrast, must be added to **both** CSP files.
    pre-made relief raster. This tests which layers are actually used.
 2. **If 3D proves worth it, port to MapLibre + deck.gl:** 3D terrain from
    Terrarium tiles, airspace volumes, buildings near airports, and offline
-   basemap and relief as PMTiles.
+   basemap and relief as PMTiles. Buildings are drawn online since
+   2026-12-09: OpenFreeMap vector tiles, everywhere rather than near airports
+   only (DESIGN.md → Buildings (3D)). Offline buildings remain.
 3. **Before porting:** done in phase 1 (*Phase 1 results*): network tiles
    during gestures, GPU proxies, occlusion checked visually and by pixels, and
    the `map.transform` incompatibility mapped and pinned by a canary test. Only

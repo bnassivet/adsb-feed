@@ -2,6 +2,14 @@ import type { LayerSpecification, SourceSpecification, StyleSpecification } from
 import type { TileConfig } from "../basemap";
 import type { MapTheme } from "../colors";
 import type { RadarView } from "../radar";
+import {
+  BUILDINGS_ATTRIBUTION,
+  BUILDINGS_COLOR,
+  BUILDINGS_DEFAULT_HEIGHT_M,
+  BUILDINGS_MIN_ZOOM,
+  BUILDINGS_SOURCE_LAYER,
+  BUILDINGS_TILEJSON,
+} from "../buildings";
 import { RELIEF_DEM_ATTRIBUTION, RELIEF_DEM_MAX_ZOOM, RELIEF_DEM_URL } from "../relief";
 import {
   depthLayers,
@@ -24,13 +32,16 @@ import { fromAppZoom } from "./zoom";
  * settings or the diff rebuilds what it could have patched.
  *
  * Stacked as Leaflet's panes were: base map, relief (250), sea depth (320),
- * radar (340), seamarks (345). Attributions travel with each source, so the
+ * radar (340), seamarks (345), then buildings on top: extrusions stand above
+ * every flat overlay. Attributions travel with each source, so the
  * attribution control lists exactly what is shown.
  */
 export interface GroundSettings {
   basemap: TileConfig;
   theme: MapTheme;
   relief?: { show: boolean; opacity: number };
+  /** OSM buildings, extruded (OpenFreeMap vector tiles). */
+  buildings?: { show: boolean; opacity: number };
   sea?: SeaSettings;
   /** The radar frames and the one shown; null or absent while the layer is off. */
   radar?: RadarView | null;
@@ -67,7 +78,7 @@ function wmsTileUrl(layers: string): string {
   return `${EMODNET_WMS_URL}?${q}&bbox={bbox-epsg-3857}`;
 }
 
-export function buildStyle({ basemap, theme, relief, sea, radar, radarOpacity = 0, attributions = [] }: GroundSettings): StyleSpecification {
+export function buildStyle({ basemap, theme, relief, buildings, sea, radar, radarOpacity = 0, attributions = [] }: GroundSettings): StyleSpecification {
   const night = theme === "dark" ? NIGHT_FACTOR : 1;
   const sources: Record<string, SourceSpecification> = {
     [BASEMAP_SOURCE]: {
@@ -143,6 +154,27 @@ export function buildStyle({ basemap, theme, relief, sea, radar, radarOpacity = 
   if (sea?.seamarks) {
     sources.seamarks = { type: "raster", tiles: [SEAMARK_URL], tileSize: 256, maxzoom: SEAMARK_MAX_NATIVE_ZOOM, attribution: SEAMARK_ATTRIBUTION };
     layers.push({ id: "seamarks", type: "raster", source: "seamarks", minzoom: fromAppZoom(SEAMARK_MIN_ZOOM), paint: { "raster-opacity": sea.seamarkOpacity * night } });
+  }
+
+  // Flat footprints at pitch 0, heights once tilted. Interleaved with
+  // deck.gl, roofs hide the aircraft behind them.
+  if (buildings?.show) {
+    sources.buildings = { type: "vector", url: BUILDINGS_TILEJSON, attribution: BUILDINGS_ATTRIBUTION };
+    layers.push({
+      id: "buildings",
+      type: "fill-extrusion",
+      source: "buildings",
+      "source-layer": BUILDINGS_SOURCE_LAYER,
+      minzoom: fromAppZoom(BUILDINGS_MIN_ZOOM),
+      // OpenMapTiles flags an outline whose building:part pieces are drawn too.
+      filter: ["!=", ["get", "hide_3d"], true],
+      paint: {
+        "fill-extrusion-color": BUILDINGS_COLOR[theme],
+        "fill-extrusion-height": ["coalesce", ["get", "render_height"], BUILDINGS_DEFAULT_HEIGHT_M],
+        "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0],
+        "fill-extrusion-opacity": buildings.opacity * night,
+      },
+    });
   }
 
   // MapLibre credits only sources a drawn layer uses: an empty source with a
