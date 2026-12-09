@@ -20,6 +20,7 @@ import { trackKey } from "@/lib/types";
 import { AIRCRAFT_ICON_MAPPING, AIRCRAFT_SELECTED_SIZE, AIRCRAFT_SIZE } from "./aircraft";
 import type { Rgba } from "./tracks";
 import { screenHeading } from "../screen-heading";
+import { GROUND_PARAMETERS } from "./ground";
 
 export const OPENSKY_LAYER_PREFIX = "opensky-";
 /** The OpenSky layer's colour, for everything that is not an aircraft. */
@@ -230,7 +231,6 @@ export function drawBadgeAtlas(): HTMLCanvasElement {
   return canvas;
 }
 
-const GROUND = { depthCompare: "always" as const, depthWriteEnabled: false };
 const dashes = [new PathStyleExtension({ dash: true })];
 const RING: Rgba = [255, 255, 255, 204];
 
@@ -266,7 +266,7 @@ export function openSkyLayers(
         getDashArray: (d) => d.dash,
         dashJustified: true,
         pickable: true,
-        parameters: GROUND,
+        parameters: GROUND_PARAMETERS,
       }),
     );
     const badges = areas.filter((a) => a.badge);
@@ -283,7 +283,7 @@ export function openSkyLayers(
           sizeUnits: "pixels",
           billboard: true,
           pickable: false,
-          parameters: GROUND,
+          parameters: GROUND_PARAMETERS,
         }),
       );
     }

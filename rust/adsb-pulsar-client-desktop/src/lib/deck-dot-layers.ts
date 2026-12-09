@@ -10,7 +10,7 @@
  *   doesn't touch the big buffers.
  */
 import type { Layer, LayerProps } from "@deck.gl/core";
-import { LineLayer, ScatterplotLayer } from "@deck.gl/layers";
+import { ScatterplotLayer } from "@deck.gl/layers";
 import type { MapTheme } from "./colors";
 import { buildDotBuffers, locateDot, type DotBuffers, type LocatedDot } from "./deck-dots";
 import { updateDotChunks, type DotChunks } from "./deck-dot-chunks";
@@ -23,8 +23,7 @@ export interface DotSet {
   colorMode: AltitudeColorMode;
 }
 
-export interface DotSetInputs {
-  trajectoryStyle: "line" | "dots";
+export interface LegSetInputs {
   historyTracks: AircraftTrack[];
   dbHistoryTracks: AircraftTrack[];
   importedTracks: AircraftTrack[];
@@ -34,9 +33,20 @@ export interface DotSetInputs {
   liveColorMode: AltitudeColorMode;
 }
 
+export interface DotSetInputs extends LegSetInputs {
+  trajectoryStyle: "line" | "dots";
+}
+
 /** The dot sets the map draws, bottom to top. None in line style. */
 export function dotSets(i: DotSetInputs): DotSet[] {
-  if (i.trajectoryStyle !== "dots") return [];
+  return i.trajectoryStyle === "dots" ? legSets(i) : [];
+}
+
+/**
+ * The sets a tilted map hangs legs from (`map-gl/layers/legs.ts`): the dot
+ * sets, whatever the trajectory style, so line tracks get legs too.
+ */
+export function legSets(i: LegSetInputs): DotSet[] {
   const sets: DotSet[] = [
     { type: "history", tracks: i.historyTracks, colorMode: i.historyColorMode },
     { type: "dbHistory", tracks: i.dbHistoryTracks, colorMode: "plot" },
@@ -64,16 +74,7 @@ type DeckData = {
 export interface DotBuildOptions {
   /** Applied to every dot layer: the MapLibre map's pitch-dependent altitude scale. */
   modelMatrix?: NonNullable<LayerProps["modelMatrix"]>;
-  /**
-   * Vertical lines to the ground (a tilted map): one under each live
-   * aircraft's current position, and a curtain under every point of the
-   * selected tracks. Never under the whole 24 h history: 200k stems is clutter.
-   */
-  dropLines?: boolean;
 }
-
-/** Drop lines: thin, and lighter than the dots they hang from. */
-const DROP_WIDTH_PX = 1;
 
 export interface DotPick {
   type: DotSetType;
@@ -85,9 +86,6 @@ const sameKey = (a: readonly unknown[], b: readonly unknown[]) => a.length === b
 export class DotLayerBuilder {
   private readonly withAltitude: boolean;
   private readonly billboard: boolean;
-  private readonly heads = new Map<DotSetType, { key: readonly unknown[]; buf: DotBuffers }>();
-  /** The ground end of each drop line: a buffer's positions with z = 0. */
-  private readonly grounds = new WeakMap<DotBuffers, Float32Array>();
   private readonly chunks = new Map<DotSetType, DotChunks>();
   private readonly selectedCache = new Map<string, { key: readonly unknown[]; buf: DotBuffers }>();
   /** Stable identity per buffer: deck.gl re-uploads attributes only when `data` changes. */
@@ -124,28 +122,6 @@ export class DotLayerBuilder {
         }),
       );
     };
-    // Not pickable: a stem's hover must not read as its dot's.
-    const addDrop = (id: string, buf: DotBuffers) => {
-      if (buf.length === 0 || buf.size !== 3) return;
-      layers.push(
-        new LineLayer({
-          id,
-          data: {
-            length: buf.length,
-            attributes: {
-              getSourcePosition: { value: buf.positions, size: 3 },
-              getTargetPosition: { value: this.groundOf(buf), size: 3 },
-              getColor: { value: buf.colors, size: 4, normalized: true },
-            },
-          },
-          getWidth: DROP_WIDTH_PX,
-          widthUnits: "pixels",
-          pickable: false,
-          ...(opts.modelMatrix && { modelMatrix: opts.modelMatrix }),
-        }),
-      );
-    };
-
     for (const { type, tracks, colorMode } of sets) {
       const { radius, alpha } = DOT_STYLE[type];
       shownTypes.add(type);
@@ -174,11 +150,6 @@ export class DotLayerBuilder {
         this.selectedCache.set(selId, sel);
       }
 
-      // Drop lines first: under the dots they hang from.
-      if (opts.dropLines) {
-        addDrop(`${type}-drop-selected`, sel.buf);
-        if (type === "live") addDrop("live-drop-heads", this.headsOf(type, tracks, colorMode, theme, alpha));
-      }
       chunks.frozen.forEach((buf, i) => add(`${type}-c${i}`, type, buf, radius));
       add(`${type}-hot`, type, chunks.hot, radius);
       add(selId, type, sel.buf, radius + SELECTED_EXTRA_RADIUS);
@@ -186,7 +157,6 @@ export class DotLayerBuilder {
     // Drop buffers of sets no longer shown, so their memory can go.
     for (const id of this.selectedCache.keys()) if (!liveSelected.has(id)) this.selectedCache.delete(id);
     for (const type of this.chunks.keys()) if (!shownTypes.has(type)) this.chunks.delete(type);
-    for (const type of this.heads.keys()) if (!shownTypes.has(type) || !opts.dropLines) this.heads.delete(type);
     return layers;
   }
 
@@ -195,32 +165,6 @@ export class DotLayerBuilder {
     const owner = this.pickables.get(layerId);
     const dot = owner ? locateDot(owner.buf, index) : null;
     return owner && dot ? { type: owner.type, dot } : null;
-  }
-
-  /** Each track's current (last) position only. */
-  private headsOf(type: DotSetType, tracks: AircraftTrack[], colorMode: AltitudeColorMode, theme: MapTheme, alpha: number): DotBuffers {
-    const key = [tracks, colorMode, theme];
-    const hit = this.heads.get(type);
-    if (hit && sameKey(hit.key, key)) return hit.buf;
-    const buf = buildDotBuffers(tracks, {
-      colorMode,
-      theme,
-      alpha,
-      withAltitude: true,
-      from: (t) => t.positions.length - 1,
-    });
-    this.heads.set(type, { key, buf });
-    return buf;
-  }
-
-  private groundOf(buf: DotBuffers): Float32Array {
-    let g = this.grounds.get(buf);
-    if (!g) {
-      g = buf.positions.slice();
-      for (let i = 2; i < g.length; i += 3) g[i] = 0;
-      this.grounds.set(buf, g);
-    }
-    return g;
   }
 
   private dataFor(buf: DotBuffers): DeckData {

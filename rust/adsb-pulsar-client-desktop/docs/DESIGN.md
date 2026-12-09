@@ -1091,7 +1091,7 @@ events. Everything the map *decides* lives in pure, tested modules under
 
 **Draw order** (bottom to top). Ground, in the style: base map, relief, sea
 depth, radar, seamarks, buildings. Then deck.gl: airspaces, METARs, density (all three on
-the ground), wind particles, track paths (history, DB History, imported, live),
+the ground), wind particles, track legs (tilted map only), track paths (history, DB History, imported, live),
 simulated routes, flight path, receivers, the four dot sets, events, rejected
 positions, OpenSky, wind barbs, range lines, aircraft, labels, and the picker's
 band on top. Selected items are drawn last within their layer.
@@ -1105,9 +1105,47 @@ band on top. Selected items are drawn last within their layer.
 - **Altitude exaggeration** (×1–×10, default ×5) is in Map Layers → 3D view:
   at true scale an airliner sits 11 km above a map tens of km wide.
 - Ground layers (density, airspaces, METARs, areas) use
-  `depthCompare: "always"` and write no depth, so they never fight the ground.
-  On a tilted map, drop lines join live aircraft and selected tracks to the
-  ground.
+  `depthCompare: "always"` and write no depth (`GROUND_PARAMETERS`,
+  `layers/ground.ts`), so they never fight the ground.
+- **Track legs** (`layers/legs.ts`, `LegLayerBuilder`) tie a track in the air
+  to the ground on a tilted map. They hang under each live aircraft's current
+  position and under every point of the selected tracks, in every set and in
+  **both** trajectory styles (`legSets` is `dotSets` without the style gate).
+  They never hang under the whole history, because 200k legs is clutter.
+  Map Layers → 3D view (`TrackLegsControl`, `useTrackLegs`, local storage key
+  `adsb-map-track-legs`, normalised by `normalizeTrackLegs`) has three settings:
+  - **on/off**
+  - **opacity**: 5–100 %, default 30 %. At full colour the legs hid the map.
+    It is the layer's `opacity` prop, not baked into the colours, so dragging
+    the slider reuses the same buffers and uploads nothing.
+  - **style**:
+    - *lines to ground*: a 1 px `LineLayer`.
+    - *ground markers*: a 3 px flat `ScatterplotLayer` at z = 0,
+      `billboard: false`, with the ground depth parameters. It draws the
+      track's shadow.
+  - **ground track** (off by default): a 1.5 px `PathLayer` at z = 0 that
+    links each *selected* track's ground points, drawn under its legs, in
+    either style. It never links the live heads, because those are single
+    points from different aircraft. `DotBuffers.starts` serves directly as
+    deck.gl's `startIndices`, with per-vertex colours.
+  - **color**: *by altitude* (each point's own colour, the default) or *grey*,
+    one `LEG_SHADE` colour for the map theme: slate-300 on the dark map and
+    slate-600 on the light map. It applies to legs, markers and the ground
+    track. Grey mode leaves the colour attribute out of the layer's binary data
+    so a constant accessor applies. The positions are shared between modes, so
+    switching repacks nothing.
+  - **Legs for OpenSky positions** (off by default): `openSkyLegSets` adds
+    OpenSky's positions as one more source:
+    - heads under every OpenSky aircraft
+    - a curtain, and the ground track when that is on, under the selected
+      OpenSky flights: live OpenSky tracks (matched by key or HEX, as the
+      OpenSky layers do), backfills and history flights. Backfills and history
+      flights become waypoint tracks with keys of their own.
+  The builder takes generic `LegSet`s (`curtain` and `heads` track lists); the
+  receiver's come from `legSetsOf(dotSets, selected)`, memoized in the map.
+  Legs pack with `minPoints: 1`: an aircraft seen once has no trail, but it has
+  a position to hang a leg from.
+  Legs are not pickable, so hovering one never reads as its dot.
 - Aircraft, dots, lines and barbs **face the camera** (`billboard: true`): laid
   flat, a tilted map squashed them by cos(pitch). An icon's angle is its heading
   *as seen on screen*, `screenHeading(h, bearing, pitch)`.

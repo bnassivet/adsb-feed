@@ -15,7 +15,8 @@ import { addProtocol, Map as MlMap, NavigationControl, AttributionControl } from
 import "maplibre-gl/dist/maplibre-gl.css";
 import { MapboxOverlay } from "@deck.gl/mapbox";
 import type { Layer } from "@deck.gl/core";
-import { DotLayerBuilder, dotSets } from "@/lib/deck-dot-layers";
+import { DotLayerBuilder, dotSets, legSets } from "@/lib/deck-dot-layers";
+import { LegLayerBuilder, legSetsOf, openSkyLegSets } from "@/lib/map-gl/layers/legs";
 import { aircraftTooltipHtml, dotTooltipHtml, trackTooltipHtml } from "@/lib/dot-tooltip";
 import { trackPathLayer, trackPaths, type TrackPath } from "@/lib/map-gl/layers/tracks";
 import { aircraftData, aircraftLayers, drawAircraftAtlas, type AircraftDatum } from "@/lib/map-gl/layers/aircraft";
@@ -55,6 +56,7 @@ import { drawLabelAtlas, LabelLayouter, labelLayers } from "@/lib/map-gl/layers/
 import type { Camera } from "@/lib/map-gl/viewport";
 import { altitudeFactor, altitudeMatrix } from "@/lib/map-gl/altitude";
 import { useAltitudeExaggeration } from "@/hooks/useAltitudeExaggeration";
+import { useTrackLegs } from "@/hooks/useTrackLegs";
 import type { MapProps } from "../Map";
 import { CARTO_API_KEY, tileConfig } from "@/lib/basemap";
 import { DEFAULT_CENTER, DEFAULT_ZOOM } from "@/lib/map-defaults";
@@ -215,6 +217,22 @@ export function MapGlInner(props: MapProps) {
     () => dotSets({ trajectoryStyle, historyTracks, dbHistoryTracks, importedTracks, tracks, showPositions, historyColorMode, liveColorMode }),
     [trajectoryStyle, historyTracks, dbHistoryTracks, importedTracks, tracks, showPositions, historyColorMode, liveColorMode],
   );
+  // Legs to the ground on a tilted map, in either trajectory style (Map Layers → 3D view).
+  const [legSettings] = useTrackLegs();
+  const [legs] = useState(() => new LegLayerBuilder());
+  const receiverLegSets = useMemo(
+    () => legSetsOf(legSets({ historyTracks, dbHistoryTracks, importedTracks, tracks, showPositions, historyColorMode, liveColorMode }), selectedHexIdents),
+    [historyTracks, dbHistoryTracks, importedTracks, tracks, showPositions, historyColorMode, liveColorMode, selectedHexIdents],
+  );
+  const openSkyLegs = useMemo(
+    () => (legSettings.includeOpenSky ? openSkyLegSets(openSky, selectedHexIdents) : []),
+    [legSettings.includeOpenSky, openSky, selectedHexIdents],
+  );
+  const showLegs = tilted && legSettings.enabled;
+  const legLayers = useMemo(
+    () => (showLegs ? legs.build([...receiverLegSets, ...openSkyLegs], mapTheme, { style: legSettings.style, opacity: legSettings.opacity, groundTrack: legSettings.groundTrack, color: legSettings.color, modelMatrix }) : []),
+    [showLegs, legs, receiverLegSets, openSkyLegs, mapTheme, legSettings.style, legSettings.opacity, legSettings.groundTrack, legSettings.color, modelMatrix],
+  );
   // Lines: packed per kind, each only when its inputs change (the live one
   // every flush, the 24 h history rarely).
   const lines = trajectoryStyle === "line";
@@ -304,11 +322,13 @@ export function MapGlInner(props: MapProps) {
     ];
     const layers: Layer[] = [
       ...ground,
+      // Legs under the tracks they hang from.
+      ...legLayers,
       ...paths.filter(([, p]) => p.length > 0).map(([kind, p]) => trackPathLayer(kind, p, opts)),
       ...(simRoutes.length > 0 ? [simRouteLayer(simRoutes, opts)] : []),
       ...flightPathOverlay,
       ...(receivers.length > 0 ? [receiverLayer(receivers, receiverAtlas)] : []),
-      ...dots.build(dotSetList, selectedHexIdents, mapTheme, { modelMatrix, dropLines: tilted }),
+      ...dots.build(dotSetList, selectedHexIdents, mapTheme, { modelMatrix }),
       ...events,
       ...rejected,
       // OpenSky: above the receiver's own dots, under its aircraft.
@@ -320,7 +340,7 @@ export function MapGlInner(props: MapProps) {
     ];
     if (band) layers.push(pickerLayer(band));
     return { layers, particleSlot: ground.length };
-  }, [band, openSky, openSkyNowMs, badgeAtlas, barbs, dots, dotSetList, selectedHexIdents, mapTheme, modelMatrix, tilted, historyPaths, dbHistoryPaths, importedPaths, livePaths, aircraft, atlas, bearing, pitch, labels, labelAtlas, simRoutes, flightPathOverlay, receivers, receiverAtlas, rangeLines, density, airspaceShapes, metarDots, events, rejected]);
+  }, [band, openSky, openSkyNowMs, badgeAtlas, barbs, dots, dotSetList, legLayers, selectedHexIdents, mapTheme, modelMatrix, historyPaths, dbHistoryPaths, importedPaths, livePaths, aircraft, atlas, bearing, pitch, labels, labelAtlas, simRoutes, flightPathOverlay, receivers, receiverAtlas, rangeLines, density, airspaceShapes, metarDots, events, rejected]);
 
   // Hover: one deck.gl pick per animation frame, shown in one DOM tooltip.
   const [hover, setHover] = useState<{ html: string; point: { x: number; y: number }; width: number } | null>(null);
