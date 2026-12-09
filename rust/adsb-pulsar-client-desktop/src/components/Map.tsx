@@ -73,6 +73,10 @@ export interface MapProps {
   densityTooltipMode: DensityTooltipMode;
   /** Opacity factor of the H3 cells, 1 = default (`lib/density-intensity.ts`). */
   densityIntensity?: number;
+  /** H3 resolution per app zoom level (`lib/h3-zoom-resolution.ts`); the built-in rule when absent. */
+  densityResolutions?: readonly number[];
+  /** Called with the map's app (Leaflet-unit) zoom, rounded, when ready and after each move. */
+  onZoomEnd?: (appZoom: number) => void;
   liveColorMode: AltitudeColorMode;
   historyColorMode: AltitudeColorMode;
   importedTracks?: AircraftTrack[];

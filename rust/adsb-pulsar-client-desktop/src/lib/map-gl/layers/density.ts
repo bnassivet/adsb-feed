@@ -10,7 +10,8 @@ import { altitudeToColor, densityColor, type MapTheme } from "@/lib/colors";
 import { cssToRgb } from "@/lib/deck-dots";
 import { buildDensityTooltip } from "@/lib/density-tooltip";
 import type { DensityAltitudeRange, DensityProperties } from "@/lib/h3-density";
-import { zoomToH3Resolution, type DensityMetric, type DensityTooltipMode } from "@/lib/types";
+import type { DensityMetric, DensityTooltipMode } from "@/lib/types";
+import { DEFAULT_RESOLUTION_TABLE, resolutionForZoom } from "@/lib/h3-zoom-resolution";
 import { DEFAULT_DENSITY_INTENSITY } from "@/lib/density-intensity";
 import { toAppZoom } from "../zoom";
 import type { Rgba } from "./tracks";
@@ -20,9 +21,12 @@ export function densityAltitudeRange(min: number, max: number): DensityAltitudeR
   return min > 0 || max < 50_000 ? { altitudeMin: min, altitudeMax: max } : undefined;
 }
 
-/** The H3 resolution for a MapLibre zoom: Leaflet's rule, in the app's zoom. */
-export function densityResolution(maplibreZoom: number): number {
-  return zoomToH3Resolution(Math.round(toAppZoom(maplibreZoom)));
+/**
+ * The H3 resolution for a MapLibre zoom, read from the per-zoom table (the
+ * user's, or the built-in rule) at the app's zoom.
+ */
+export function densityResolution(maplibreZoom: number, table: readonly number[] = DEFAULT_RESOLUTION_TABLE): number {
+  return resolutionForZoom(table, toAppZoom(maplibreZoom));
 }
 
 /**

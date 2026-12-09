@@ -145,6 +145,8 @@ export function MapGlInner(props: MapProps) {
     densityAltitudeMax,
     densityTooltipMode,
     densityIntensity = DEFAULT_DENSITY_INTENSITY,
+    densityResolutions,
+    onZoomEnd,
     eventsOfInterest = NO_EVENTS,
     rejectedPositions = NO_REJECTED,
     openSky = null,
@@ -268,7 +270,7 @@ export function MapGlInner(props: MapProps) {
   const flightPathOverlay = useMemo(() => (flightPath && flightPathShown ? flightPathLayers(flightPath) : []), [flightPath, flightPathShown]);
 
   // Density: its resolution follows the zoom when a move ends, as on Leaflet.
-  const densityRes = densityResolution(camera?.zoom ?? fromAppZoom(DEFAULT_ZOOM));
+  const densityRes = densityResolution(camera?.zoom ?? fromAppZoom(DEFAULT_ZOOM), densityResolutions);
   const density = useMemo(() => {
     if (!showDensity) return [];
     const fc = computeH3Density(densityTracks, densityMetric, densityRes, densityAltitudeRange(densityAltitudeMin, densityAltitudeMax));
@@ -626,6 +628,18 @@ export function MapGlInner(props: MapProps) {
       pushLayers();
     };
   }, [ready, weather, weatherLevel, weatherParticles, mapTheme, pushLayers]);
+
+  // The app zoom after each move, for the per-zoom H3 resolution editor.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!ready || !map || !onZoomEnd) return;
+    const report = () => onZoomEnd(Math.round(toAppZoom(map.getZoom())));
+    report();
+    map.on("moveend", report);
+    return () => {
+      map.off("moveend", report);
+    };
+  }, [ready, onZoomEnd]);
 
   // The 2° seamark cells under the view, in the app's zoom, after each move.
   useEffect(() => {

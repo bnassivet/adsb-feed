@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
+import { DEFAULT_RESOLUTION_TABLE } from "@/lib/h3-zoom-resolution";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { FiltersPanel } from "../Filters";
@@ -37,6 +38,8 @@ function renderFilters(overrides = {}) {
     onClearImported: vi.fn(),
     includeImportedInDensity: false,
     onToggleIncludeImportedInDensity: vi.fn(),
+    includeOpenSkyInDensity: false,
+    onToggleIncludeOpenSkyInDensity: vi.fn(),
     onImportTracks: vi.fn(),
     showReceiver: true,
     onToggleReceiver: vi.fn(),
@@ -316,6 +319,52 @@ describe("include imported in density", () => {
     const checkbox = screen.getByText(/Include imported/).closest("label")!.querySelector("input")!;
     await user.click(checkbox);
     expect(onToggle).toHaveBeenCalledOnce();
+  });
+});
+
+describe("include OpenSky in density", () => {
+  it("shows an unchecked checkbox when density is ON, even with no imported tracks", () => {
+    renderFilters({ showDensity: true, importedCount: 0 });
+    const checkbox = screen.getByText(/Include OpenSky/).closest("label")!.querySelector("input")!;
+    expect(checkbox).not.toBeChecked();
+  });
+
+  it("hides the checkbox when density is OFF", () => {
+    renderFilters({ showDensity: false });
+    expect(screen.queryByText(/Include OpenSky/)).not.toBeInTheDocument();
+  });
+
+  it("calls the toggle handler when clicked", async () => {
+    const user = userEvent.setup();
+    const onToggle = vi.fn();
+    renderFilters({ showDensity: true, onToggleIncludeOpenSkyInDensity: onToggle });
+    await user.click(screen.getByText(/Include OpenSky/).closest("label")!.querySelector("input")!);
+    expect(onToggle).toHaveBeenCalledOnce();
+  });
+});
+
+describe("H3 cell size per zoom", () => {
+  const editorProps = {
+    densityResolutions: DEFAULT_RESOLUTION_TABLE,
+    densityResolutionZoom: 9,
+    onDensityResolutionChange: vi.fn(),
+    onDensityResolutionReset: vi.fn(),
+  };
+
+  it("shows the editor while density is on", () => {
+    renderFilters({ showDensity: true, ...editorProps });
+    expect(screen.getByText(/Cell size per zoom/)).toBeInTheDocument();
+    expect(screen.getByLabelText("H3 resolution at zoom 9").closest("[aria-current]")).not.toBeNull();
+  });
+
+  it("hides it while density is off", () => {
+    renderFilters({ showDensity: false, ...editorProps });
+    expect(screen.queryByText(/Cell size per zoom/)).not.toBeInTheDocument();
+  });
+
+  it("hides it without a handler", () => {
+    renderFilters({ showDensity: true });
+    expect(screen.queryByText(/Cell size per zoom/)).not.toBeInTheDocument();
   });
 });
 

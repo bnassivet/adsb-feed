@@ -10,6 +10,8 @@ import { ConnectionStatusIndicator } from "@/components/ConnectionStatus";
 import { ResizeHandle } from "@/components/ResizeHandle";
 import { LeftPanel } from "@/components/LeftPanel";
 import { useDensityIntensity } from "@/hooks/useDensityIntensity";
+import { selectDensityTracks } from "@/lib/density-tracks";
+import { DEFAULT_RESOLUTION_TABLE, normalizeResolutionTable, withResolution } from "@/lib/h3-zoom-resolution";
 import { AircraftDetailsPanel } from "@/components/AircraftDetailsPanel";
 import { useWeatherSnapshot } from "@/hooks/useWeatherSnapshot";
 import { useOpenSky } from "@/hooks/useOpenSky";
@@ -268,6 +270,15 @@ export default function Dashboard() {
     [setStoredSavedFilters],
   );
   const [includeImportedInDensity, setIncludeImportedInDensity] = useLocalStorage<boolean>("adsb-include-imported-density", false);
+  const [includeOpenSkyInDensity, setIncludeOpenSkyInDensity] = useLocalStorage<boolean>("adsb-include-opensky-density", false);
+  // H3 resolution per zoom level, edited in the density section. Normalised on
+  // read, so a stale or hand-edited value falls back to the defaults per zoom.
+  const [storedDensityResolutions, setStoredDensityResolutions] = useLocalStorage<readonly number[]>(
+    "adsb-density-resolution-by-zoom",
+    DEFAULT_RESOLUTION_TABLE,
+  );
+  const densityResolutions = useMemo(() => normalizeResolutionTable(storedDensityResolutions), [storedDensityResolutions]);
+  const [mapZoom, setMapZoom] = useState<number | null>(null);
   const [densityAltitudeMin, setDensityAltitudeMin] = useLocalStorage<number>("adsb-density-alt-min", 0);
   const [densityAltitudeMax, setDensityAltitudeMax] = useLocalStorage<number>("adsb-density-alt-max", 50000);
   const [densityTooltipMode, setDensityTooltipMode] = useLocalStorage<DensityTooltipMode>("adsb-density-tooltip-mode", "compact");
@@ -1525,16 +1536,19 @@ export default function Dashboard() {
   });
 
   const densityTracks = useMemo(
-    () => {
-      if (!showDensity) return [];
-      if (isLive) return [
-        ...allTracks,
-        ...history,
-        ...(includeImportedInDensity ? imported : []),
-      ];
-      return analysis;
-    },
-    [showDensity, isLive, allTracks, history, includeImportedInDensity, imported, analysis],
+    () =>
+      selectDensityTracks({
+        show: showDensity,
+        isLive,
+        live: allTracks,
+        history,
+        imported,
+        analysis,
+        openSkyLive: openSkyTracks,
+        includeImported: includeImportedInDensity,
+        includeOpenSky: includeOpenSkyInDensity,
+      }),
+    [showDensity, isLive, allTracks, history, imported, analysis, openSkyTracks, includeImportedInDensity, includeOpenSkyInDensity],
   );
 
   function handleToggleTheme() {
@@ -1560,6 +1574,19 @@ export default function Dashboard() {
   function handleToggleIncludeImportedInDensity() {
     setIncludeImportedInDensity((prev: boolean) => !prev);
   }
+
+  function handleToggleIncludeOpenSkyInDensity() {
+    setIncludeOpenSkyInDensity((prev: boolean) => !prev);
+  }
+
+  const handleDensityResolutionChange = useCallback(
+    (appZoom: number, res: number) => setStoredDensityResolutions((prev) => withResolution(prev, appZoom, res)),
+    [setStoredDensityResolutions],
+  );
+  const handleDensityResolutionReset = useCallback(
+    () => setStoredDensityResolutions(DEFAULT_RESOLUTION_TABLE),
+    [setStoredDensityResolutions],
+  );
 
   const handleDensityAltitudeChange = useCallback((min: number, max: number) => {
     setDensityAltitudeMin(min);
@@ -2038,6 +2065,12 @@ export default function Dashboard() {
           onClearImported={clearImported}
           includeImportedInDensity={includeImportedInDensity}
           onToggleIncludeImportedInDensity={handleToggleIncludeImportedInDensity}
+          includeOpenSkyInDensity={includeOpenSkyInDensity}
+          onToggleIncludeOpenSkyInDensity={handleToggleIncludeOpenSkyInDensity}
+          densityResolutions={densityResolutions}
+          densityResolutionZoom={mapZoom}
+          onDensityResolutionChange={handleDensityResolutionChange}
+          onDensityResolutionReset={handleDensityResolutionReset}
           showReceiver={showReceiver}
           onToggleReceiver={handleToggleReceiver}
           hasReceiverLocation={receiverLocation != null}
@@ -2239,7 +2272,7 @@ export default function Dashboard() {
                   />
                 </div>
               )}
-              <Profiler id="map" onRender={onPerfRender}><AircraftMap airspaces={visibleAirspaces} airspaceOpacity={airspaceOpacity} airspaceHoverInfo={airspaceHoverInfo} metars={visibleMetars} metarOpacity={metarOpacity} metarHoverInfo={metarHoverInfo} metarNowMs={weatherClockMs} radar={radarView} radarOpacity={radarOpacity} sea={sea} relief={relief} buildings={buildings} seamarkItems={seamarkDetails.items} onSeamarkCells={seamarkDescriptions ? setSeamarkCells : undefined} tracks={mapTracks} historyTracks={mapHistory} importedTracks={mapImported} dbHistoryTracks={mapDbHistory} mapTheme={mapTheme} onToggleTheme={handleToggleTheme} trajectoryStyle={trajectoryStyle} showPositions={showPositions} showLabels={showLabels} rangeLineOrigin={receiverLocation} tileCacheOrigin={receiverLocation} rangeLineTargets={selectedRangeLineTargets} showRangeLines={showRangeLines} onToggleRangeLines={handleToggleRangeLines} densityTracks={densityTracks} densityMetric={densityMetric} densityAltitudeMin={densityAltitudeMin} densityAltitudeMax={densityAltitudeMax} densityTooltipMode={densityTooltipMode} densityIntensity={densityIntensity} showDensity={showDensity} liveColorMode={liveColorMode} historyColorMode={historyColorMode} selectedHexIdents={selectedHexIdents} onSelectTrack={handleSelectTrack} receiverLocation={showReceiver ? receiverLocation : undefined} otherReceivers={showReceiver ? otherReceivers : undefined} simulatedRoutes={visibleRoutes} flightPath={showFlightPath ? selectedFlightPath : null} flightPathShown={showFlightPath} onToggleFlightPath={handleToggleFlightPath} eventsOfInterest={filteredEvents} rejectedPositions={rejectedOnMap} onContextMenu={handleMapContextMenu} mapPickingMode={mapPickingMode} onMapPickComplete={handleMapPickComplete} onMapPickCancel={handleMapPickCancel} onFlyToReady={(fn) => { flyToRef.current = fn; }} weather={mapWeather.snapshot} weatherLevel={weatherLevel} weatherBarbs={showWeatherBarbs} weatherParticles={showWeatherParticles} openSky={openSkyMap} openSkyNowMs={openSkyWatch.now} onTrackContextMenu={handleTrackContextMenu} /></Profiler>
+              <Profiler id="map" onRender={onPerfRender}><AircraftMap airspaces={visibleAirspaces} airspaceOpacity={airspaceOpacity} airspaceHoverInfo={airspaceHoverInfo} metars={visibleMetars} metarOpacity={metarOpacity} metarHoverInfo={metarHoverInfo} metarNowMs={weatherClockMs} radar={radarView} radarOpacity={radarOpacity} sea={sea} relief={relief} buildings={buildings} seamarkItems={seamarkDetails.items} onSeamarkCells={seamarkDescriptions ? setSeamarkCells : undefined} tracks={mapTracks} historyTracks={mapHistory} importedTracks={mapImported} dbHistoryTracks={mapDbHistory} mapTheme={mapTheme} onToggleTheme={handleToggleTheme} trajectoryStyle={trajectoryStyle} showPositions={showPositions} showLabels={showLabels} rangeLineOrigin={receiverLocation} tileCacheOrigin={receiverLocation} rangeLineTargets={selectedRangeLineTargets} showRangeLines={showRangeLines} onToggleRangeLines={handleToggleRangeLines} densityTracks={densityTracks} densityMetric={densityMetric} densityAltitudeMin={densityAltitudeMin} densityAltitudeMax={densityAltitudeMax} densityTooltipMode={densityTooltipMode} densityIntensity={densityIntensity} densityResolutions={densityResolutions} onZoomEnd={setMapZoom} showDensity={showDensity} liveColorMode={liveColorMode} historyColorMode={historyColorMode} selectedHexIdents={selectedHexIdents} onSelectTrack={handleSelectTrack} receiverLocation={showReceiver ? receiverLocation : undefined} otherReceivers={showReceiver ? otherReceivers : undefined} simulatedRoutes={visibleRoutes} flightPath={showFlightPath ? selectedFlightPath : null} flightPathShown={showFlightPath} onToggleFlightPath={handleToggleFlightPath} eventsOfInterest={filteredEvents} rejectedPositions={rejectedOnMap} onContextMenu={handleMapContextMenu} mapPickingMode={mapPickingMode} onMapPickComplete={handleMapPickComplete} onMapPickCancel={handleMapPickCancel} onFlyToReady={(fn) => { flyToRef.current = fn; }} weather={mapWeather.snapshot} weatherLevel={weatherLevel} weatherBarbs={showWeatherBarbs} weatherParticles={showWeatherParticles} openSky={openSkyMap} openSkyNowMs={openSkyWatch.now} onTrackContextMenu={handleTrackContextMenu} /></Profiler>
             </div>
             {selectedTrack && (
               <AircraftDetailsPanel

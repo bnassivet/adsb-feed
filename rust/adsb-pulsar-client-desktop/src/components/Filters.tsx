@@ -1,4 +1,6 @@
 "use client";
+import { DensityResolutionEditor } from "./DensityResolutionEditor";
+import { DEFAULT_RESOLUTION_TABLE } from "@/lib/h3-zoom-resolution";
 import { clearFilters, hasActiveFilters } from "@/lib/types";
 import type { Filters, DensityMetric, DensityTooltipMode, AltitudeColorMode, EventFilterMode, TrackSource } from "@/lib/types";
 import { DEFAULT_DENSITY_INTENSITY, DENSITY_INTENSITY_MAX, DENSITY_INTENSITY_MIN } from "@/lib/density-intensity";
@@ -61,6 +63,15 @@ interface Props {
   onClearImported: () => void;
   includeImportedInDensity: boolean;
   onToggleIncludeImportedInDensity: () => void;
+  /** Whether OpenSky tracks count in the H3 density (off: receiver data only). */
+  includeOpenSkyInDensity: boolean;
+  onToggleIncludeOpenSkyInDensity: () => void;
+  /** H3 resolution per app zoom level; the editor shows only with a change handler. */
+  densityResolutions?: readonly number[];
+  /** The map's app zoom, highlighted in the editor. */
+  densityResolutionZoom?: number | null;
+  onDensityResolutionChange?: (appZoom: number, res: number) => void;
+  onDensityResolutionReset?: () => void;
   showReceiver: boolean;
   onToggleReceiver: () => void;
   hasReceiverLocation: boolean;
@@ -142,7 +153,7 @@ const SOURCE_OPTIONS: { value: TrackSource; label: string; title: string }[] = [
   { value: "opensky", label: "OpenSky", title: "Only OpenSky tracks and positions, live and history" },
 ];
 
-export function FiltersPanel({ filters, onChange, trackCount, totalCount, showHistory, onToggleHistory, includeOpenSkyHistory, onToggleIncludeOpenSkyHistory, historyCount, historyWindowCount, showDensity, onToggleDensity, densityMetric, onDensityMetricChange, densityAltitudeMin, densityAltitudeMax, onDensityAltitudeChange, densityTooltipMode, onDensityTooltipModeChange, densityIntensity = DEFAULT_DENSITY_INTENSITY, onDensityIntensityChange, liveColorMode, onLiveColorModeChange, historyColorMode, onHistoryColorModeChange, importedCount, showImported, onToggleImported, onClearImported, includeImportedInDensity, onToggleIncludeImportedInDensity, showReceiver, onToggleReceiver, hasReceiverLocation, showPositions, onTogglePositions, showLabels, onToggleLabels, historySliderMin, historySliderMax, historySliderRange, onHistoryTimeChange, showEvents, onToggleEvents, eventsCount, eventFilterMode, onEventFilterModeChange, eventUpcomingDays, onEventUpcomingDaysChange, eventTimeRangeStart, eventTimeRangeEnd, onEventTimeRangeChange, weather, openSky, airspaces, metar, radar, sea, relief, buildings, savedFilters }: Props) {
+export function FiltersPanel({ filters, onChange, trackCount, totalCount, showHistory, onToggleHistory, includeOpenSkyHistory, onToggleIncludeOpenSkyHistory, historyCount, historyWindowCount, showDensity, onToggleDensity, densityMetric, onDensityMetricChange, densityAltitudeMin, densityAltitudeMax, onDensityAltitudeChange, densityTooltipMode, onDensityTooltipModeChange, densityIntensity = DEFAULT_DENSITY_INTENSITY, onDensityIntensityChange, liveColorMode, onLiveColorModeChange, historyColorMode, onHistoryColorModeChange, importedCount, showImported, onToggleImported, onClearImported, includeImportedInDensity, onToggleIncludeImportedInDensity, includeOpenSkyInDensity, onToggleIncludeOpenSkyInDensity, densityResolutions = DEFAULT_RESOLUTION_TABLE, densityResolutionZoom, onDensityResolutionChange, onDensityResolutionReset, showReceiver, onToggleReceiver, hasReceiverLocation, showPositions, onTogglePositions, showLabels, onToggleLabels, historySliderMin, historySliderMax, historySliderRange, onHistoryTimeChange, showEvents, onToggleEvents, eventsCount, eventFilterMode, onEventFilterModeChange, eventUpcomingDays, onEventUpcomingDaysChange, eventTimeRangeStart, eventTimeRangeEnd, onEventTimeRangeChange, weather, openSky, airspaces, metar, radar, sea, relief, buildings, savedFilters }: Props) {
   const callsignError = filters.callsignRegex
     ? compileCallsignQuery(filters.callsign, true).error
     : null;
@@ -709,6 +720,14 @@ export function FiltersPanel({ filters, onChange, trackCount, totalCount, showHi
                   <span className="w-9 text-right tabular-nums">{Math.round(densityIntensity * 100)}%</span>
                 </label>
               )}
+              {onDensityResolutionChange && onDensityResolutionReset && (
+                <DensityResolutionEditor
+                  table={densityResolutions}
+                  currentZoom={densityResolutionZoom}
+                  onChange={onDensityResolutionChange}
+                  onReset={onDensityResolutionReset}
+                />
+              )}
               {importedCount > 0 && (
                 <label className="flex items-center gap-1.5 text-xs text-slate-500 cursor-pointer mt-1 pt-1 border-t border-slate-700/50">
                   <input
@@ -720,6 +739,18 @@ export function FiltersPanel({ filters, onChange, trackCount, totalCount, showHi
                   Include imported
                 </label>
               )}
+              <label
+                className="flex items-center gap-1.5 text-xs text-slate-500 cursor-pointer mt-1 pt-1 border-t border-slate-700/50"
+                title="Count OpenSky tracks in the density. Off: only what this receiver heard."
+              >
+                <input
+                  type="checkbox"
+                  checked={includeOpenSkyInDensity}
+                  onChange={onToggleIncludeOpenSkyInDensity}
+                  className="accent-purple-500"
+                />
+                Include OpenSky
+              </label>
             </div>
           )}
         </div>
