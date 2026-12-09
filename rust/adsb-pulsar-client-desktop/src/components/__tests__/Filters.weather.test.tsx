@@ -182,6 +182,18 @@ describe("FiltersPanel sea section", () => {
 });
 
 const relief = { show: false, onToggle: vi.fn(), opacity: 0.6, onOpacityChange: vi.fn() };
+const buildings = { show: false, onToggle: vi.fn(), opacity: 0.8, onOpacityChange: vi.fn() };
+
+describe("FiltersPanel buildings section", () => {
+  it("shows the buildings switch when buildings props are given", () => {
+    render(<FiltersPanel {...baseProps} buildings={buildings} />);
+    expect(screen.getByRole("checkbox", { name: /buildings/i })).toBeInTheDocument();
+  });
+  it("has no buildings section without them", () => {
+    render(<FiltersPanel {...baseProps} />);
+    expect(screen.queryByRole("checkbox", { name: /buildings/i })).toBeNull();
+  });
+});
 
 describe("FiltersPanel relief section", () => {
   it("shows the relief switch when relief props are given", () => {
@@ -196,10 +208,10 @@ describe("FiltersPanel relief section", () => {
 
 describe("FiltersPanel map layers", () => {
   it("groups weather and every map layer under Map Layers, in order", () => {
-    render(<FiltersPanel {...baseProps} weather={weather} airspaces={airspaces} metar={metar} radar={radar} sea={sea} relief={relief} />);
+    render(<FiltersPanel {...baseProps} weather={weather} airspaces={airspaces} metar={metar} radar={radar} sea={sea} relief={relief} buildings={buildings} />);
     const parent = screen.getByText("Map Layers").closest("details")!;
     const nested = [...parent.querySelectorAll("details > summary")].map((s) => s.textContent?.replace("▶", "").trim());
-    expect(nested).toEqual(["Map Layers", "Weather", "Rain radar", "METAR", "Airspaces", "Sea", "Relief", "3D view"]);
+    expect(nested).toEqual(["Map Layers", "Weather", "Rain radar", "METAR", "Airspaces", "Sea", "Relief", "Buildings", "3D view"]);
   });
 
   it("holds only the 3D view with no layer at all", () => {

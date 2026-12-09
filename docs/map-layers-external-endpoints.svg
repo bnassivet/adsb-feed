@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 844" width="1180" height="844" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 1016" width="1180" height="1016" role="img" aria-labelledby="title desc">
 <title id="title">ADS-B Feed: map layers, flight info and their external endpoints</title>
-<desc id="desc">The desktop app's map layers and the external services they use. The webview loads plain image tiles (base maps, seamarks, depth, relief). Rust calls every API that needs a key, a disk cache, decoding or fair-use pacing (airspaces, METAR, rain radar, seamark text, sea depth, ground height, and the flight info and aircraft photo shown in the details panel on request, never for simulated aircraft). The weather service fetches Open-Meteo and publishes a retained MQTT snapshot the desktop subscribes to.</desc>
+<desc id="desc">The desktop app's map layers and the external services they use. The webview's MapLibre map fetches tiles itself: base maps through the tile cache, then seamarks, depth, the relief elevation and OpenFreeMap's building vector tiles. Rust calls every API that needs a key, a disk cache, decoding or fair-use pacing (airspaces, METAR, rain radar, seamark text, sea depth, ground height, and the flight info and aircraft photo shown in the details panel on request, never for simulated aircraft). Two optional services publish over MQTT: the weather service (Open-Meteo, one retained snapshot) and the OpenSky gap filler (OpenSky Network, not retained).</desc>
 <style>
   svg {
     --bg:#ffffff; --fg:#1f2328; --muted:#59636e; --box:#ffffff; --edge:#57606a;
@@ -45,19 +45,21 @@
   .head { fill: var(--edge); }
 </style>
 <defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0,0 L10,5 L0,10 z"/></marker></defs>
-<rect class="bg" x="0" y="0" width="1180" height="844"/>
+<rect class="bg" x="0" y="0" width="1180" height="1016"/>
 <text class="t-h1" x="20" y="34">ADS-B Feed: map layers, flight info and their external endpoints</text>
-<text class="t-sub" x="20" y="52">Desktop app, Filters → Map Layers. Image tiles load in the webview; APIs go through Rust. Every layer is off by default; flight info is asked only on a click.</text>
+<text class="t-sub" x="20" y="52">Desktop app, Filters → Map Layers. The map fetches its tiles in the webview; APIs go through Rust. Every layer is off by default; flight info is asked only on a click.</text>
+
+<!-- Desktop process -->
 <rect class="proc" x="18" y="70" width="444" height="542" rx="12"/>
 <text class="t-proc" x="30" y="88">DESKTOP APP: one Tauri process (adsb-pulsar-client-desktop)</text>
 <rect class="box apps" x="30" y="100" width="420" height="210" rx="8"/>
 <text class="t-title" x="240.0" y="126">Webview</text>
-<text class="t-code" x="240.0" y="144">Next.js · React · Leaflet</text>
+<text class="t-code" x="240.0" y="144">Next.js · React · MapLibre GL · deck.gl</text>
 <text class="t-note" x="240.0" y="170">Filters → Map Layers: Weather · Rain radar · METAR</text>
-<text class="t-note" x="240.0" y="190">Airspaces · Sea · Relief</text>
+<text class="t-note" x="240.0" y="190">Airspaces · Sea · Relief · Buildings</text>
 <text class="t-note" x="240.0" y="210">Base map through the tile cache (IndexedDB)</text>
-<text class="t-note" x="240.0" y="230">Image overlays: seamarks, depth, relief (HTTP cache)</text>
-<text class="t-note" x="240.0" y="250">Every image host is listed in the CSP img-src</text>
+<text class="t-note" x="240.0" y="230">Overlays: seamarks, depth, relief, buildings (HTTP cache)</text>
+<text class="t-note" x="240.0" y="250">MapLibre fetches every tile: each host is in the CSP</text>
 <text class="t-note" x="240.0" y="270">Hover pick per frame · What's here? · Height AGL</text>
 <text class="t-note" x="240.0" y="290">Details panel: Show Flight Infos (on click, live aircraft only)</text>
 <rect class="box svc" x="30" y="360" width="420" height="232" rx="8"/>
@@ -74,16 +76,30 @@
 <path class="edge" d="M200.0,310 L200.0,360" marker-end="url(#head)"/>
 <path class="edge" d="M280.0,360 L280.0,310" marker-end="url(#head)"/>
 <text class="t-edge" x="240.0" y="340" text-anchor="middle">invoke · results (PNG base64, JSON)</text>
-<rect class="band svc" x="18" y="690" width="444" height="128" rx="10"/>
-<rect class="box svc" x="30" y="704" width="420" height="100" rx="8"/>
-<text class="t-title" x="240.0" y="730">Weather service (optional)</text>
-<text class="t-code" x="240.0" y="748">adsb-weather-server</text>
-<text class="t-note" x="240.0" y="768">Winds aloft and MSL pressure on a receiver-centred grid,</text>
-<text class="t-note" x="240.0" y="786">published as one retained MQTT message</text>
-<path class="edge dash" d="M390,704 L390,592" marker-end="url(#head)"/>
-<text class="t-edge" x="398" y="678" text-anchor="start">MQTT, retained</text>
-<rect class="ext-col" x="508" y="70" width="664" height="754" rx="12"/>
+
+<!-- Optional services -->
+<rect class="band svc" x="18" y="756" width="444" height="116" rx="10"/>
+<rect class="box svc" x="70" y="768" width="380" height="92" rx="8"/>
+<text class="t-title" x="260.0" y="792">Weather service (optional)</text>
+<text class="t-code" x="260.0" y="810">adsb-weather-server</text>
+<text class="t-note" x="260.0" y="830">Winds aloft and MSL pressure on a receiver-centred grid,</text>
+<text class="t-note" x="260.0" y="848">published as one retained MQTT message</text>
+<path class="edge dash" d="M390,768 L390,592" marker-end="url(#head)"/>
+<text class="t-edge" x="398" y="690" text-anchor="start">MQTT, retained</text>
+
+<rect class="band svc" x="18" y="888" width="444" height="116" rx="10"/>
+<rect class="box svc" x="70" y="900" width="380" height="92" rx="8"/>
+<text class="t-title" x="260.0" y="924">OpenSky gap filler (optional)</text>
+<text class="t-code" x="260.0" y="942">adsb-opensky-server</text>
+<text class="t-note" x="260.0" y="962">Followed aircraft the receiver lost, and drawn areas,</text>
+<text class="t-note" x="260.0" y="980">within the daily credit budget; MQTT, not retained</text>
+<path class="edge dash" d="M70,946 L48,946 L48,592" marker-end="url(#head)"/>
+<text class="t-edge" x="56" y="690" text-anchor="start">MQTT, not retained</text>
+
+<!-- External endpoints -->
+<rect class="ext-col" x="508" y="70" width="664" height="930" rx="12"/>
 <text class="t-ext" x="520" y="88">EXTERNAL ENDPOINTS (HTTPS)</text>
+
 <rect class="box ext" x="520" y="100" width="640" height="112" rx="8"/>
 <text class="t-gtitle" x="534" y="122">Base map tiles</text>
 <text class="t-gsub" x="652" y="122">webview · tile cache</text>
@@ -96,7 +112,8 @@
 <text class="t-what" x="850" y="196">CARTO dark, when a key is set</text>
 <rect class="keybox" x="1120" y="187" width="26" height="12" rx="3"/>
 <text class="t-key" x="1133" y="196" text-anchor="middle">KEY</text>
-<rect class="box ext" x="520" y="230" width="640" height="112" rx="8"/>
+
+<rect class="box ext" x="520" y="230" width="640" height="134" rx="8"/>
 <text class="t-gtitle" x="534" y="252">Overlay tiles</text>
 <text class="t-gsub" x="644" y="252">webview · HTTP cache</text>
 <line class="sep" x1="530" y1="262" x2="1150" y2="262"/>
@@ -104,55 +121,78 @@
 <text class="t-what" x="850" y="282">Seamarks (from zoom 9)</text>
 <text class="t-host" x="534" y="304">ows.emodnet-bathymetry.eu/wms</text>
 <text class="t-what" x="850" y="304">Depth colours and contours</text>
-<text class="t-host" x="534" y="326">server.arcgisonline.com</text>
-<text class="t-what" x="850" y="326">World Hillshade (relief, multiply)</text>
-<rect class="box ext" x="520" y="360" width="640" height="222" rx="8"/>
-<text class="t-gtitle" x="534" y="382">APIs</text>
-<text class="t-gsub" x="572" y="382">Rust · disk or memory cache</text>
-<line class="sep" x1="530" y1="392" x2="1150" y2="392"/>
-<text class="t-host" x="534" y="412">api.core.openaip.net</text>
-<text class="t-what" x="850" y="412">Airspaces, per AIRAC cycle</text>
-<rect class="keybox" x="1120" y="403" width="26" height="12" rx="3"/>
-<text class="t-key" x="1133" y="412" text-anchor="middle">KEY</text>
-<text class="t-host" x="534" y="434">aviationweather.gov/api/data/metar</text>
-<text class="t-what" x="850" y="434">METAR and QNH, 5 min</text>
-<text class="t-host" x="534" y="456">public-api.meteofrance.fr/…/DPRadar</text>
-<text class="t-what" x="850" y="456">Rain radar, 5-min mosaic</text>
-<rect class="keybox" x="1120" y="447" width="26" height="12" rx="3"/>
-<text class="t-key" x="1133" y="456" text-anchor="middle">KEY</text>
-<text class="t-host" x="534" y="478">overpass-api.de (+ private.coffee)</text>
-<text class="t-what" x="850" y="478">Seamark text, 2° cells</text>
-<text class="t-host" x="534" y="500">rest.emodnet-bathymetry.eu</text>
-<text class="t-what" x="850" y="500">Sea depth at a point</text>
-<text class="t-host" x="534" y="522">s3.amazonaws.com/elevation-tiles-prod</text>
-<text class="t-what" x="850" y="522">Terrarium ground height</text>
-<text class="t-host" x="534" y="544">api.adsbdb.com/v0</text>
-<text class="t-what" x="850" y="544">Route, airline, airframe (on click)</text>
-<text class="t-host" x="534" y="566">airport-data.com</text>
-<text class="t-what" x="850" y="566">Aircraft photo thumbnail</text>
-<rect class="box ext" x="520" y="724" width="640" height="68" rx="8"/>
-<text class="t-gtitle" x="534" y="746">Weather</text>
-<text class="t-gsub" x="596" y="746">weather service</text>
-<line class="sep" x1="530" y1="756" x2="1150" y2="756"/>
-<text class="t-host" x="534" y="776">api.open-meteo.com/v1/forecast</text>
-<text class="t-what" x="850" y="776">Winds aloft, MSL pressure</text>
-<rect class="box ext" x="520" y="604" width="640" height="92" rx="8"/>
-<text class="t-gtitle" x="534" y="626">Legend</text>
-<line class="sep" x1="530" y1="636" x2="1150" y2="636"/>
-<rect class="keybox" x="534" y="647" width="26" height="12" rx="3"/>
-<text class="t-key" x="547" y="656" text-anchor="middle">KEY</text>
-<text class="t-what" x="568" y="656">needs a key: OpenAIP and Météo-France from adsb-stack.toml [desktop], used by Rust only;</text>
-<text class="t-what" x="568" y="672">CARTO's is part of the tile URL, so it is the one key the webview holds.</text>
-<path class="edge" d="M534,686 L560,686" marker-end="url(#head)"/>
-<path class="edge dash" d="M770,686 L796,686" marker-end="url(#head)"/>
-<text class="t-what" x="568" y="690">HTTPS request</text>
-<text class="t-what" x="804" y="690">MQTT message.  Ports are left out on purpose.</text>
+<text class="t-host" x="534" y="326">s3.amazonaws.com/elevation-tiles-prod</text>
+<text class="t-what" x="850" y="326">Relief: Terrarium elevation, hillshade</text>
+<text class="t-host" x="534" y="348">tiles.openfreemap.org</text>
+<text class="t-what" x="850" y="348">Buildings: OSM vector tiles, zoom 14+</text>
+
+<rect class="box ext" x="520" y="382" width="640" height="244" rx="8"/>
+<text class="t-gtitle" x="534" y="404">APIs</text>
+<text class="t-gsub" x="572" y="404">Rust · disk or memory cache</text>
+<line class="sep" x1="530" y1="414" x2="1150" y2="414"/>
+<text class="t-host" x="534" y="434">api.core.openaip.net</text>
+<text class="t-what" x="850" y="434">Airspaces, per AIRAC cycle</text>
+<rect class="keybox" x="1120" y="425" width="26" height="12" rx="3"/>
+<text class="t-key" x="1133" y="434" text-anchor="middle">KEY</text>
+<text class="t-host" x="534" y="456">aviationweather.gov/api/data/metar</text>
+<text class="t-what" x="850" y="456">METAR and QNH, 5 min</text>
+<text class="t-host" x="534" y="478">public-api.meteofrance.fr/…/DPRadar</text>
+<text class="t-what" x="850" y="478">Rain radar, 5-min mosaic</text>
+<rect class="keybox" x="1120" y="469" width="26" height="12" rx="3"/>
+<text class="t-key" x="1133" y="478" text-anchor="middle">KEY</text>
+<text class="t-host" x="534" y="500">overpass-api.de (+ private.coffee)</text>
+<text class="t-what" x="850" y="500">Seamark text, 2° cells</text>
+<text class="t-host" x="534" y="522">rest.emodnet-bathymetry.eu</text>
+<text class="t-what" x="850" y="522">Sea depth at a point</text>
+<text class="t-host" x="534" y="544">s3.amazonaws.com/elevation-tiles-prod</text>
+<text class="t-what" x="850" y="544">Terrarium ground height</text>
+<text class="t-host" x="534" y="566">api.adsbdb.com/v0</text>
+<text class="t-what" x="850" y="566">Airframe, airline, route (on click)</text>
+<text class="t-host" x="534" y="588">hexdb.io/api/v2</text>
+<text class="t-what" x="850" y="588">Routes first, airframes second, airports</text>
+<text class="t-host" x="534" y="610">airport-data.com</text>
+<text class="t-what" x="850" y="610">Aircraft photo thumbnail</text>
+
+<rect class="box ext" x="520" y="644" width="640" height="116" rx="8"/>
+<text class="t-gtitle" x="534" y="666">Legend</text>
+<line class="sep" x1="530" y1="676" x2="1150" y2="676"/>
+<rect class="keybox" x="534" y="687" width="26" height="12" rx="3"/>
+<text class="t-key" x="547" y="696" text-anchor="middle">KEY</text>
+<text class="t-what" x="568" y="696">needs a key: OpenAIP and Météo-France from adsb-stack.toml [desktop], used by Rust only;</text>
+<text class="t-what" x="568" y="712">CARTO's is part of the tile URL, so it is the one key the webview holds;</text>
+<text class="t-what" x="568" y="728">OpenSky's credentials reach only its own service, as environment variables.</text>
+<path class="edge" d="M534,744 L560,744" marker-end="url(#head)"/>
+<path class="edge dash" d="M770,744 L796,744" marker-end="url(#head)"/>
+<text class="t-what" x="568" y="748">HTTPS request</text>
+<text class="t-what" x="804" y="748">MQTT message.  Ports are left out on purpose.</text>
+
+<rect class="box ext" x="520" y="778" width="640" height="68" rx="8"/>
+<text class="t-gtitle" x="534" y="800">Weather</text>
+<text class="t-gsub" x="596" y="800">weather service</text>
+<line class="sep" x1="530" y1="810" x2="1150" y2="810"/>
+<text class="t-host" x="534" y="830">api.open-meteo.com/v1/forecast</text>
+<text class="t-what" x="850" y="830">Winds aloft, MSL pressure</text>
+
+<rect class="box ext" x="520" y="896" width="640" height="90" rx="8"/>
+<text class="t-gtitle" x="534" y="918">OpenSky</text>
+<text class="t-gsub" x="596" y="918">OpenSky service</text>
+<line class="sep" x1="530" y1="928" x2="1150" y2="928"/>
+<text class="t-host" x="534" y="948">opensky-network.org/api</text>
+<text class="t-what" x="850" y="948">States and tracks, credits per query</text>
+<rect class="keybox" x="1120" y="939" width="26" height="12" rx="3"/>
+<text class="t-key" x="1133" y="948" text-anchor="middle">KEY</text>
+<text class="t-host" x="534" y="970">auth.opensky-network.org</text>
+<text class="t-what" x="850" y="970">OAuth2 client-credentials token</text>
+
+<!-- Edges to the endpoints -->
 <path class="edge" d="M450,160 L490,160 L490,156.0 L520,156.0" marker-end="url(#head)"/>
 <path class="edge" d="M450,250 L470,250 L470,286.0 L520,286.0" marker-end="url(#head)"/>
 <text class="t-edge" x="484" y="152" text-anchor="middle">tiles</text>
 <text class="t-edge" x="484" y="242" text-anchor="middle">tiles</text>
 <path class="edge" d="M450,480 L520,480" marker-end="url(#head)"/>
 <text class="t-edge" x="485.0" y="472" text-anchor="middle">HTTPS</text>
-<path class="edge" d="M450,758 L520,758" marker-end="url(#head)"/>
-<text class="t-edge" x="485.0" y="750" text-anchor="middle">HTTPS</text>
+<path class="edge" d="M450,816 L520,816" marker-end="url(#head)"/>
+<text class="t-edge" x="485.0" y="808" text-anchor="middle">HTTPS</text>
+<path class="edge" d="M450,946 L520,946" marker-end="url(#head)"/>
+<text class="t-edge" x="485.0" y="938" text-anchor="middle">HTTPS</text>
 </svg>

@@ -54,6 +54,7 @@ import { animationView, DEFAULT_RADAR_OPACITY, latestView } from "@/lib/radar";
 import { DEFAULT_DEPTH_OPACITY, DEFAULT_SEAMARK_OPACITY, type SeaSettings } from "@/lib/sea";
 import { useSeamarks } from "@/hooks/useSeamarks";
 import { DEFAULT_RELIEF_OPACITY } from "@/lib/relief";
+import { DEFAULT_BUILDINGS_OPACITY } from "@/lib/buildings";
 import { DEFAULT_TRANSITION_ALTITUDE_FT, nearestQnh } from "@/lib/qnh";
 
 /** Stable default for the hidden airspace types (a literal would be a new array per render). */
@@ -188,6 +189,9 @@ export default function Dashboard() {
   const [showRelief, setShowRelief] = useLocalStorage<boolean>("adsb-show-relief", false);
   const [reliefOpacity, setReliefOpacity] = useLocalStorage<number>("adsb-relief-opacity", DEFAULT_RELIEF_OPACITY);
   const relief = useMemo(() => ({ show: showRelief, opacity: reliefOpacity }), [showRelief, reliefOpacity]);
+  const [showBuildings, setShowBuildings] = useLocalStorage<boolean>("adsb-show-buildings", false);
+  const [buildingsOpacity, setBuildingsOpacity] = useLocalStorage<number>("adsb-buildings-opacity", DEFAULT_BUILDINGS_OPACITY);
+  const buildings = useMemo(() => ({ show: showBuildings, opacity: buildingsOpacity }), [showBuildings, buildingsOpacity]);
   const [seamarkHoverInfo, setSeamarkHoverInfo] = useLocalStorage<boolean>("adsb-seamark-hover-info", true);
   // The 2° cells under the view, reported by the map only while descriptions are wanted.
   const [seamarkCells, setSeamarkCells] = useState<string | null>(null);
@@ -2144,6 +2148,12 @@ export default function Dashboard() {
             opacity: reliefOpacity,
             onOpacityChange: setReliefOpacity,
           }}
+          buildings={{
+            show: showBuildings,
+            onToggle: () => setShowBuildings((prev: boolean) => !prev),
+            opacity: buildingsOpacity,
+            onOpacityChange: setBuildingsOpacity,
+          }}
           sea={{
             seamarks: showSeamarks,
             onToggleSeamarks: () => setShowSeamarks((prev: boolean) => !prev),
@@ -2225,7 +2235,7 @@ export default function Dashboard() {
                   />
                 </div>
               )}
-              <Profiler id="map" onRender={onPerfRender}><AircraftMap airspaces={visibleAirspaces} airspaceOpacity={airspaceOpacity} airspaceHoverInfo={airspaceHoverInfo} metars={visibleMetars} metarOpacity={metarOpacity} metarHoverInfo={metarHoverInfo} metarNowMs={weatherClockMs} radar={radarView} radarOpacity={radarOpacity} sea={sea} relief={relief} seamarkItems={seamarkDetails.items} onSeamarkCells={seamarkDescriptions ? setSeamarkCells : undefined} tracks={mapTracks} historyTracks={mapHistory} importedTracks={mapImported} dbHistoryTracks={mapDbHistory} mapTheme={mapTheme} onToggleTheme={handleToggleTheme} trajectoryStyle={trajectoryStyle} showPositions={showPositions} showLabels={showLabels} rangeLineOrigin={receiverLocation} tileCacheOrigin={receiverLocation} rangeLineTargets={selectedRangeLineTargets} showRangeLines={showRangeLines} onToggleRangeLines={handleToggleRangeLines} densityTracks={densityTracks} densityMetric={densityMetric} densityAltitudeMin={densityAltitudeMin} densityAltitudeMax={densityAltitudeMax} densityTooltipMode={densityTooltipMode} showDensity={showDensity} liveColorMode={liveColorMode} historyColorMode={historyColorMode} selectedHexIdents={selectedHexIdents} onSelectTrack={handleSelectTrack} receiverLocation={showReceiver ? receiverLocation : undefined} otherReceivers={showReceiver ? otherReceivers : undefined} simulatedRoutes={visibleRoutes} flightPath={showFlightPath ? selectedFlightPath : null} flightPathShown={showFlightPath} onToggleFlightPath={handleToggleFlightPath} eventsOfInterest={filteredEvents} rejectedPositions={rejectedOnMap} onContextMenu={handleMapContextMenu} mapPickingMode={mapPickingMode} onMapPickComplete={handleMapPickComplete} onMapPickCancel={handleMapPickCancel} onFlyToReady={(fn) => { flyToRef.current = fn; }} weather={mapWeather.snapshot} weatherLevel={weatherLevel} weatherBarbs={showWeatherBarbs} weatherParticles={showWeatherParticles} openSky={openSkyMap} openSkyNowMs={openSkyWatch.now} onTrackContextMenu={handleTrackContextMenu} /></Profiler>
+              <Profiler id="map" onRender={onPerfRender}><AircraftMap airspaces={visibleAirspaces} airspaceOpacity={airspaceOpacity} airspaceHoverInfo={airspaceHoverInfo} metars={visibleMetars} metarOpacity={metarOpacity} metarHoverInfo={metarHoverInfo} metarNowMs={weatherClockMs} radar={radarView} radarOpacity={radarOpacity} sea={sea} relief={relief} buildings={buildings} seamarkItems={seamarkDetails.items} onSeamarkCells={seamarkDescriptions ? setSeamarkCells : undefined} tracks={mapTracks} historyTracks={mapHistory} importedTracks={mapImported} dbHistoryTracks={mapDbHistory} mapTheme={mapTheme} onToggleTheme={handleToggleTheme} trajectoryStyle={trajectoryStyle} showPositions={showPositions} showLabels={showLabels} rangeLineOrigin={receiverLocation} tileCacheOrigin={receiverLocation} rangeLineTargets={selectedRangeLineTargets} showRangeLines={showRangeLines} onToggleRangeLines={handleToggleRangeLines} densityTracks={densityTracks} densityMetric={densityMetric} densityAltitudeMin={densityAltitudeMin} densityAltitudeMax={densityAltitudeMax} densityTooltipMode={densityTooltipMode} showDensity={showDensity} liveColorMode={liveColorMode} historyColorMode={historyColorMode} selectedHexIdents={selectedHexIdents} onSelectTrack={handleSelectTrack} receiverLocation={showReceiver ? receiverLocation : undefined} otherReceivers={showReceiver ? otherReceivers : undefined} simulatedRoutes={visibleRoutes} flightPath={showFlightPath ? selectedFlightPath : null} flightPathShown={showFlightPath} onToggleFlightPath={handleToggleFlightPath} eventsOfInterest={filteredEvents} rejectedPositions={rejectedOnMap} onContextMenu={handleMapContextMenu} mapPickingMode={mapPickingMode} onMapPickComplete={handleMapPickComplete} onMapPickCancel={handleMapPickCancel} onFlyToReady={(fn) => { flyToRef.current = fn; }} weather={mapWeather.snapshot} weatherLevel={weatherLevel} weatherBarbs={showWeatherBarbs} weatherParticles={showWeatherParticles} openSky={openSkyMap} openSkyNowMs={openSkyWatch.now} onTrackContextMenu={handleTrackContextMenu} /></Profiler>
             </div>
             {selectedTrack && (
               <AircraftDetailsPanel

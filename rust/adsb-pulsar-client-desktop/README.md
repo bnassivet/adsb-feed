@@ -112,7 +112,8 @@ opacity slider; hover information can be switched off where there is any.
 | METAR | Stations coloured by flight category; QNH gives the selected aircraft its altitude MSL | AviationWeather.gov | — |
 | Airspaces | Controlled and special-use airspace, filter by type; the ones above the selected aircraft, with inside / below / above | openAIP | free API key |
 | Sea | Seamarks with a description on hover; depth colours and contours | OpenSeaMap, OpenStreetMap (Overpass), EMODnet | — |
-| Relief | Hillshade blended into the base map | Esri World Hillshade | — |
+| Relief | Hillshade shading the base map | AWS Terrain Tiles (Terrarium elevation) | — |
+| Buildings | OSM buildings extruded to their height from zoom 14; tilt the map to see them | OpenFreeMap (OpenStreetMap) | — |
 
 Right-click the map → **What's here?** gives the ground height (Terrarium) and the sea depth
 (EMODnet) at that point. The aircraft details panel shows **Height AGL**, the altitude
