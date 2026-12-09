@@ -34,6 +34,9 @@ export interface WeatherControlsProps {
   /** Animated particles following the wind. */
   showParticles: boolean;
   onToggleParticles: () => void;
+  /** The wind speed as a colour field under the particles. */
+  showField: boolean;
+  onToggleField: () => void;
   /** Pressure levels in the held snapshot, lowest altitude first. */
   levels: number[];
   availability: WeatherAvailability;
@@ -104,6 +107,8 @@ export function WeatherControls({
   onToggleBarbs,
   showParticles,
   onToggleParticles,
+  showField,
+  onToggleField,
   levels,
   availability,
   validTimeMs,
@@ -224,6 +229,10 @@ export function WeatherControls({
                 className="accent-sky-500"
               />
               <span>Particles</span>
+            </label>
+            <label className="flex items-center gap-1.5 text-[11px] text-slate-400 cursor-pointer select-none">
+              <input type="checkbox" checked={showField} onChange={onToggleField} className="accent-sky-500" />
+              <span>Speed field</span>
             </label>
           </div>
 

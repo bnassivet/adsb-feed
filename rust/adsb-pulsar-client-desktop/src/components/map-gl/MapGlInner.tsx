@@ -33,7 +33,8 @@ import { metarData, metarLayer } from "@/lib/map-gl/layers/metars";
 import { eventLayers } from "@/lib/map-gl/layers/events";
 import { drawBadgeAtlas, openSkyLayers } from "@/lib/map-gl/layers/opensky";
 import { MapPicker, pickerLayer, type Ring } from "@/lib/map-gl/picker";
-import { levelAltitudeM, screenSpawner, windBarbData, windBarbLayer, windParticleLayer, WindTrails } from "@/lib/map-gl/layers/weather";
+import { levelAltitudeM, screenSpawner, windBarbData, windBarbLayer, windFieldLayer, windParticleLayer, WindTrails } from "@/lib/map-gl/layers/weather";
+import { rasterizeWindField } from "@/lib/wind-field-raster";
 import { unprojector } from "@/lib/map-gl/viewport";
 import {
   createParticles,
@@ -169,6 +170,7 @@ export function MapGlInner(props: MapProps) {
     weatherLevel = 250,
     weatherBarbs = true,
     weatherParticles = false,
+    weatherField = false,
   } = props;
 
   const container = useRef<HTMLDivElement>(null);
@@ -185,7 +187,7 @@ export function MapGlInner(props: MapProps) {
   const { seamarks, seamarkOpacity, depthColours, depthContours, depthOpacity } = sea;
   const hasAirspaces = airspaces.length > 0;
   const hasMetars = metars.length > 0;
-  const weatherCredit = weather && (weatherBarbs || weatherParticles) ? weather.attribution : null;
+  const weatherCredit = weather && (weatherBarbs || weatherParticles || weatherField) ? weather.attribution : null;
   const style = useMemo(
     () =>
       buildStyle({
@@ -309,6 +311,13 @@ export function MapGlInner(props: MapProps) {
     [weather, weatherBarbs, weatherLevel, mapTheme],
   );
 
+  // The speed field: rasterised once per snapshot and level, never per frame.
+  const fieldRaster = useMemo(() => {
+    if (!weather || !weatherField) return null;
+    const field = createWindField(weather, weatherLevel);
+    return field ? rasterizeWindField(field) : null;
+  }, [weather, weatherField, weatherLevel]);
+
   // Bottom to top, as Leaflet's panes stacked them: lines, dots, aircraft.
   // `particleSlot`: where the animated wind particles go, above the ground layers.
   const { layers: deckLayers, particleSlot } = useMemo(() => {
@@ -323,6 +332,8 @@ export function MapGlInner(props: MapProps) {
       ...(airspaceShapes.length > 0 ? [airspaceLayer(airspaceShapes)] : []),
       ...(metarDots.length > 0 ? [metarLayer(metarDots)] : []),
       ...(density.length > 0 ? [densityLayer(density)] : []),
+      // Last of the ground: the particles are slotted in right above it.
+      ...(fieldRaster ? [windFieldLayer(fieldRaster, { level: weatherLevel, modelMatrix })] : []),
     ];
     const layers: Layer[] = [
       ...ground,
@@ -344,7 +355,7 @@ export function MapGlInner(props: MapProps) {
     ];
     if (band) layers.push(pickerLayer(band));
     return { layers, particleSlot: ground.length };
-  }, [band, openSky, openSkyNowMs, badgeAtlas, barbs, dots, dotSetList, legLayers, selectedHexIdents, mapTheme, modelMatrix, historyPaths, dbHistoryPaths, importedPaths, livePaths, aircraft, atlas, bearing, pitch, labels, labelAtlas, simRoutes, flightPathOverlay, receivers, receiverAtlas, rangeLines, density, airspaceShapes, metarDots, events, rejected]);
+  }, [band, openSky, openSkyNowMs, badgeAtlas, barbs, dots, dotSetList, legLayers, selectedHexIdents, mapTheme, modelMatrix, historyPaths, dbHistoryPaths, importedPaths, livePaths, aircraft, atlas, bearing, pitch, labels, labelAtlas, simRoutes, flightPathOverlay, receivers, receiverAtlas, rangeLines, density, airspaceShapes, metarDots, events, rejected, fieldRaster, weatherLevel]);
 
   // Hover: one deck.gl pick per animation frame, shown in one DOM tooltip.
   const [hover, setHover] = useState<{ html: string; point: { x: number; y: number }; width: number } | null>(null);
@@ -566,6 +577,8 @@ export function MapGlInner(props: MapProps) {
     const gridBounds = fieldBounds(field.grid);
     const z = levelAltitudeM(weatherLevel);
     const trails = new WindTrails();
+    // Over the field, the field carries the speed: particles show only the flow.
+    const palette = weatherField ? "neutral" : "speed";
     let particles: Particles | null = null;
     let bounds: GeoBounds | null = null;
     let spawn: Spawn | undefined;
@@ -614,7 +627,7 @@ export function MapGlInner(props: MapProps) {
       lastMs = nowMs;
       const degPerPx = degreesPerPixel(toAppZoom(map.getZoom()));
       stepParticles(p, field, bounds, { dtS, pxPerKtS: PARTICLE_PX_PER_KT_S, degPerPx, spawn });
-      particleLayerRef.current = windParticleLayer(trails.record(p, z, mapTheme), { modelMatrix: modelMatrixRef.current });
+      particleLayerRef.current = windParticleLayer(trails.record(p, z, mapTheme, palette), { modelMatrix: modelMatrixRef.current });
       pushLayers();
     };
 
@@ -627,7 +640,7 @@ export function MapGlInner(props: MapProps) {
       particleLayerRef.current = null;
       pushLayers();
     };
-  }, [ready, weather, weatherLevel, weatherParticles, mapTheme, pushLayers]);
+  }, [ready, weather, weatherLevel, weatherParticles, weatherField, mapTheme, pushLayers]);
 
   // The app zoom after each move, for the per-zoom H3 resolution editor.
   useEffect(() => {
@@ -698,7 +711,7 @@ export function MapGlInner(props: MapProps) {
         <MetarInfo metar={metarPick} nowMs={metarNowMs} />
         <AirspaceInfo stack={airspaceStack} />
       </div>
-      {weather && weatherParticles && <WindSpeedLegend theme={mapTheme} />}
+      {weather && (weatherParticles || weatherField) && <WindSpeedLegend theme={mapTheme} field={weatherField} />}
     </div>
   );
 }

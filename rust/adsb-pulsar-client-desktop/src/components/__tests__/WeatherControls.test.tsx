@@ -36,6 +36,8 @@ function props(overrides: Partial<WeatherControlsProps> = {}): WeatherControlsPr
     onToggleBarbs: vi.fn(),
     showParticles: false,
     onToggleParticles: vi.fn(),
+    showField: false,
+    onToggleField: vi.fn(),
     levels: [850, 700, 500, 300, 250, 200],
     availability: "available",
     validTimeMs: 0,
@@ -150,6 +152,22 @@ describe("WeatherControls", () => {
     await userEvent.setup().click(screen.getByRole("checkbox", { name: /particles/i }));
 
     expect(onToggleParticles).toHaveBeenCalledOnce();
+  });
+
+  it("offers the speed field as a third independent toggle", () => {
+    render(<WeatherControls {...props({ showField: true })} />);
+
+    expect(screen.getByRole("checkbox", { name: /speed field/i })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /particles/i })).not.toBeChecked();
+  });
+
+  it("reports a speed field toggle", async () => {
+    const onToggleField = vi.fn();
+    render(<WeatherControls {...props({ onToggleField })} />);
+
+    await userEvent.setup().click(screen.getByRole("checkbox", { name: /speed field/i }));
+
+    expect(onToggleField).toHaveBeenCalledOnce();
   });
 
   it("hides the display toggles while the layer is off", () => {

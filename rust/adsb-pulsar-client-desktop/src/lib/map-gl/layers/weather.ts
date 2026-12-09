@@ -9,7 +9,7 @@
  * as fading segments in map coordinates, so trails move with the map.
  */
 import type { Layer, LayerProps } from "@deck.gl/core";
-import { IconLayer, LineLayer } from "@deck.gl/layers";
+import { BitmapLayer, IconLayer, LineLayer } from "@deck.gl/layers";
 import type { MapTheme } from "@/lib/colors";
 import {
   fieldsAt,
@@ -22,7 +22,8 @@ import {
 } from "@/lib/weather";
 import { windBarbSvg } from "@/lib/wind-barb";
 import { formatWind } from "@/lib/wind-format";
-import { PARTICLE_COLORS, speedBucket, type GeoBounds, type Particles, type Spawn } from "@/lib/wind-particles";
+import { PARTICLE_COLORS, PARTICLE_NEUTRAL, speedBucket, type GeoBounds, type Particles, type Spawn } from "@/lib/wind-particles";
+import type { WindFieldRaster } from "@/lib/wind-field-raster";
 import { screenHeading } from "../screen-heading";
 
 type ModelMatrix = NonNullable<LayerProps["modelMatrix"]>;
@@ -142,6 +143,17 @@ const PARSED: Record<MapTheme, [number, number, number, number][]> = {
   dark: PARTICLE_COLORS.dark.map(parseRgba),
   light: PARTICLE_COLORS.light.map(parseRgba),
 };
+/** The neutral trail colour per theme, parsed. */
+export const PARTICLE_NEUTRAL_RGBA: Record<MapTheme, [number, number, number, number]> = {
+  dark: parseRgba(PARTICLE_NEUTRAL.dark),
+  light: parseRgba(PARTICLE_NEUTRAL.light),
+};
+
+/**
+ * How trails are coloured: by speed bucket, or one neutral colour when the
+ * speed field under them already carries the speed (Windy's contrast).
+ */
+export type TrailPalette = "speed" | "neutral";
 
 /**
  * Seeds particles at random screen pixels, unprojected (onto the level's
@@ -204,7 +216,7 @@ export class WindTrails {
   }
 
   /** Adds the particles' current positions and returns this frame's segments at height `z` (m). */
-  record(p: Particles, z: number, theme: MapTheme): TrailBuffers {
+  record(p: Particles, z: number, theme: MapTheme, palette: TrailPalette = "speed"): TrailBuffers {
     if (p.count !== this.count) this.resize(p.count);
     // A new set (re-seeded after a move) shares slot numbers, not particles:
     // its reborn flags are already cleared by the step, so forget here.
@@ -214,6 +226,7 @@ export class WindTrails {
     const { lon, lat, filled } = this;
     const out = this.out!;
     const colors = PARSED[theme];
+    const neutral = palette === "neutral" ? PARTICLE_NEUTRAL_RGBA[theme] : null;
     let s = 0;
     for (let i = 0; i < p.count; i++) {
       const base = i * n;
@@ -228,7 +241,7 @@ export class WindTrails {
       lon[base] = p.lon[i];
       lat[base] = p.lat[i];
 
-      const [r, g, b, a] = colors[speedBucket(p.speedKt[i])];
+      const [r, g, b, a] = neutral ?? colors[speedBucket(p.speedKt[i])];
       let alpha = a;
       for (let k = 0; k + 1 < filled[i]; k++, alpha *= TRAIL_KEEP) {
         const x1 = lon[base + k + 1];
@@ -273,5 +286,55 @@ export function windParticleLayer(trails: TrailBuffers, opts: { modelMatrix?: Mo
     widthUnits: "pixels",
     pickable: false,
     ...(opts.modelMatrix && { modelMatrix: opts.modelMatrix }),
+  });
+}
+
+/** Opacity of the speed field: the base map, coastlines and tracks show through. */
+export const WIND_FIELD_OPACITY = 0.55;
+
+type RasterImage = ImageData | { width: number; height: number; data: Uint8ClampedArray };
+const images = new WeakMap<WindFieldRaster, RasterImage>();
+
+/**
+ * The raster as deck.gl takes it: an `ImageData` where the browser has one.
+ * One per raster: the layers are rebuilt on every camera change, and a new
+ * image object would make deck.gl upload the texture again each time.
+ */
+function rasterImage(raster: WindFieldRaster): RasterImage {
+  let image = images.get(raster);
+  if (!image) {
+    const { width, height, data } = raster;
+    image =
+      typeof ImageData !== "undefined"
+        ? new ImageData(data as Uint8ClampedArray<ArrayBuffer>, width, height)
+        : { width, height, data };
+    images.set(raster, image);
+  }
+  return image;
+}
+
+/**
+ * The wind speed field (`wind-field-raster.ts`), stretched over its grid at
+ * the level's ISA altitude so on a tilted map it lines up with the barbs and
+ * particles. The image's rows are already spaced for Mercator.
+ */
+export function windFieldLayer(
+  raster: WindFieldRaster,
+  { level, opacity = WIND_FIELD_OPACITY, modelMatrix }: { level: WeatherLevel; opacity?: number; modelMatrix?: ModelMatrix },
+): Layer {
+  const z = levelAltitudeM(level);
+  const { south, west, north, east } = raster.bounds;
+  return new BitmapLayer({
+    id: "wind-field",
+    image: rasterImage(raster) as unknown as ImageData,
+    bounds: [
+      [west, south, z],
+      [west, north, z],
+      [east, north, z],
+      [east, south, z],
+    ],
+    opacity,
+    pickable: false,
+    ...(modelMatrix && { modelMatrix }),
   });
 }

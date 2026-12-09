@@ -617,6 +617,10 @@ every buffer on each render; an accessor whose result depends on something outsi
   so ids, data, accessors and triggers are tested even though `MapGlInner` is not.
 - Credits for deck.gl data go into the style (`buildStyle` `attributions`, empty sources),
   not into a DOM control of their own: the attribution control lists the style's sources.
+- A texture prop must keep its identity across rebuilds. The layer list is rebuilt on every
+  bearing or pitch change, so `windFieldLayer` keeps one `ImageData` per raster in a
+  `WeakMap`; a new image object each time would re-upload the speed field's texture
+  throughout a rotation.
 
 ---
 
