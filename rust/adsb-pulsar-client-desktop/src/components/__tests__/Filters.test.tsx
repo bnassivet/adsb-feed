@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { FiltersPanel } from "../Filters";
 import { DEFAULT_FILTERS } from "@/lib/types";
@@ -446,6 +446,28 @@ describe("events of interest toggle", () => {
     const allInputs = document.querySelectorAll('input[type="datetime-local"]');
     expect(allInputs.length).toBe(0);
   });
+  describe("density intensity", () => {
+    it("shows the current intensity as a percentage", () => {
+      renderFilters({ showDensity: true, densityIntensity: 2, onDensityIntensityChange: vi.fn() });
+      const slider = screen.getByLabelText("H3 density intensity") as HTMLInputElement;
+      expect(slider.value).toBe("200");
+      expect(screen.getByText("200%")).toBeInTheDocument();
+    });
+
+    it("reports the new intensity as a factor", () => {
+      const onDensityIntensityChange = vi.fn();
+      renderFilters({ showDensity: true, densityIntensity: 1, onDensityIntensityChange });
+      const slider = screen.getByLabelText("H3 density intensity");
+      fireEvent.change(slider, { target: { value: "250" } });
+      expect(onDensityIntensityChange).toHaveBeenCalledWith(2.5);
+    });
+
+    it("is hidden while the density layer is off", () => {
+      renderFilters({ showDensity: false, densityIntensity: 1, onDensityIntensityChange: vi.fn() });
+      expect(screen.queryByLabelText("H3 density intensity")).toBeNull();
+    });
+  });
+
   describe("density tooltip mode", () => {
     it("offers Off, Compact and Extended, in that order", () => {
       renderFilters({ showDensity: true });

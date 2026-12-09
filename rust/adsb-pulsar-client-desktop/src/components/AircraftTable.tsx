@@ -8,7 +8,8 @@
 import { useMemo, type MouseEvent } from "react";
 import { trackKey, type AircraftTrack, type TrackSection } from "@/lib/types";
 import { DataGrid, type GridGroup, type RowContext } from "./data-grid/DataGrid";
-import { buildTrackColumns, SectionKeysContext } from "./aircraft-table/columns";
+import { buildTrackColumns, MapThemeContext, SectionKeysContext } from "./aircraft-table/columns";
+import type { MapTheme } from "@/lib/colors";
 import { EyeIcon } from "./EyeIcon";
 
 export interface SelectEvent {
@@ -24,6 +25,8 @@ export interface SelectEvent {
 
 interface Props {
   tracks: AircraftTrack[];
+  /** The map's theme: the altitude column uses the same colour scale as the map. */
+  mapTheme?: MapTheme;
   historyTracks?: AircraftTrack[];
   dbHistoryTracks?: AircraftTrack[];
   importedTracks?: AircraftTrack[];
@@ -85,6 +88,7 @@ export function AircraftTable({
   liveSectionKey,
   openSkyTraces,
   onTrackContextMenu,
+  mapTheme = "dark",
 }: Props) {
   const sectionKey = liveSectionKey ?? "live";
 
@@ -154,6 +158,7 @@ export function AircraftTable({
     : undefined;
 
   return (
+    <MapThemeContext.Provider value={mapTheme}>
     <SectionKeysContext.Provider value={sectionKeys}>
       <DataGrid<AircraftTrack>
         columns={columns}
@@ -172,5 +177,6 @@ export function AircraftTable({
         emptyMessage="No aircraft tracked"
       />
     </SectionKeysContext.Provider>
+    </MapThemeContext.Provider>
   );
 }

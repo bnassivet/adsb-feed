@@ -1,7 +1,7 @@
 "use client";
 import { createContext, useContext } from "react";
 import type { AircraftTrack, TrackSection } from "@/lib/types";
-import { altitudeToColor } from "@/lib/colors";
+import { altitudeToColor, readableOn, type MapTheme } from "@/lib/colors";
 import type { GridColumn } from "@/components/data-grid/DataGrid";
 import { EyeIcon } from "@/components/EyeIcon";
 import { TimeAgo } from "@/components/TimeAgo";
@@ -24,6 +24,26 @@ export interface TrackColumnOptions {
  * changed with them would re-render every row. Only the eye cells consume this.
  */
 export const SectionKeysContext = createContext<(section: TrackSection) => readonly string[]>(() => []);
+
+/**
+ * The map's theme, for the altitude cell. Context for the same reason as
+ * `SectionKeysContext`: columns that changed with it would re-render every row.
+ */
+export const MapThemeContext = createContext<MapTheme>("dark");
+
+/** The table's background; it stays dark in both map themes. */
+const PANEL_BG = "#0f172a";
+
+/**
+ * The altitude in the map's colour. The light scale is tuned for a cream map, so
+ * here it is lifted to text contrast on the dark panel, hue kept (`readableOn`).
+ */
+function AltitudeCell({ altitude }: { altitude: number | null }) {
+  const theme = useContext(MapThemeContext);
+  const scale = altitudeToColor(altitude, theme);
+  const color = theme === "light" ? readableOn(scale, PANEL_BG, 4.5) : scale;
+  return <span style={{ color }}>{altitude?.toLocaleString() ?? "—"}</span>;
+}
 
 interface VisibilityEyeProps {
   track: AircraftTrack;
@@ -117,7 +137,7 @@ export function buildTrackColumns(opts: TrackColumnOptions): GridColumn<Aircraft
       size: 90,
       value: t => t.altitude,
       filter: "range",
-      cell: t => <span style={{ color: altitudeToColor(t.altitude) }}>{t.altitude?.toLocaleString() ?? "—"}</span>,
+      cell: t => <AltitudeCell altitude={t.altitude} />,
     },
     {
       id: "ground_speed",

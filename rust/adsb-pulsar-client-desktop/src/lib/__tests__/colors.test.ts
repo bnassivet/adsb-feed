@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { altitudeToColor, densityColor, ALTITUDE_SCALE_STOPS, cachedAltitudeToColor, clearColorCache, contrastRatio, readableOn } from "../colors";
+import { OSM_LAND, altitudeToColor, altitudeScaleStops, densityColor, ALTITUDE_SCALE_STOPS, cachedAltitudeToColor, clearColorCache, contrastRatio, readableOn } from "../colors";
 
 describe("altitudeToColor", () => {
   it("returns gray for null", () => {
@@ -176,5 +176,66 @@ describe("readableOn", () => {
       const c = readableOn(altitudeToColor(alt, "dark"), BG, 4.5);
       expect(contrastRatio(c, BG)).toBeGreaterThanOrEqual(4.5);
     }
+  });
+});
+
+describe("light-theme altitude scale (tar1090 ColorByAlt)", () => {
+  const rgbOf = (c: string) => c.match(/\d+/g)!.slice(0, 3).map(Number) as [number, number, number];
+  /** Hue in degrees, 0..360. */
+  const hueOf = (c: string) => {
+    const [r, g, b] = rgbOf(c).map(v => v / 255);
+    const max = Math.max(r, g, b);
+    const d = max - Math.min(r, g, b);
+    if (d === 0) return 0;
+    const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    return (h * 60 + 360) % 360;
+  };
+  const distance = (a: string, b: string) => {
+    const [x, y] = [rgbOf(a), rgbOf(b)];
+    return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]);
+  };
+  const light = (alt: number) => altitudeToColor(alt, "light");
+
+  it("returns an rgb() string", () => {
+    expect(light(12_000)).toMatch(/^rgb\(\d+,\d+,\d+\)$/);
+  });
+
+  it("runs orange → yellow → green → blue → magenta as altitude rises", () => {
+    expect(hueOf(light(0))).toBeCloseTo(20, -1);
+    expect(hueOf(light(6_000))).toBeCloseTo(54, -1);
+    expect(hueOf(light(11_000))).toBeCloseTo(140, -1);
+    expect(hueOf(light(25_000))).toBeGreaterThan(200);
+    expect(hueOf(light(25_000))).toBeLessThan(240);
+    expect(hueOf(light(40_000))).toBeCloseTo(300, -1);
+  });
+
+  it("tells neighbouring altitude bands apart", () => {
+    // RGB distances of the old navy→crimson ramp: 16, 25 and 70. Each bound is
+    // 1.5x that, so the old scale fails all three.
+    expect(distance(light(2_000), light(4_000))).toBeGreaterThan(24);
+    expect(distance(light(6_000), light(9_000))).toBeGreaterThan(37);
+    expect(distance(light(20_000), light(30_000))).toBeGreaterThan(105);
+  });
+
+  it("stays visible on the OSM land colour at every altitude", () => {
+    for (let alt = 0; alt <= 51_000; alt += 500) {
+      expect(contrastRatio(light(alt), OSM_LAND), `${alt} ft`).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it("clamps below the first and above the last stop", () => {
+    expect(light(-500)).toBe(light(0));
+    expect(light(60_000)).toBe(light(51_000));
+  });
+
+  it("legend stops are the scale itself", () => {
+    const stops = altitudeScaleStops("light");
+    expect(stops.length).toBeGreaterThanOrEqual(8);
+    for (const s of stops) expect(s.color).toBe(light(s.altitude));
+  });
+
+  it("leaves the dark scale and the unknown colour alone", () => {
+    expect(altitudeToColor(0, "dark")).toBe("rgb(0,0,255)");
+    expect(altitudeToColor(null, "light")).toBe("#888888");
   });
 });

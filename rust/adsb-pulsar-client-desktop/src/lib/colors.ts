@@ -11,18 +11,88 @@ export const ALTITUDE_SCALE_STOPS_DARK: { altitude: number; color: string }[] = 
   { altitude: 50000, color: "rgb(255,0,0)" },
 ];
 
-/** Pre-computed altitude scale stops for light theme (no green — navy→indigo→crimson→burnt orange→dark red). */
-export const ALTITUDE_SCALE_STOPS_LIGHT: { altitude: number; color: string }[] = [
-  { altitude: 0, color: "rgb(0,0,180)" },
-  { altitude: 6250, color: "rgb(50,0,170)" },
-  { altitude: 12500, color: "rgb(100,0,160)" },
-  { altitude: 18750, color: "rgb(140,0,120)" },
-  { altitude: 25000, color: "rgb(170,0,80)" },
-  { altitude: 31250, color: "rgb(185,20,40)" },
-  { altitude: 37500, color: "rgb(190,60,0)" },
-  { altitude: 43750, color: "rgb(185,90,0)" },
-  { altitude: 50000, color: "rgb(170,0,0)" },
+/**
+ * Light-theme altitude scale: tar1090's `ColorByAlt` (github.com/wiedehopf/tar1090,
+ * html/defaults.js), the de-facto ADS-B colouring on OpenStreetMap. Hue walks
+ * orange → yellow → green → blue → magenta → red, with most of its range spent
+ * below 11,000 ft where the detail around a receiver is. Lightness is set per hue,
+ * so yellows and greens are darkened enough to read on a light basemap.
+ */
+const LIGHT_HUE_BY_ALTITUDE: readonly { at: number; val: number }[] = [
+  { at: 0, val: 20 }, // orange
+  { at: 2000, val: 32.5 },
+  { at: 4000, val: 43 },
+  { at: 6000, val: 54 }, // yellow
+  { at: 8000, val: 72 },
+  { at: 9000, val: 85 },
+  { at: 11000, val: 140 }, // green
+  { at: 40000, val: 300 }, // magenta
+  { at: 51000, val: 360 }, // red
 ];
+const LIGHT_SATURATION = 88;
+const LIGHT_LIGHTNESS_BY_HUE: readonly { at: number; val: number }[] = [
+  { at: 0, val: 53 }, { at: 20, val: 50 }, { at: 32, val: 54 }, { at: 40, val: 52 },
+  { at: 46, val: 51 }, { at: 50, val: 46 }, { at: 60, val: 43 }, { at: 80, val: 41 },
+  { at: 100, val: 41 }, { at: 120, val: 41 }, { at: 140, val: 41 }, { at: 160, val: 40 },
+  { at: 180, val: 40 }, { at: 190, val: 44 }, { at: 198, val: 50 }, { at: 200, val: 58 },
+  { at: 220, val: 58 }, { at: 240, val: 58 }, { at: 255, val: 55 }, { at: 266, val: 55 },
+  { at: 270, val: 58 }, { at: 280, val: 58 }, { at: 290, val: 47 }, { at: 300, val: 43 },
+  { at: 310, val: 48 }, { at: 320, val: 48 }, { at: 340, val: 52 }, { at: 360, val: 53 },
+];
+
+/** Piecewise-linear lookup, clamped to the first and last points. */
+function piecewise(points: readonly { at: number; val: number }[], x: number): number {
+  if (x <= points[0].at) return points[0].val;
+  for (let i = 1; i < points.length; i++) {
+    const b = points[i];
+    if (x <= b.at) {
+      const a = points[i - 1];
+      return a.val + ((b.val - a.val) * (x - a.at)) / (b.at - a.at);
+    }
+  }
+  return points[points.length - 1].val;
+}
+
+function hslToRgbString(h: number, s: number, l: number): string {
+  const sat = s / 100;
+  const lig = l / 100;
+  const k = (n: number) => (n + h / 30) % 12;
+  const a = sat * Math.min(lig, 1 - lig);
+  const f = (n: number) => lig - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1));
+  return `rgb(${Math.round(f(0) * 255)},${Math.round(f(8) * 255)},${Math.round(f(4) * 255)})`;
+}
+
+/** OSM's land colour, the background the light scale must stand out on. */
+export const OSM_LAND = "#f2efe9";
+/** WCAG 2.x minimum for graphical objects. */
+const LIGHT_MIN_CONTRAST = 3;
+
+/**
+ * Light-theme colour for an altitude (feet). tar1090 outlines its markers in
+ * black, so its yellows and greens (~1.5:1 on OSM land) still read there; our
+ * dots and lines have no outline. Hue and saturation are kept, and lightness
+ * is lowered only as far as 3:1 needs; blues and magentas already pass.
+ */
+function altitudeToColorLight(altitude: number): string {
+  const hue = piecewise(LIGHT_HUE_BY_ALTITUDE, altitude) % 360;
+  const base = piecewise(LIGHT_LIGHTNESS_BY_HUE, hue);
+  const at = (l: number) => hslToRgbString(hue, LIGHT_SATURATION, l);
+  if (contrastRatio(at(base), OSM_LAND) >= LIGHT_MIN_CONTRAST) return at(base);
+  let lo = 0;
+  let hi = base;
+  for (let i = 0; i < 16; i++) {
+    const mid = (lo + hi) / 2;
+    if (contrastRatio(at(mid), OSM_LAND) >= LIGHT_MIN_CONTRAST) lo = mid;
+    else hi = mid;
+  }
+  return at(lo);
+}
+
+/** Light-theme legend stops: the scale's own breakpoints, coloured by the scale. */
+export const ALTITUDE_SCALE_STOPS_LIGHT: { altitude: number; color: string }[] = LIGHT_HUE_BY_ALTITUDE.map(p => ({
+  altitude: p.at,
+  color: altitudeToColorLight(p.at),
+}));
 
 /** @deprecated Use altitudeScaleStops(theme) instead. Kept for backward compatibility. */
 export const ALTITUDE_SCALE_STOPS = ALTITUDE_SCALE_STOPS_DARK;
@@ -54,29 +124,6 @@ function altitudeToColorDark(altitude: number): string {
   } else {
     const t = (ratio - 0.75) / 0.25;
     return interpolateColor([255, 255, 0], [255, 0, 0], t);
-  }
-}
-
-/** Maps altitude (feet) to a dark no-green scale (light theme).
- *
- * 0ft = navy, 12500ft = dark indigo, 25000ft = dark crimson, 37500ft = burnt orange, 50000ft = dark red.
- */
-function altitudeToColorLight(altitude: number): string {
-  const clamped = Math.max(0, Math.min(50000, altitude));
-  const ratio = clamped / 50000;
-
-  if (ratio < 0.25) {
-    const t = ratio / 0.25;
-    return interpolateColor([0, 0, 180], [100, 0, 160], t);
-  } else if (ratio < 0.5) {
-    const t = (ratio - 0.25) / 0.25;
-    return interpolateColor([100, 0, 160], [170, 0, 80], t);
-  } else if (ratio < 0.75) {
-    const t = (ratio - 0.5) / 0.25;
-    return interpolateColor([170, 0, 80], [190, 60, 0], t);
-  } else {
-    const t = (ratio - 0.75) / 0.25;
-    return interpolateColor([190, 60, 0], [170, 0, 0], t);
   }
 }
 

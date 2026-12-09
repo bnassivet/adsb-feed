@@ -1,6 +1,7 @@
 "use client";
 import { clearFilters, hasActiveFilters } from "@/lib/types";
 import type { Filters, DensityMetric, DensityTooltipMode, AltitudeColorMode, EventFilterMode, TrackSource } from "@/lib/types";
+import { DEFAULT_DENSITY_INTENSITY, DENSITY_INTENSITY_MAX, DENSITY_INTENSITY_MIN } from "@/lib/density-intensity";
 import { RangeSlider } from "@/components/RangeSlider";
 import { WeatherControls, type WeatherControlsProps } from "@/components/WeatherControls";
 import { OpenSkyControls, type OpenSkyControlsProps } from "@/components/OpenSkyControls";
@@ -47,6 +48,9 @@ interface Props {
   onDensityAltitudeChange: (min: number, max: number) => void;
   densityTooltipMode: DensityTooltipMode;
   onDensityTooltipModeChange: (mode: DensityTooltipMode) => void;
+  /** Opacity factor of the H3 cells (1 = default look); the slider shows only with a handler. */
+  densityIntensity?: number;
+  onDensityIntensityChange?: (intensity: number) => void;
   liveColorMode: AltitudeColorMode;
   onLiveColorModeChange: (mode: AltitudeColorMode) => void;
   historyColorMode: AltitudeColorMode;
@@ -138,7 +142,7 @@ const SOURCE_OPTIONS: { value: TrackSource; label: string; title: string }[] = [
   { value: "opensky", label: "OpenSky", title: "Only OpenSky tracks and positions, live and history" },
 ];
 
-export function FiltersPanel({ filters, onChange, trackCount, totalCount, showHistory, onToggleHistory, includeOpenSkyHistory, onToggleIncludeOpenSkyHistory, historyCount, historyWindowCount, showDensity, onToggleDensity, densityMetric, onDensityMetricChange, densityAltitudeMin, densityAltitudeMax, onDensityAltitudeChange, densityTooltipMode, onDensityTooltipModeChange, liveColorMode, onLiveColorModeChange, historyColorMode, onHistoryColorModeChange, importedCount, showImported, onToggleImported, onClearImported, includeImportedInDensity, onToggleIncludeImportedInDensity, showReceiver, onToggleReceiver, hasReceiverLocation, showPositions, onTogglePositions, showLabels, onToggleLabels, historySliderMin, historySliderMax, historySliderRange, onHistoryTimeChange, showEvents, onToggleEvents, eventsCount, eventFilterMode, onEventFilterModeChange, eventUpcomingDays, onEventUpcomingDaysChange, eventTimeRangeStart, eventTimeRangeEnd, onEventTimeRangeChange, weather, openSky, airspaces, metar, radar, sea, relief, buildings, savedFilters }: Props) {
+export function FiltersPanel({ filters, onChange, trackCount, totalCount, showHistory, onToggleHistory, includeOpenSkyHistory, onToggleIncludeOpenSkyHistory, historyCount, historyWindowCount, showDensity, onToggleDensity, densityMetric, onDensityMetricChange, densityAltitudeMin, densityAltitudeMax, onDensityAltitudeChange, densityTooltipMode, onDensityTooltipModeChange, densityIntensity = DEFAULT_DENSITY_INTENSITY, onDensityIntensityChange, liveColorMode, onLiveColorModeChange, historyColorMode, onHistoryColorModeChange, importedCount, showImported, onToggleImported, onClearImported, includeImportedInDensity, onToggleIncludeImportedInDensity, showReceiver, onToggleReceiver, hasReceiverLocation, showPositions, onTogglePositions, showLabels, onToggleLabels, historySliderMin, historySliderMax, historySliderRange, onHistoryTimeChange, showEvents, onToggleEvents, eventsCount, eventFilterMode, onEventFilterModeChange, eventUpcomingDays, onEventUpcomingDaysChange, eventTimeRangeStart, eventTimeRangeEnd, onEventTimeRangeChange, weather, openSky, airspaces, metar, radar, sea, relief, buildings, savedFilters }: Props) {
   const callsignError = filters.callsignRegex
     ? compileCallsignQuery(filters.callsign, true).error
     : null;
@@ -689,6 +693,22 @@ export function FiltersPanel({ filters, onChange, trackCount, totalCount, showHi
                   Extended
                 </label>
               </div>
+              {onDensityIntensityChange && (
+                <label className="mt-1 pt-1 border-t border-slate-700/50 flex items-center gap-2 text-[11px] text-slate-500">
+                  <span title="Opacity of the cells; they stay transparent at any setting">Intensity</span>
+                  <input
+                    type="range"
+                    min={DENSITY_INTENSITY_MIN * 100}
+                    max={DENSITY_INTENSITY_MAX * 100}
+                    step={25}
+                    value={Math.round(densityIntensity * 100)}
+                    onChange={(e) => onDensityIntensityChange(Number(e.target.value) / 100)}
+                    aria-label="H3 density intensity"
+                    className="flex-1 accent-purple-500"
+                  />
+                  <span className="w-9 text-right tabular-nums">{Math.round(densityIntensity * 100)}%</span>
+                </label>
+              )}
               {importedCount > 0 && (
                 <label className="flex items-center gap-1.5 text-xs text-slate-500 cursor-pointer mt-1 pt-1 border-t border-slate-700/50">
                   <input

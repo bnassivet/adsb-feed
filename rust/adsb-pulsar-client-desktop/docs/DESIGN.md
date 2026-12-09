@@ -371,7 +371,7 @@ The application maintains five independent track categories in `AircraftTracking
 
 | Category | Source | Color | Filtered by Filters? |
 |----------|--------|-------|---------------------|
-| **tracks** (live) | Real-time SBS-1 via Tauri events | Altitude-based jet colormap | Yes |
+| **tracks** (live) | Real-time SBS-1 via Tauri events | Altitude colour scale (Jet in dark theme, tar1090's in light) | Yes |
 | **history** | TTL-expired live tracks | Altitude-based (configurable mode) | Yes |
 | **imported** | GeoJSON file import | Indigo | Optional (`includeImportedInFilter`) |
 | **dbHistory** | DuckDB queries via DB History panel | Cyan | No (controlled by panel) |
@@ -1604,19 +1604,28 @@ useTauriEvent<AircraftPosition[]>("adsb:message", (batch) => {
 **Purpose**: Map altitude to color for aircraft markers and trajectory dots
 
 **Functions**:
-- `altitudeToColor(altitude: number | null): string` — Jet-like colormap (blue → cyan → green → yellow → red, 0–50,000 ft). Returns `#888888` for null/undefined.
-- `cachedAltitudeToColor(altitude: number | null): string` — Bounded `Map` cache (max 512 entries, FIFO eviction) wrapping `altitudeToColor`. Used in hot paths (trajectory dots) to avoid recomputing the same `rgb(...)` string thousands of times per render cycle. Altitudes cluster around common flight levels, yielding ~98% cache hit rate.
+- `altitudeToColor(altitude: number | null, theme = "dark"): string` — one scale per map theme (below). Returns `#888888` for null/undefined.
+- `cachedAltitudeToColor(altitude: number | null, theme = "dark"): string` — Bounded `Map` cache per theme (max 512 entries, FIFO eviction) wrapping `altitudeToColor`. Used in hot paths (trajectory dots) to avoid recomputing the same `rgb(...)` string thousands of times per render cycle. Altitudes cluster around common flight levels, yielding ~98% cache hit rate.
 - `clearColorCache(): void` — Resets the cache (exported for test isolation).
-- `densityColor(normalized: number): { color: string; fillOpacity: number }` — Purple → yellow → red scale for H3 density hexagons.
-- `ALTITUDE_SCALE_STOPS: [number, string][]` — Named export of `[normalizedPosition, cssColor]` pairs used by `AltitudeLegend` to build its CSS `linear-gradient`.
+- `densityColor(normalized: number): { color: string; fillOpacity: number }` — Purple → yellow → red scale for H3 density hexagons. The map multiplies its fill and outline opacity by the user's density intensity (`lib/density-intensity.ts`, kept out of the layer module so the Filters panel does not import deck.gl).
+- `altitudeScaleStops(theme)` — the scale's breakpoints (`{ altitude, color }`). `AltitudeLegend` takes its range from them and samples `altitudeToColor` every 1,000 ft for its gradient, placed by altitude: CSS blends stops in sRGB, which between two distant hues (green → magenta) runs through grey.
 
-**Color Scale** (Jet colormap):
+**Dark theme** (Jet colormap, linear over 0–50,000 ft):
 - **0 ft**: Blue `rgb(0,0,255)`
 - **12,500 ft**: Cyan `rgb(0,255,255)`
 - **25,000 ft**: Green `rgb(0,255,0)`
 - **37,500 ft**: Yellow `rgb(255,255,0)`
 - **50,000 ft**: Red `rgb(255,0,0)`
-- **null/undefined**: Gray `#888888`
+
+**Light theme** (tar1090's `ColorByAlt`, the usual ADS-B colouring on OpenStreetMap):
+- Hue is piecewise linear in altitude: 0 ft orange (20°), 2,000 → 32.5°, 4,000 → 43°, 6,000 yellow (54°), 8,000 → 72°, 9,000 → 85°, 11,000 green (140°), 40,000 magenta (300°), 51,000 red (360°). Six of the eight segments are below 11,000 ft, where the detail around a receiver is.
+- Saturation 88 %, lightness from tar1090's hue → lightness table, which darkens yellows and greens.
+- **Adapted here**: tar1090 outlines its markers in black, so its yellow–green–cyan band (2,000–23,000 ft) is only 1.5–2:1 against OSM land (`#f2efe9`). Our dots and lines have no outline, so lightness is lowered, hue and saturation kept, until the colour reaches 3:1 (WCAG's minimum for graphics). Blue, magenta and red already pass and are tar1090's own.
+- The previous light scale (navy → indigo → crimson → orange → dark red) kept to a blue–red hue band; neighbouring bands were half as far apart in RGB, and 50,000 ft returned to the dark red of ~30,000 ft.
+
+**null/undefined**: Gray `#888888` in both themes.
+
+**Track table**: the Alt column follows the map's theme (`MapThemeContext` in `aircraft-table/columns.tsx`, context so the column definitions stay stable). The table stays dark in both themes, so light-scale colours go through `readableOn(…, "#0f172a", 4.5)`: lifted to text contrast, hue kept.
 
 **File**: `src/lib/colors.ts`
 
@@ -4010,6 +4019,7 @@ The application includes a built-in simulation mode that animates 20 aircraft al
 | `adsb-history-color-mode` | `AltitudeColorMode` | `"track"` | Color mode for history tracks |
 | `adsb-show-imported` | `boolean` | `true` | Toggle visibility of imported tracks |
 | `adsb-include-imported-density` | `boolean` | `false` | Include imported in H3 density |
+| `adsb-density-intensity-dark`, `adsb-density-intensity-light` | `number` | `1` | Opacity factor of the H3 cells, one per map theme (`useDensityIntensity`), 0.25–4 (slider 25–400 %); the slider shows and sets the current theme's. A stored value out of range reads as the default. Fill alpha is capped at 0.6 and outline at 0.9 (`DENSITY_MAX_*_ALPHA` in `lib/map-gl/layers/density.ts`), so the cells stay transparent at any setting |
 | `adsb-details-panel-open` | `boolean` | `true` | Details panel expanded vs. collapsed |
 | `adsb-details-panel-width` | `number` | `280` | Details panel width in px (200–480) |
 | `adsb-dbhistory-open` | `boolean` | `false` | DB History panel visible |

@@ -40,6 +40,8 @@ interface LeftPanelProps {
   onDensityAltitudeChange: (min: number, max: number) => void;
   densityTooltipMode: DensityTooltipMode;
   onDensityTooltipModeChange: (mode: DensityTooltipMode) => void;
+  densityIntensity?: number;
+  onDensityIntensityChange?: (intensity: number) => void;
   liveColorMode: AltitudeColorMode;
   onLiveColorModeChange: (mode: AltitudeColorMode) => void;
   historyColorMode: AltitudeColorMode;
