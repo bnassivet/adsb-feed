@@ -10,6 +10,7 @@ import { OpenSkyControls, type OpenSkyControlsProps } from "@/components/OpenSky
 import { AirspaceControls, type AirspaceControlsProps } from "./AirspaceControls";
 import { MetarControls, type MetarControlsProps } from "./MetarControls";
 import { RadarControls, type RadarControlsProps } from "./RadarControls";
+import { CloudControls, type CloudControlsProps } from "./CloudControls";
 import { SeaControls, type SeaControlsProps } from "./SeaControls";
 import { AltitudeExaggerationControl } from "./AltitudeExaggerationControl";
 import { TrackLegsControl } from "./TrackLegsControl";
@@ -105,6 +106,8 @@ interface Props {
   metar?: MetarControlsProps;
   /** Rain radar controls. Optional: without them there is no radar section. */
   radar?: RadarControlsProps;
+  /** Satellite cloud controls. Optional: without them there is no clouds section. */
+  clouds?: CloudControlsProps;
   /** Sea overlay controls. Optional: without them there is no sea section. */
   sea?: SeaControlsProps;
   /** Relief controls. Optional: without them there is no relief section. */
@@ -153,7 +156,7 @@ const SOURCE_OPTIONS: { value: TrackSource; label: string; title: string }[] = [
   { value: "opensky", label: "OpenSky", title: "Only OpenSky tracks and positions, live and history" },
 ];
 
-export function FiltersPanel({ filters, onChange, trackCount, totalCount, showHistory, onToggleHistory, includeOpenSkyHistory, onToggleIncludeOpenSkyHistory, historyCount, historyWindowCount, showDensity, onToggleDensity, densityMetric, onDensityMetricChange, densityAltitudeMin, densityAltitudeMax, onDensityAltitudeChange, densityTooltipMode, onDensityTooltipModeChange, densityIntensity = DEFAULT_DENSITY_INTENSITY, onDensityIntensityChange, liveColorMode, onLiveColorModeChange, historyColorMode, onHistoryColorModeChange, importedCount, showImported, onToggleImported, onClearImported, includeImportedInDensity, onToggleIncludeImportedInDensity, includeOpenSkyInDensity, onToggleIncludeOpenSkyInDensity, densityResolutions = DEFAULT_RESOLUTION_TABLE, densityResolutionZoom, onDensityResolutionChange, onDensityResolutionReset, showReceiver, onToggleReceiver, hasReceiverLocation, showPositions, onTogglePositions, showLabels, onToggleLabels, historySliderMin, historySliderMax, historySliderRange, onHistoryTimeChange, showEvents, onToggleEvents, eventsCount, eventFilterMode, onEventFilterModeChange, eventUpcomingDays, onEventUpcomingDaysChange, eventTimeRangeStart, eventTimeRangeEnd, onEventTimeRangeChange, weather, openSky, airspaces, metar, radar, sea, relief, buildings, savedFilters }: Props) {
+export function FiltersPanel({ filters, onChange, trackCount, totalCount, showHistory, onToggleHistory, includeOpenSkyHistory, onToggleIncludeOpenSkyHistory, historyCount, historyWindowCount, showDensity, onToggleDensity, densityMetric, onDensityMetricChange, densityAltitudeMin, densityAltitudeMax, onDensityAltitudeChange, densityTooltipMode, onDensityTooltipModeChange, densityIntensity = DEFAULT_DENSITY_INTENSITY, onDensityIntensityChange, liveColorMode, onLiveColorModeChange, historyColorMode, onHistoryColorModeChange, importedCount, showImported, onToggleImported, onClearImported, includeImportedInDensity, onToggleIncludeImportedInDensity, includeOpenSkyInDensity, onToggleIncludeOpenSkyInDensity, densityResolutions = DEFAULT_RESOLUTION_TABLE, densityResolutionZoom, onDensityResolutionChange, onDensityResolutionReset, showReceiver, onToggleReceiver, hasReceiverLocation, showPositions, onTogglePositions, showLabels, onToggleLabels, historySliderMin, historySliderMax, historySliderRange, onHistoryTimeChange, showEvents, onToggleEvents, eventsCount, eventFilterMode, onEventFilterModeChange, eventUpcomingDays, onEventUpcomingDaysChange, eventTimeRangeStart, eventTimeRangeEnd, onEventTimeRangeChange, weather, openSky, airspaces, metar, radar, clouds, sea, relief, buildings, savedFilters }: Props) {
   const callsignError = filters.callsignRegex
     ? compileCallsignQuery(filters.callsign, true).error
     : null;
@@ -563,6 +566,11 @@ export function FiltersPanel({ filters, onChange, trackCount, totalCount, showHi
         {radar && (
           <Section title="Rain radar" nested>
             <RadarControls {...radar} />
+          </Section>
+        )}
+        {clouds && (
+          <Section title="Clouds" nested>
+            <CloudControls {...clouds} />
           </Section>
         )}
         {metar && (

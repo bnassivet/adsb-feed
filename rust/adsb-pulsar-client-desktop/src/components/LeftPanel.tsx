@@ -7,6 +7,7 @@ import type { OpenSkyControlsProps } from "@/components/OpenSkyControls";
 import type { AirspaceControlsProps } from "./AirspaceControls";
 import type { MetarControlsProps } from "./MetarControls";
 import type { RadarControlsProps } from "./RadarControls";
+import type { CloudControlsProps } from "./CloudControls";
 import type { SeaControlsProps } from "./SeaControls";
 import type { ReliefControlsProps } from "./ReliefControls";
 import type { BuildingsControlsProps } from "./BuildingsControls";
@@ -92,6 +93,8 @@ interface LeftPanelProps {
   metar?: MetarControlsProps;
   /** Rain radar controls. Optional: without them the panel has no radar section. */
   radar?: RadarControlsProps;
+  /** Satellite cloud controls. Optional: without them the panel has no clouds section. */
+  clouds?: CloudControlsProps;
   /** Sea overlay controls. Optional: without them the panel has no sea section. */
   sea?: SeaControlsProps;
   /** Relief controls. Optional: without them the panel has no relief section. */

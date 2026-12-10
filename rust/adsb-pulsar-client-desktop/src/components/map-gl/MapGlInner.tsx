@@ -71,6 +71,8 @@ import type { SeaSettings } from "@/lib/sea";
 import { softwareRendererWarning, webglRenderer } from "@/lib/map-gl/gpu";
 import { configureMaplibreWorker } from "@/lib/map-gl/worker";
 import { createCachedTileHandler, registerCachedProtocol } from "@/lib/tile-cache/protocol";
+import type { CloudTimes } from "@/lib/clouds";
+import { createCloudTileHandler, decodePngInCanvas, encodePngInCanvas, registerCloudProtocol } from "@/lib/cloud-protocol";
 import { isRetina } from "@/lib/tile-cache/retina";
 import { useTileCacheContext } from "@/hooks/useTileCacheContext";
 import { MapTileToggle } from "../MapTileToggle";
@@ -125,6 +127,7 @@ export function MapGlInner(props: MapProps) {
     onSeamarkCells,
     radar = null,
     radarOpacity = DEFAULT_RADAR_OPACITY,
+    clouds = null,
     tracks,
     historyTracks,
     dbHistoryTracks = [],
@@ -185,6 +188,10 @@ export function MapGlInner(props: MapProps) {
   const { show: reliefShow, opacity: reliefOpacity } = relief;
   const { show: buildingsShow, opacity: buildingsOpacity } = buildings;
   const { seamarks, seamarkOpacity, depthColours, depthContours, depthOpacity } = sea;
+  const cloudsProduct = clouds?.product;
+  // Keyed on the times' value: the page rebuilds the object on every new frame check.
+  const cloudsTimes = clouds ? JSON.stringify(clouds.times) : undefined;
+  const cloudsOpacity = clouds?.opacity;
   const hasAirspaces = airspaces.length > 0;
   const hasMetars = metars.length > 0;
   const weatherCredit = weather && (weatherBarbs || weatherParticles || weatherField) ? weather.attribution : null;
@@ -203,8 +210,12 @@ export function MapGlInner(props: MapProps) {
         sea: { seamarks, seamarkOpacity, depthColours, depthContours, depthOpacity },
         radar,
         radarOpacity,
+        clouds:
+          cloudsProduct && cloudsTimes && cloudsOpacity != null
+            ? { product: cloudsProduct, times: JSON.parse(cloudsTimes) as CloudTimes, opacity: cloudsOpacity }
+            : null,
       }),
-    [mapTheme, reliefShow, reliefOpacity, buildingsShow, buildingsOpacity, seamarks, seamarkOpacity, depthColours, depthContours, depthOpacity, radar, radarOpacity, hasAirspaces, hasMetars, weatherCredit],
+    [mapTheme, reliefShow, reliefOpacity, buildingsShow, buildingsOpacity, seamarks, seamarkOpacity, depthColours, depthContours, depthOpacity, radar, radarOpacity, cloudsProduct, cloudsTimes, cloudsOpacity, hasAirspaces, hasMetars, weatherCredit],
   );
   // Altitude grows with the pitch: none on a flat map, exaggerated height when
   // tilted (Map Layers → 3D view), one factor for every layer.
@@ -391,6 +402,10 @@ export function MapGlInner(props: MapProps) {
         context: cacheContext,
         retina: isRetina,
       }),
+    );
+    registerCloudProtocol(
+      { addProtocol },
+      createCloudTileHandler({ fetch: (url, init) => fetch(url, init), decode: decodePngInCanvas, encode: encodePngInCanvas }),
     );
     const map = new MlMap({
       container: container.current,

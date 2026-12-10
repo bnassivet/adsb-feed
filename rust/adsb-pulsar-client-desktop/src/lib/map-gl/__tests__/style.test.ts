@@ -3,6 +3,7 @@ import { DEPTH_ATTRIBUTION, EMODNET_WMS_URL, SEAMARK_ATTRIBUTION, SEAMARK_MAX_NA
 import type { RadarView } from "@/lib/radar";
 import { RELIEF_DEM_ATTRIBUTION, RELIEF_DEM_MAX_ZOOM, RELIEF_DEM_URL } from "@/lib/relief";
 import { BUILDINGS_ATTRIBUTION, BUILDINGS_COLOR, BUILDINGS_MIN_ZOOM, BUILDINGS_SOURCE_LAYER, BUILDINGS_TILEJSON } from "@/lib/buildings";
+import { CLOUDS_ATTRIBUTION, CLOUDS_MAX_ZOOM, cloudTileUrl } from "@/lib/clouds";
 import { describe, it, expect } from "vitest";
 import { tileConfig } from "../../basemap";
 import { buildStyle, BASEMAP_SOURCE } from "../style";
@@ -53,13 +54,45 @@ describe("buildStyle: the ground under the data", () => {
     ],
     shownMs: 2,
   };
+  const clouds = { product: "top" as const, times: { cth: "2026-12-10T20:15:00Z" }, opacity: 0.6 };
   const full = (theme: "light" | "dark" = "light") =>
-    buildStyle({ basemap: tileConfig(theme), theme, relief: { show: true, opacity: 0.6 }, sea, radar, radarOpacity: 0.7, buildings: { show: true, opacity: 0.8 } });
+    buildStyle({ basemap: tileConfig(theme), theme, relief: { show: true, opacity: 0.6 }, sea, radar, radarOpacity: 0.7, clouds, buildings: { show: true, opacity: 0.8 } });
   type AnyLayer = { type: string; minzoom?: number; filter?: unknown; "source-layer"?: string; paint: Record<string, unknown> };
   const layer = (s: ReturnType<typeof buildStyle>, id: string) => s.layers.find((l) => l.id === id) as unknown as AnyLayer;
 
-  it("stacks base map, relief, depth, radar, seamarks as Leaflet's panes did, then buildings on top", () => {
-    expect(full().layers.map((l) => l.id)).toEqual(["background", "basemap", "relief", "sea-depth", "radar-1", "radar-2", "seamarks", "buildings"]);
+  it("stacks base map, relief, depth, clouds, radar, seamarks, then buildings on top", () => {
+    // Clouds under the radar: rain, where there is any, stays readable through them.
+    expect(full().layers.map((l) => l.id)).toEqual(["background", "basemap", "relief", "sea-depth", "clouds", "radar-1", "radar-2", "seamarks", "buildings"]);
+  });
+
+  it("draws EUMETSAT clouds through the clouds protocol, at the map's theme, credited", () => {
+    const s = full();
+    expect(s.sources.clouds).toEqual({
+      type: "raster",
+      tiles: [cloudTileUrl("top", "light", clouds.times)],
+      tileSize: 512,
+      maxzoom: CLOUDS_MAX_ZOOM,
+      attribution: CLOUDS_ATTRIBUTION,
+    });
+    expect((full("dark").sources.clouds as { tiles: string[] }).tiles[0]).toBe(cloudTileUrl("top", "dark", clouds.times));
+    expect(layer(s, "clouds").paint["raster-opacity"]).toBeCloseTo(0.6);
+    expect(layer(full("dark"), "clouds").paint["raster-opacity"]).toBeCloseTo(0.6 * 0.85);
+  });
+
+  it("scales cloud tiles smoothly (linear), never as blocks", () => {
+    expect(layer(full(), "clouds").paint["raster-resampling"]).toBe("linear");
+  });
+
+  it("asks cloud cover for both its frames", () => {
+    const times = { clm: "2026-12-10T20:15:00Z", ir: "2026-12-10T20:20:00Z" };
+    const s = buildStyle({ basemap: tileConfig("light"), theme: "light", clouds: { product: "mask", times, opacity: 0.6 } });
+    expect((s.sources.clouds as { tiles: string[] }).tiles[0]).toBe(cloudTileUrl("mask", "light", times));
+  });
+
+  it("keeps the clouds' ids across frames, so a new frame patches the source", () => {
+    const next = buildStyle({ basemap: tileConfig("light"), theme: "light", clouds: { ...clouds, times: { cth: "2026-12-10T20:30:00Z" } } });
+    expect(Object.keys(next.sources)).toContain("clouds");
+    expect((next.sources.clouds as { tiles: string[] }).tiles[0]).toContain("2026-12-10T20%3A30%3A00Z");
   });
 
   it("extrudes OpenFreeMap's OSM buildings from their own TileJSON", () => {

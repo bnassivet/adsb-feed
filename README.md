@@ -47,9 +47,10 @@ switches it to the MQTT topology later.
 
 ![The desktop's map layers, flight info and the external endpoints they use](docs/map-layers-external-endpoints.svg)
 
-The desktop's **Map Layers** (weather, rain radar, METAR, airspaces, sea, relief, buildings)
+The desktop's **Map Layers** (weather, rain radar, clouds, METAR, airspaces, sea, relief, buildings)
 and *What's here?* use public services. The MapLibre map fetches its tiles in the webview
-(images, and OpenFreeMap's vector tiles for buildings), and their hosts are listed in the CSP.
+(images, OpenFreeMap's vector tiles for buildings, and EUMETSAT's cloud images, which the
+webview redraws), and their hosts are listed in the CSP.
 Every API goes through the Rust side, which holds the two keys (openAIP, Météo-France) and
 caches on disk where that helps. The optional weather service and OpenSky gap filler fetch
 their own sources and reach the desktop over MQTT. Details:

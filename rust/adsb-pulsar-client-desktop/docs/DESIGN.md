@@ -34,14 +34,15 @@
 31. [Airspaces (OpenAIP)](#airspaces-openaip)
 32. [METAR stations](#metar-stations)
 33. [Rain radar (Météo-France)](#rain-radar-météo-france)
-34. [Sea overlays (OpenSeaMap, EMODnet)](#sea-overlays-openseamap-emodnet)
-35. [Relief (hillshade)](#relief-hillshade)
-36. [Buildings (3D)](#buildings-3d)
-37. [What's here? and height above ground](#whats-here-and-height-above-ground)
-38. [Observability (Prometheus)](#observability-prometheus)
-39. [Track Table (DataGrid)](#track-table-datagrid)
-40. [Message Rate History & Statistics](#message-rate-history--statistics)
-41. [SQL Workbook](#sql-workbook)
+34. [Clouds (EUMETSAT satellite)](#clouds-eumetsat-satellite)
+35. [Sea overlays (OpenSeaMap, EMODnet)](#sea-overlays-openseamap-emodnet)
+36. [Relief (hillshade)](#relief-hillshade)
+37. [Buildings (3D)](#buildings-3d)
+38. [What's here? and height above ground](#whats-here-and-height-above-ground)
+39. [Observability (Prometheus)](#observability-prometheus)
+40. [Track Table (DataGrid)](#track-table-datagrid)
+41. [Message Rate History & Statistics](#message-rate-history--statistics)
+42. [SQL Workbook](#sql-workbook)
 
 ---
 
@@ -6494,13 +6495,14 @@ calls it.
 
 ### In the Filters panel
 
-Weather and the six data layers are nested sections of one **Map Layers**
+Weather and the seven data layers are nested sections of one **Map Layers**
 section (`Filters.tsx`, `Section nested`):
 
 | Nested section | Switches | Persisted as |
 |---|---|---|
 | Weather | layer, level, wind barbs, particles (see Weather Layer) | `adsb-show-weather`, `adsb-weather-level`, `adsb-weather-barbs`, `adsb-weather-particles` |
 | Rain radar | layer, opacity, *Animate last hour* | `adsb-show-radar`, `adsb-radar-opacity`, `adsb-radar-animate` |
+| Clouds | layer, product (*Cloud cover* / *Cloud-top height*), opacity | `adsb-show-clouds`, `adsb-clouds-product`, `adsb-clouds-opacity` |
 | METAR | layer, opacity, hover info, categories, transition altitude | `adsb-show-metar`, `adsb-metar-*`, `adsb-transition-altitude-ft` |
 | Airspaces | layer, opacity, hover info, types | `adsb-show-airspaces`, `adsb-airspace-*` |
 | Sea | seamarks (+ *Describe on hover*), depth colours, depth contours, two opacities | `adsb-show-seamarks`, `adsb-seamark-*`, `adsb-show-depth-*`, `adsb-depth-opacity` |
@@ -6520,6 +6522,7 @@ The ground is the MapLibre style (`buildStyle`), bottom to top:
 | base map | tile cache (`cached://`) | — |
 | relief | `hillshade` from Terrarium elevation, shadows only, at the relief opacity | no |
 | sea depth | EMODnet depth colours and contours (WMS) | no |
+| clouds | EUMETSAT Meteosat cloud cover with density, or smoothed cloud-top height, redrawn by the `clouds://` protocol; under the radar so rain stays readable | no |
 | radar | rain radar, one image source per frame; a frame change only changes opacities | no |
 | seamarks | OpenSeaMap tiles; tooltip by nearest pick | no |
 
@@ -6537,6 +6540,7 @@ per animation frame. Traffic stays clickable above them.
 | Airspaces | `api.core.openaip.net/api/airspaces` | Rust | `ADSB_OPENAIP_API_KEY` | disk, per AIRAC cycle |
 | METAR, QNH | `aviationweather.gov/api/data/metar` | Rust | — | memory, 5 min |
 | Rain radar | `public-api.meteofrance.fr/public/DPRadar/v1/…/LAME_D_EAU` | Rust | `ADSB_METEOFRANCE_API_KEY` | memory (latest) + disk (last hour) |
+| Clouds (frame times, images) | `view.eumetsat.int/geoserver` (layer-scoped GetCapabilities, WMS GetMap) | webview (`clouds://` protocol) | — | HTTP cache (URLs carry the frame time) |
 | Seamarks | `tiles.openseamap.org/seamark/…` | webview | — | HTTP cache |
 | Seamark text | `overpass-api.de`, then `overpass.private.coffee` | Rust | — | disk, 7 days per 2° cell |
 | Depth colours, contours | `ows.emodnet-bathymetry.eu/wms` | webview | — | HTTP cache (100 days) |
@@ -6868,6 +6872,141 @@ current image, so the hour is collected by the app:
 - a rain-rate readout on hover;
 - reflectivity (BUFR);
 - a speed control for the animation.
+
+## Clouds (EUMETSAT satellite)
+
+Observed clouds from Meteosat, as EUMETSAT's EUMETView WMS serves them
+(`view.eumetsat.int/geoserver/wms`). No key and no fees (the capabilities say
+`AccessConstraints none`); the images stay EUMETSAT copyright, credited on the
+map and in the panel. Desktop only: nothing goes through the weather service,
+MQTT or DuckDB, so clouds are not recorded and need the internet. Plan:
+`docs/plans/2026-12-10-cloud-layer-eumetsat.md` (v1, then v2).
+
+**What the server gives, and does not.** Only rendered PNGs: the WCS serves
+none of these layers as values, and GetMap ignores GeoServer's
+`interpolations` vendor parameter (bicubic came back byte-identical). So
+neither product is shown as served. Both go through the `clouds://` protocol
+(`src/lib/cloud-protocol.ts`), which fetches the real images and redraws
+them (`src/lib/cloud-raster.ts`, pure, tested without a canvas).
+
+**Products** (`src/lib/clouds.ts`):
+
+| Choice | Layers | Redrawn as |
+|---|---|---|
+| Cloud cover | `msg_fes:clm` (MSG Cloud Mask, 15 min) and `mtg_fd:ir105_hrfi` (MTG IR 10.5 µm, 1 km, 10 min) | *where* from the mask, *how dense* from the infrared |
+| Cloud-top height | `msg_fes:cth` (MSG, 15 min) | heights decoded, smoothed, in the aircraft's altitude colours |
+
+**Cloud cover with density.** The mask is binary (at noon on 2026-12-10 the
+whole of western France was one "cloud"), so alone it can only be flat white.
+The infrared's style is a fixed linear ColorMap (raw 1 → white, 255 → black,
+no per-image stretch): its grey is a fixed function of brightness
+temperature, and colder means a higher or thicker cloud top.
+
+Per pixel (`densityPixels`):
+
+| Quantity | Computed as | Notes |
+|---|---|---|
+| `cloud` (0-1) | mask whiteness = `min(r,g,b)/255 × a/255`, then `blurNormalized` with σ = 3 km (`MASK_SIGMA_M`) | cloud is white; clear land (0,192,0) and sea (0,0,255) have a zero channel. The blur hides the mask's 3-5 km pixel steps and fades cloud borders |
+| `coldness` (0-1) | `clamp((grey − 100) / (200 − 100))` on the infrared's red channel (`IR_GREY_WARM`, `IR_GREY_COLD`) | not blurred: the 1 km texture is the point. Measured greys: 57-154 at night with a partly clear sky, 103-192 at noon under solid cloud |
+| alpha | `cloud × (0.3 + 0.7 × coldness)` (`DENSITY_FLOOR` = 0.3) | a cloud the infrared finds warm (low cloud, fog, as warm as the ground) keeps the floor rather than vanishing, which an infrared-only layer would do |
+| colour | `thin + (dense − thin) × coldness`, per channel (`DENSITY_COLOURS`) | follows coldness only, never the mask. Dark map: (175,180,190) → (255,255,255), denser is whiter. Light map, where white would not show: (215,220,228) → (110,120,135), denser is **darker** |
+
+The panel's key draws the same ramp: `thin` at the floor's opacity to `dense`
+opaque.
+
+**Mask and infrared are not simultaneous.** Each is at its own latest frame
+(MSG every 15 min, MTG every 10), up to ~10 minutes apart, from two
+satellites. Where clouds move fast, density can sit a few km off the mask's
+outline.
+
+**Cloud-top height, smoothed.** The product's cells are ~10 km.
+
+- **Decoding** (`decodeCth`):
+  - `CTH_LEGEND_RAMP` holds 42 colours from the legend (GetLegendGraphic,
+    sampled every 12 px). The legend runs linearly from 320 to 16,000 m.
+  - Those stops are interpolated to one candidate every ~32 m. Each pixel takes
+    the height of the nearest candidate, by Euclidean RGB distance, memoised per
+    colour. Heights therefore stay within 320-16,000 m.
+  - A pixel is **unknown** (weight 0) when it is transparent or more than 20
+    from every candidate. Zoomed out, the server blends colours as it
+    downsamples, and only 55% of pixels lie on the ramp, against 94% zoomed in.
+- **Two blurs, both `blurNormalized`, σ = 5 km** (`CTH_SIGMA_M`), kept separate
+  so the many unknown pixels at wide zoom do not fade every cloud:
+  - *heights* = `blur(h·w) / blur(w)`, with `w` = known. Unknown pixels are
+    filled from their neighbours, and a blend between two cells is a real
+    height, not a mix of two colours. The blurred `w` says how well a pixel's
+    height is supported.
+  - *presence* = the blur of the image's alpha (`cloudPresence`), meaning
+    whether there is cloud here at all.
+- **Per pixel** (`cthPixels`):
+  - Not drawn if the blurred `w` is below 0.05, i.e. no height nearby.
+  - Alpha = `smoothstep(0.15, 0.6, presence)` (`EDGE_FROM`, `EDGE_TO`): clear
+    below 0.15, opaque above 0.6, a soft edge between.
+  - Colour = `altitudeLut(theme)` at `round(m × 3.28084 / 100)`, i.e. the
+    nearest 100 ft, clamped to 0-50,000 ft.
+- **Colours.** `altitudeLut` is the aircraft's `altitudeToColor`, sampled once
+  per theme: the jet scale on the dark map, the tar1090 scale on the light one.
+  A cloud top and an aircraft of the same colour are at about the same height:
+  the tops are metres above sea level, the aircraft's barometric altitude is
+  close to it. The panel's key is the same scale sampled every 1,000 ft,
+  labelled in feet.
+
+**On screen**, both products: the pixel's alpha × the panel's opacity slider
+× 0.85 on the dark map, applied by MapLibre's `raster-opacity`, with linear
+resampling.
+
+**The blur** (`blurNormalized`): σ is a Gaussian's, made of three box passes
+(`boxRadii`). At an image border each pass averages only the pixels inside the
+image, so a fully known field keeps its full weight there. The padding below
+keeps that border out of the visible tile anyway. σ under half a pixel skips
+the blur.
+
+**Tiles without seams.** Each tile asks EUMETSAT for its bbox widened by 48
+px on every side (`expandBbox`, 608 px images), blurs, then keeps the centre
+(`cropCentre`). Neighbouring tiles therefore blur the same pixels the same
+way. Sigma is converted from ground metres to tile pixels through the
+latitude's Mercator stretch (`sigmaPixels`), capped at 16 px.
+
+**Which frame.** `useCloudLayer` polls the layer-scoped capabilities
+(`/geoserver/<workspace>/<layer>/ows?request=GetCapabilities`, ~6 KB against
+~280 KB for the whole server) of **each layer** the product needs, when
+switched on and every 5 minutes, reading the `time` dimension's `default`
+(`parseLatestTime`). Times are kept by layer, so switching product reuses what
+is known. The frame is complete when every layer has answered; its age is the
+oldest layer's. A failed check keeps the previous time and names the layer.
+
+**Tile URL.** `clouds://<product>/<theme>?<layer>=<time>…&bbox={bbox-epsg-3857}`:
+a new frame or a theme switch is a new URL, so neither MapLibre nor the HTTP
+cache shows a stale or wrongly coloured tile, and the source keeps its id, so
+the style diff only swaps its tiles. The protocol rebuilds the real GetMap
+requests from it (`parseCloudTileUrl`, `wmsGetMapUrl`), checks HTTP status,
+content type (GeoServer answers errors as XML with HTTP 200) and image size,
+and decodes and encodes with `createImageBitmap` + `OffscreenCanvas`.
+Registered once per page on `globalThis`, as the tile cache's protocol is
+(Fast Refresh). These tiles skip the IndexedDB tile cache: a frame lives
+10-15 minutes, and that cache is for offline base maps.
+
+**Cost.** MapLibre runs protocol handlers on the main thread. In Node, on real
+512×410 images: ~10-15 ms for cloud cover, ~30 ms for cloud tops (first tile,
+cold colour cache). A real tile is 608×608, about 1.4× the pixels. So expect a
+short burst when a new frame arrives. A worker is the next step if that shows.
+
+**Style** (`buildStyle`, `clouds`): one raster source, 512 px tiles, `maxzoom`
+7, `raster-resampling: linear` so MapLibre's own scaling is smooth too,
+opacity dimmed at night like the other overlays. Stacked above sea depth and
+**under the radar**.
+
+**CSP:** `https://view.eumetsat.int` in `img-src` and `connect-src`, in both
+`tauri.conf.json` and `scripts/tauri-dev-config.py` (`csp.test.ts`).
+
+**Not yet:**
+- chat control (a tool, or a layer in `setLayerVisibility`; either one means
+  refitting the fast-path gate);
+- animation of the last frames (the WMS has the whole time series, unlike
+  Météo-France);
+- the redraw in a Web Worker;
+- forecast cloud cover (Open-Meteo `cloud_cover_low/mid/high`) in the weather
+  snapshot.
 
 ## Sea overlays (OpenSeaMap, EMODnet)
 

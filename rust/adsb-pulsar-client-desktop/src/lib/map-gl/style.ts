@@ -2,6 +2,8 @@ import type { LayerSpecification, SourceSpecification, StyleSpecification } from
 import type { TileConfig } from "../basemap";
 import type { MapTheme } from "../colors";
 import type { RadarView } from "../radar";
+import { CLOUDS_ATTRIBUTION, CLOUDS_MAX_ZOOM, cloudTileUrl, type CloudProduct, type CloudTimes } from "../clouds";
+import { WMS_TILE_SIZE, wmsTileUrl } from "../wms";
 import {
   BUILDINGS_ATTRIBUTION,
   BUILDINGS_COLOR,
@@ -26,14 +28,15 @@ import { fromAppZoom } from "./zoom";
 
 /**
  * The ground, as one MapLibre style. MapLibre owns what drapes over terrain
- * (base map, relief, sea, radar); deck.gl owns every piece of app data
+ * (base map, relief, sea, clouds, radar); deck.gl owns every piece of app data
  * (`buildDeckLayers`). Pure: `MapGlInner` applies it with
  * `map.setStyle(style, { diff: true })`, so ids must stay stable across
  * settings or the diff rebuilds what it could have patched.
  *
  * Stacked as Leaflet's panes were: base map, relief (250), sea depth (320),
- * radar (340), seamarks (345), then buildings on top: extrusions stand above
- * every flat overlay. Attributions travel with each source, so the
+ * clouds, radar (340), seamarks (345), then buildings on top: extrusions
+ * stand above every flat overlay. Clouds sit under the radar so rain stays
+ * readable through them. Attributions travel with each source, so the
  * attribution control lists exactly what is shown.
  */
 export interface GroundSettings {
@@ -46,8 +49,17 @@ export interface GroundSettings {
   /** The radar frames and the one shown; null or absent while the layer is off. */
   radar?: RadarView | null;
   radarOpacity?: number;
+  /** EUMETSAT satellite clouds: the frame shown; null or absent while the layer is off. */
+  clouds?: CloudsView | null;
   /** Credits for what deck.gl draws (airspaces, METARs, weather): not style sources otherwise. */
   attributions?: readonly string[];
+}
+
+export interface CloudsView {
+  product: CloudProduct;
+  /** Each layer's frame, as the server names it (`cloudTileUrl`). */
+  times: CloudTimes;
+  opacity: number;
 }
 
 export const BASEMAP_SOURCE = "basemap";
@@ -57,28 +69,7 @@ const BACKGROUND: Record<MapTheme, string> = { light: "#f2efe9", dark: "#1f1f1f"
 /** Bright overlays a little less bright at night, as on the Leaflet map. */
 const NIGHT_FACTOR = 0.85;
 
-/**
- * EMODnet as WMS GetMap tiles in Web Mercator. 512 px: the server takes
- * ~0.8 s a tile, so fewer, bigger tiles (as on Leaflet).
- */
-function wmsTileUrl(layers: string): string {
-  const q = new URLSearchParams({
-    service: "WMS",
-    request: "GetMap",
-    version: "1.3.0",
-    layers,
-    styles: "",
-    format: "image/png",
-    transparent: "true",
-    crs: "EPSG:3857",
-    width: "512",
-    height: "512",
-  });
-  // MapLibre substitutes the token; URLSearchParams would escape its braces.
-  return `${EMODNET_WMS_URL}?${q}&bbox={bbox-epsg-3857}`;
-}
-
-export function buildStyle({ basemap, theme, relief, buildings, sea, radar, radarOpacity = 0, attributions = [] }: GroundSettings): StyleSpecification {
+export function buildStyle({ basemap, theme, relief, buildings, sea, radar, radarOpacity = 0, clouds, attributions = [] }: GroundSettings): StyleSpecification {
   const night = theme === "dark" ? NIGHT_FACTOR : 1;
   const sources: Record<string, SourceSpecification> = {
     [BASEMAP_SOURCE]: {
@@ -122,8 +113,23 @@ export function buildStyle({ basemap, theme, relief, buildings, sea, radar, rada
 
   const depth = sea ? depthLayers({ colours: sea.depthColours, contours: sea.depthContours }) : null;
   if (sea && depth) {
-    sources["sea-depth"] = { type: "raster", tiles: [wmsTileUrl(depth)], tileSize: 512, attribution: DEPTH_ATTRIBUTION };
+    sources["sea-depth"] = { type: "raster", tiles: [wmsTileUrl(EMODNET_WMS_URL, depth)], tileSize: WMS_TILE_SIZE, attribution: DEPTH_ATTRIBUTION };
     layers.push({ id: "sea-depth", type: "raster", source: "sea-depth", paint: { "raster-opacity": sea.depthOpacity * night } });
+  }
+
+  // One frame: a new one, or a theme switch, changes the tile URL, and the
+  // diff reloads the source under the same id. Tiles are redrawn by the
+  // clouds:// protocol (density, smoothed heights); linear resampling keeps
+  // MapLibre's own scaling smooth too.
+  if (clouds) {
+    sources.clouds = {
+      type: "raster",
+      tiles: [cloudTileUrl(clouds.product, theme, clouds.times)],
+      tileSize: WMS_TILE_SIZE,
+      maxzoom: CLOUDS_MAX_ZOOM,
+      attribution: CLOUDS_ATTRIBUTION,
+    };
+    layers.push({ id: "clouds", type: "raster", source: "clouds", paint: { "raster-opacity": clouds.opacity * night, "raster-resampling": "linear" } });
   }
 
   // Every frame loaded, one shown: changing frame changes paint only, so the
