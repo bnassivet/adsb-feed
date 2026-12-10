@@ -3,7 +3,7 @@ import type { BitmapLayer, IconLayer, LineLayer } from "@deck.gl/layers";
 import { BARB_SIZE, levelAltitudeM, screenSpawner, windBarbData, windBarbLayer, WindTrails, windParticleLayer, TRAIL_KEEP, windFieldLayer, WIND_FIELD_OPACITY, PARTICLE_NEUTRAL_RGBA } from "../weather";
 import { hpaToPressureAltitudeFt, pressureAltitudeToHpa, type WeatherSnapshot, type WindFields } from "@/lib/weather";
 import { windBarbSvg } from "@/lib/wind-barb";
-import { createParticles, PARTICLE_COLORS, speedBucket } from "@/lib/wind-particles";
+import { createParticles, PARTICLE_COLORS, PARTICLE_FADE_S, speedBucket } from "@/lib/wind-particles";
 import { screenHeading } from "../../screen-heading";
 
 const uniform = (dir: number, speed: number, n = 4): WindFields => ({ wind_dir_deg: Array(n).fill(dir), wind_speed_kt: Array(n).fill(speed) });
@@ -217,12 +217,83 @@ describe("WindTrails neutral palette", () => {
     const p = createParticles(1, { south: 46, west: -3, north: 47, east: -2 }, () => 0.5);
     p.speedKt.fill(110); // the red bucket in the speed palette
     const trails = new WindTrails(4);
-    trails.record(p, 0, "dark", "neutral");
+    trails.record(p, 0, "dark", { palette: "neutral" });
     p.reborn.fill(0);
     p.lon[0] += 0.1;
-    const out = trails.record(p, 0, "dark", "neutral");
+    const out = trails.record(p, 0, "dark", { palette: "neutral" });
     const [r, g, b] = PARTICLE_NEUTRAL_RGBA.dark;
     expect(Array.from(out.color.slice(0, 3))).toEqual([r, g, b]);
+  });
+});
+
+describe("WindTrails in a light wind", () => {
+  const bounds = { south: 46, west: -3, north: 47, east: -2 };
+  const DEG_PER_PX = 0.01;
+  /** One particle, mid-life, stepped east by `px` screen pixels per frame for `frames` frames. */
+  function drift(px: number, frames: number, trails = new WindTrails(16)) {
+    const p = createParticles(1, bounds, () => 0.5);
+    p.speedKt.fill(5);
+    p.lat[0] = 0; // on the equator a pixel is DEG_PER_PX both ways
+    trails.record(p, 0, "dark", { degPerPx: DEG_PER_PX });
+    p.reborn.fill(0);
+    let out = trails.record(p, 0, "dark", { degPerPx: DEG_PER_PX });
+    for (let f = 0; f < frames; f++) {
+      p.lon[0] += px * DEG_PER_PX;
+      out = trails.record(p, 0, "dark", { degPerPx: DEG_PER_PX });
+    }
+    return { p, out };
+  }
+  const lengthPx = (out: ReturnType<typeof drift>["out"], i: number) =>
+    Math.hypot(out.target[3 * i] - out.source[3 * i], out.target[3 * i + 1] - out.source[3 * i + 1]) / DEG_PER_PX;
+
+  // A segment shorter than a pixel only sometimes covers one: each frame the
+  // trail lights a different set of pixels, and a slow particle flickers.
+  it("joins sub-pixel steps into segments of at least a pixel", () => {
+    const { out } = drift(0.1, 16);
+    expect(out.length).toBeGreaterThan(0);
+    expect(out.length).toBeLessThan(16);
+    for (let i = 0; i < out.length; i++) expect(lengthPx(out, i)).toBeGreaterThanOrEqual(1 - 1e-4);
+  });
+
+  it("still covers the whole trail, newest point first", () => {
+    const { p, out } = drift(0.1, 16);
+    expect(out.target[0]).toBeCloseTo(Math.fround(p.lon[0]), 6);
+    let total = 0;
+    for (let i = 0; i < out.length; i++) total += lengthPx(out, i);
+    expect(total).toBeCloseTo(1.6, 3);
+  });
+
+  it("draws a trail shorter than a pixel as one pixel-long segment ending at the particle", () => {
+    const { p, out } = drift(0.05, 6); // 0.3 px in all
+    expect(out.length).toBe(1);
+    expect(lengthPx(out, 0)).toBeCloseTo(1, 4);
+    expect(out.target[0]).toBeCloseTo(Math.fround(p.lon[0]), 6);
+  });
+
+  it("leaves a fast particle's trail one segment per frame", () => {
+    const { out } = drift(3, 8);
+    expect(out.length).toBe(8);
+  });
+
+  it("draws nothing for a particle that has not moved at all", () => {
+    expect(drift(0, 8).out.length).toBe(0);
+  });
+
+  it("dims a particle as it is born and as it dies", () => {
+    const at = (age: number) => {
+      const p = createParticles(1, bounds, () => 0.5);
+      p.speedKt.fill(65);
+      const trails = new WindTrails(4);
+      trails.record(p, 0, "dark");
+      p.reborn.fill(0);
+      p.age[0] = age;
+      p.lon[0] += 0.1;
+      return trails.record(p, 0, "dark").color[3];
+    };
+    const maxAge = createParticles(1, bounds, () => 0.5).maxAge[0];
+    const full = at(maxAge / 2);
+    expect(at(PARTICLE_FADE_S / 4)).toBeLessThan(full / 2);
+    expect(at(maxAge - PARTICLE_FADE_S / 4)).toBeLessThan(full / 2);
   });
 });
 

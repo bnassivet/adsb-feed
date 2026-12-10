@@ -22,7 +22,7 @@ import {
 } from "@/lib/weather";
 import { windBarbSvg } from "@/lib/wind-barb";
 import { formatWind } from "@/lib/wind-format";
-import { PARTICLE_COLORS, PARTICLE_NEUTRAL, speedBucket, type GeoBounds, type Particles, type Spawn } from "@/lib/wind-particles";
+import { lifeAlpha, PARTICLE_COLORS, PARTICLE_NEUTRAL, speedBucket, type GeoBounds, type Particles, type Spawn } from "@/lib/wind-particles";
 import type { WindFieldRaster } from "@/lib/wind-field-raster";
 import { screenHeading } from "../screen-heading";
 
@@ -123,6 +123,9 @@ export function windBarbLayer(
 
 /** Opacity a trail segment keeps per frame of age, as Leaflet's canvas fade did. */
 export const TRAIL_KEEP = 0.92;
+/** Shortest segment drawn, CSS pixels: shorter ones flicker as they cross pixel centres. */
+export const MIN_SEGMENT_PX = 1;
+const DEG = Math.PI / 180;
 /** Segments kept a particle: 16 frames fade to about a third. */
 export const TRAIL_LENGTH = 16;
 
@@ -215,8 +218,22 @@ export class WindTrails {
     };
   }
 
-  /** Adds the particles' current positions and returns this frame's segments at height `z` (m). */
-  record(p: Particles, z: number, theme: MapTheme, palette: TrailPalette = "speed"): TrailBuffers {
+  /**
+   * Adds the particles' current positions and returns this frame's segments at
+   * height `z` (m).
+   *
+   * With `degPerPx`, steps shorter than a pixel are joined until they span at
+   * least `MIN_SEGMENT_PX`: in a light wind a frame moves a particle a tenth of
+   * a pixel, and segments that short light a different set of pixels every
+   * frame, so the particle flickers. A trail shorter than that in all is drawn
+   * as one segment of that length ending at the particle.
+   */
+  record(
+    p: Particles,
+    z: number,
+    theme: MapTheme,
+    { palette = "speed", degPerPx }: { palette?: TrailPalette; degPerPx?: number } = {},
+  ): TrailBuffers {
     if (p.count !== this.count) this.resize(p.count);
     // A new set (re-seeded after a move) shares slot numbers, not particles:
     // its reborn flags are already cleared by the step, so forget here.
@@ -227,7 +244,21 @@ export class WindTrails {
     const out = this.out!;
     const colors = PARSED[theme];
     const neutral = palette === "neutral" ? PARTICLE_NEUTRAL_RGBA[theme] : null;
+    const minPx = degPerPx && degPerPx > 0 ? MIN_SEGMENT_PX : 0;
     let s = 0;
+    const emit = (sx: number, sy: number, tx: number, ty: number, r: number, g: number, b: number, alpha: number) => {
+      out.source[3 * s] = sx;
+      out.source[3 * s + 1] = sy;
+      out.source[3 * s + 2] = z;
+      out.target[3 * s] = tx;
+      out.target[3 * s + 1] = ty;
+      out.target[3 * s + 2] = z;
+      out.color[4 * s] = r;
+      out.color[4 * s + 1] = g;
+      out.color[4 * s + 2] = b;
+      out.color[4 * s + 3] = Math.round(alpha * 255);
+      s++;
+    };
     for (let i = 0; i < p.count; i++) {
       const base = i * n;
       if (fresh || p.reborn[i]) {
@@ -241,25 +272,43 @@ export class WindTrails {
       lon[base] = p.lon[i];
       lat[base] = p.lat[i];
 
+      const life = lifeAlpha(p.age[i], p.maxAge[i]);
+      if (life <= 0 || filled[i] < 2) continue;
       const [r, g, b, a] = neutral ?? colors[speedBucket(p.speedKt[i])];
-      let alpha = a;
-      for (let k = 0; k + 1 < filled[i]; k++, alpha *= TRAIL_KEEP) {
-        const x1 = lon[base + k + 1];
-        const y1 = lat[base + k + 1];
-        const x0 = lon[base + k];
-        const y0 = lat[base + k];
-        if (x0 === x1 && y0 === y1) continue;
-        out.source[3 * s] = x1;
-        out.source[3 * s + 1] = y1;
-        out.source[3 * s + 2] = z;
-        out.target[3 * s] = x0;
-        out.target[3 * s + 1] = y0;
-        out.target[3 * s + 2] = z;
-        out.color[4 * s] = r;
-        out.color[4 * s + 1] = g;
-        out.color[4 * s + 2] = b;
-        out.color[4 * s + 3] = Math.round(alpha * 255);
-        s++;
+      // Pixels per degree, east and north (Mercator stretches latitude by 1/cos).
+      const kx = minPx ? 1 / degPerPx! : 0;
+      const ky = minPx ? 1 / (degPerPx! * Math.cos(lat[base] * DEG)) : 0;
+
+      // Walk from the newest point back; a segment ends once it is long enough.
+      let tx = lon[base];
+      let ty = lat[base];
+      let chunk = 0;
+      let last = -1;
+      for (let k = 1; k < filled[i]; k++) {
+        const sx = lon[base + k];
+        const sy = lat[base + k];
+        const long = minPx ? Math.hypot((tx - sx) * kx, (ty - sy) * ky) >= minPx : sx !== tx || sy !== ty;
+        if (!long) continue;
+        emit(sx, sy, tx, ty, r, g, b, a * life * TRAIL_KEEP ** chunk);
+        last = s - 1;
+        tx = sx;
+        ty = sy;
+        chunk = k;
+      }
+      // The oldest steps, too short for a segment of their own.
+      const ox = lon[base + filled[i] - 1];
+      const oy = lat[base + filled[i] - 1];
+      if (ox === tx && oy === ty) continue;
+      if (last >= 0) {
+        // Join them to the oldest segment.
+        out.source[3 * last] = ox;
+        out.source[3 * last + 1] = oy;
+      } else if (minPx) {
+        // The whole trail is under a pixel: draw a pixel of it, along it.
+        const dx = (ox - tx) * kx;
+        const dy = (oy - ty) * ky;
+        const len = Math.hypot(dx, dy);
+        emit(tx + ((dx / len) * minPx) / kx, ty + ((dy / len) * minPx) / ky, tx, ty, r, g, b, a * life);
       }
     }
     return {

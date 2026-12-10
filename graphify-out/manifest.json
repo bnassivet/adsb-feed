@@ -770,13 +770,13 @@
     "semantic_hash": "97fc988eb0355c384bf254449c514899"
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/docs/DOCUMENTATION.md": {
-    "mtime": 1796859235.4252791,
-    "ast_hash": "8a9e1870706afd5a33de6abc4c4f227f",
+    "mtime": 1796889264.254298,
+    "ast_hash": "6dd76b06e478c219ab05a875a97ba6af",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/docs/DESIGN.md": {
-    "mtime": 1796859224.1858006,
-    "ast_hash": "3fcd1f5a9cc5710e2c8262c1d8693ab4",
+    "mtime": 1796889264.2540753,
+    "ast_hash": "bb419cf9a1b9cf4018f6818679179b0a",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/docs/plans/2026-02-22-imported-tracks-selection-design.md": {
@@ -7580,8 +7580,8 @@
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/.run/weather-cache.json": {
-    "mtime": 1796858240.136109,
-    "ast_hash": "cd35990d1dacb5cfb64e0c4b30ff2a11",
+    "mtime": 1796888160.3137243,
+    "ast_hash": "b99ed075eade27fa5ff2ad3c9867d61f",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/docs/plans/2026-09-14-weather-layer-design.md": {
@@ -7605,13 +7605,13 @@
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/wind-particles.ts": {
-    "mtime": 1796859203.8888974,
-    "ast_hash": "3bda4bd1c00f268c661e4d2e58453c62",
+    "mtime": 1796889187.4613936,
+    "ast_hash": "95a3563442414136f96381d5f0404abc",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/__tests__/wind-particles.test.ts": {
-    "mtime": 1796775831.6394584,
-    "ast_hash": "88cb5fff3532f9ac2d113c8f519dcf2c",
+    "mtime": 1796889181.7789657,
+    "ast_hash": "45c09206e43ad8c6ca9feae3d7ce573b",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/components/WindSpeedLegend.tsx": {
@@ -12020,8 +12020,8 @@
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/components/map-gl/MapGlInner.tsx": {
-    "mtime": 1796859203.8882813,
-    "ast_hash": "97e0cccd46791893b30da0bb595bc857",
+    "mtime": 1796889217.9075532,
+    "ast_hash": "18c4f0ceca966b31d6f5b8fe87535e02",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/components/__tests__/AltitudeExaggerationControl.test.tsx": {
@@ -12140,8 +12140,8 @@
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/map-gl/layers/weather.ts": {
-    "mtime": 1796859203.8886945,
-    "ast_hash": "cc3dc9273c64ea826fe113f57912f082",
+    "mtime": 1796889217.9073763,
+    "ast_hash": "9cfa27f851b7ffbee54d58349db53096",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/map-gl/layers/events.ts": {
@@ -12225,8 +12225,8 @@
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/map-gl/layers/__tests__/weather.test.ts": {
-    "mtime": 1796859203.8884747,
-    "ast_hash": "29702a7d952d788f7f69074e74d6adc3",
+    "mtime": 1796889181.7793684,
+    "ast_hash": "8bd34fd2acaeb535e6e5e0ad61ceeb5b",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/map-gl/layers/__tests__/tracks.test.ts": {

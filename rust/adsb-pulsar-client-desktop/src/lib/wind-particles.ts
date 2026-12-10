@@ -66,6 +66,17 @@ export interface StepOptions {
 export const MAX_STEP_S = 0.1;
 export const MIN_PARTICLE_AGE_S = 2;
 export const MAX_PARTICLE_AGE_S = 5;
+/**
+ * Seconds a particle takes to fade in after it is seeded, and out before it is
+ * re-seeded. Without it each particle appears and vanishes in one frame: in a
+ * light wind, where the trails are a pixel or two, the layer twinkles.
+ */
+export const PARTICLE_FADE_S = 0.5;
+
+/** A particle's strength over its life, 0..1: rises from birth, falls to its end. */
+export function lifeAlpha(ageS: number, maxAgeS: number): number {
+  return Math.max(0, Math.min(1, ageS / PARTICLE_FADE_S, (maxAgeS - ageS) / PARTICLE_FADE_S));
+}
 export const MIN_PARTICLES = 300;
 export const MAX_PARTICLES = 2500;
 /** Canvas pixels per particle. */
