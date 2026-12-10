@@ -109,6 +109,7 @@ opacity slider; hover information can be switched off where there is any.
 |---|---|---|---|
 | Weather | Winds aloft as barbs, particles or a colour speed field, MSL pressure | Open-Meteo, through the optional weather service | MQTT source |
 | Rain radar | Latest 5-minute rainfall over France; *Animate last hour* with a time bar on the map | Météo-France (Données Publiques Radar) | free API key |
+| Clouds | Observed cloud cover with its density (Meteosat infrared), or smoothed cloud-top height in the aircraft's altitude colours; new frames every 10-15 min | EUMETSAT (EUMETView WMS) | — |
 | METAR | Stations coloured by flight category; QNH gives the selected aircraft its altitude MSL | AviationWeather.gov | — |
 | Airspaces | Controlled and special-use airspace, filter by type; the ones above the selected aircraft, with inside / below / above | openAIP | free API key |
 | Sea | Seamarks with a description on hover; depth colours and contours | OpenSeaMap, OpenStreetMap (Overpass), EMODnet | — |
@@ -120,7 +121,8 @@ Right-click the map → **What's here?** gives the ground height (Terrarium) and
 (QNH-corrected when a station is near) minus the ground under the aircraft.
 
 Keys and downloads stay on the Rust side, cached on disk where that helps (airspaces per
-AIRAC cycle, the last hour of radar, seamark text for a week, terrain for good). Every
+AIRAC cycle, the last hour of radar, seamark text for a week, terrain for good). Keyless
+tiles (base map, sea, relief, buildings, clouds) are fetched by the map itself. Every
 endpoint: [docs/map-layers-external-endpoints.svg](../../docs/map-layers-external-endpoints.svg).
 
 ### Additional

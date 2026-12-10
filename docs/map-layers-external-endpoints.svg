@@ -56,9 +56,9 @@
 <text class="t-title" x="240.0" y="126">Webview</text>
 <text class="t-code" x="240.0" y="144">Next.js · React · MapLibre GL · deck.gl</text>
 <text class="t-note" x="240.0" y="170">Filters → Map Layers: Weather · Rain radar · METAR</text>
-<text class="t-note" x="240.0" y="190">Airspaces · Sea · Relief · Buildings</text>
+<text class="t-note" x="240.0" y="190">Clouds · Airspaces · Sea · Relief · Buildings</text>
 <text class="t-note" x="240.0" y="210">Base map through the tile cache (IndexedDB)</text>
-<text class="t-note" x="240.0" y="230">Overlays: seamarks, depth, relief, buildings (HTTP cache)</text>
+<text class="t-note" x="240.0" y="230">Overlays: seamarks, depth, relief, buildings, clouds (HTTP cache)</text>
 <text class="t-note" x="240.0" y="250">MapLibre fetches every tile: each host is in the CSP</text>
 <text class="t-note" x="240.0" y="270">Hover pick per frame · What's here? · Height AGL</text>
 <text class="t-note" x="240.0" y="290">Details panel: Show Flight Infos (on click, live aircraft only)</text>
@@ -113,7 +113,7 @@
 <rect class="keybox" x="1120" y="187" width="26" height="12" rx="3"/>
 <text class="t-key" x="1133" y="196" text-anchor="middle">KEY</text>
 
-<rect class="box ext" x="520" y="230" width="640" height="134" rx="8"/>
+<rect class="box ext" x="520" y="230" width="640" height="156" rx="8"/>
 <text class="t-gtitle" x="534" y="252">Overlay tiles</text>
 <text class="t-gsub" x="644" y="252">webview · HTTP cache</text>
 <line class="sep" x1="530" y1="262" x2="1150" y2="262"/>
@@ -125,53 +125,55 @@
 <text class="t-what" x="850" y="326">Relief: Terrarium elevation, hillshade</text>
 <text class="t-host" x="534" y="348">tiles.openfreemap.org</text>
 <text class="t-what" x="850" y="348">Buildings: OSM vector tiles, zoom 14+</text>
+<text class="t-host" x="534" y="370">view.eumetsat.int/geoserver/wms</text>
+<text class="t-what" x="850" y="370">Clouds: Meteosat, redrawn locally</text>
 
-<rect class="box ext" x="520" y="382" width="640" height="244" rx="8"/>
-<text class="t-gtitle" x="534" y="404">APIs</text>
-<text class="t-gsub" x="572" y="404">Rust · disk or memory cache</text>
-<line class="sep" x1="530" y1="414" x2="1150" y2="414"/>
-<text class="t-host" x="534" y="434">api.core.openaip.net</text>
-<text class="t-what" x="850" y="434">Airspaces, per AIRAC cycle</text>
-<rect class="keybox" x="1120" y="425" width="26" height="12" rx="3"/>
-<text class="t-key" x="1133" y="434" text-anchor="middle">KEY</text>
-<text class="t-host" x="534" y="456">aviationweather.gov/api/data/metar</text>
-<text class="t-what" x="850" y="456">METAR and QNH, 5 min</text>
-<text class="t-host" x="534" y="478">public-api.meteofrance.fr/…/DPRadar</text>
-<text class="t-what" x="850" y="478">Rain radar, 5-min mosaic</text>
-<rect class="keybox" x="1120" y="469" width="26" height="12" rx="3"/>
-<text class="t-key" x="1133" y="478" text-anchor="middle">KEY</text>
-<text class="t-host" x="534" y="500">overpass-api.de (+ private.coffee)</text>
-<text class="t-what" x="850" y="500">Seamark text, 2° cells</text>
-<text class="t-host" x="534" y="522">rest.emodnet-bathymetry.eu</text>
-<text class="t-what" x="850" y="522">Sea depth at a point</text>
-<text class="t-host" x="534" y="544">s3.amazonaws.com/elevation-tiles-prod</text>
-<text class="t-what" x="850" y="544">Terrarium ground height</text>
-<text class="t-host" x="534" y="566">api.adsbdb.com/v0</text>
-<text class="t-what" x="850" y="566">Airframe, airline, route (on click)</text>
-<text class="t-host" x="534" y="588">hexdb.io/api/v2</text>
-<text class="t-what" x="850" y="588">Routes first, airframes second, airports</text>
-<text class="t-host" x="534" y="610">airport-data.com</text>
-<text class="t-what" x="850" y="610">Aircraft photo thumbnail</text>
+<rect class="box ext" x="520" y="404" width="640" height="244" rx="8"/>
+<text class="t-gtitle" x="534" y="426">APIs</text>
+<text class="t-gsub" x="572" y="426">Rust · disk or memory cache</text>
+<line class="sep" x1="530" y1="436" x2="1150" y2="436"/>
+<text class="t-host" x="534" y="456">api.core.openaip.net</text>
+<text class="t-what" x="850" y="456">Airspaces, per AIRAC cycle</text>
+<rect class="keybox" x="1120" y="447" width="26" height="12" rx="3"/>
+<text class="t-key" x="1133" y="456" text-anchor="middle">KEY</text>
+<text class="t-host" x="534" y="478">aviationweather.gov/api/data/metar</text>
+<text class="t-what" x="850" y="478">METAR and QNH, 5 min</text>
+<text class="t-host" x="534" y="500">public-api.meteofrance.fr/…/DPRadar</text>
+<text class="t-what" x="850" y="500">Rain radar, 5-min mosaic</text>
+<rect class="keybox" x="1120" y="491" width="26" height="12" rx="3"/>
+<text class="t-key" x="1133" y="500" text-anchor="middle">KEY</text>
+<text class="t-host" x="534" y="522">overpass-api.de (+ private.coffee)</text>
+<text class="t-what" x="850" y="522">Seamark text, 2° cells</text>
+<text class="t-host" x="534" y="544">rest.emodnet-bathymetry.eu</text>
+<text class="t-what" x="850" y="544">Sea depth at a point</text>
+<text class="t-host" x="534" y="566">s3.amazonaws.com/elevation-tiles-prod</text>
+<text class="t-what" x="850" y="566">Terrarium ground height</text>
+<text class="t-host" x="534" y="588">api.adsbdb.com/v0</text>
+<text class="t-what" x="850" y="588">Airframe, airline, route (on click)</text>
+<text class="t-host" x="534" y="610">hexdb.io/api/v2</text>
+<text class="t-what" x="850" y="610">Routes first, airframes second, airports</text>
+<text class="t-host" x="534" y="632">airport-data.com</text>
+<text class="t-what" x="850" y="632">Aircraft photo thumbnail</text>
 
-<rect class="box ext" x="520" y="644" width="640" height="116" rx="8"/>
-<text class="t-gtitle" x="534" y="666">Legend</text>
-<line class="sep" x1="530" y1="676" x2="1150" y2="676"/>
-<rect class="keybox" x="534" y="687" width="26" height="12" rx="3"/>
-<text class="t-key" x="547" y="696" text-anchor="middle">KEY</text>
-<text class="t-what" x="568" y="696">needs a key: OpenAIP and Météo-France from adsb-stack.toml [desktop], used by Rust only;</text>
-<text class="t-what" x="568" y="712">CARTO's is part of the tile URL, so it is the one key the webview holds;</text>
-<text class="t-what" x="568" y="728">OpenSky's credentials reach only its own service, as environment variables.</text>
-<path class="edge" d="M534,744 L560,744" marker-end="url(#head)"/>
-<path class="edge dash" d="M770,744 L796,744" marker-end="url(#head)"/>
-<text class="t-what" x="568" y="748">HTTPS request</text>
-<text class="t-what" x="804" y="748">MQTT message.  Ports are left out on purpose.</text>
+<rect class="box ext" x="520" y="666" width="640" height="116" rx="8"/>
+<text class="t-gtitle" x="534" y="688">Legend</text>
+<line class="sep" x1="530" y1="698" x2="1150" y2="698"/>
+<rect class="keybox" x="534" y="709" width="26" height="12" rx="3"/>
+<text class="t-key" x="547" y="718" text-anchor="middle">KEY</text>
+<text class="t-what" x="568" y="718">needs a key: OpenAIP and Météo-France from adsb-stack.toml [desktop], used by Rust only;</text>
+<text class="t-what" x="568" y="734">CARTO's is part of the tile URL, so it is the one key the webview holds;</text>
+<text class="t-what" x="568" y="750">OpenSky's credentials reach only its own service, as environment variables.</text>
+<path class="edge" d="M534,766 L560,766" marker-end="url(#head)"/>
+<path class="edge dash" d="M770,766 L796,766" marker-end="url(#head)"/>
+<text class="t-what" x="568" y="770">HTTPS request</text>
+<text class="t-what" x="804" y="770">MQTT message.  Ports are left out on purpose.</text>
 
-<rect class="box ext" x="520" y="778" width="640" height="68" rx="8"/>
-<text class="t-gtitle" x="534" y="800">Weather</text>
-<text class="t-gsub" x="596" y="800">weather service</text>
-<line class="sep" x1="530" y1="810" x2="1150" y2="810"/>
-<text class="t-host" x="534" y="830">api.open-meteo.com/v1/forecast</text>
-<text class="t-what" x="850" y="830">Winds aloft, MSL pressure</text>
+<rect class="box ext" x="520" y="800" width="640" height="68" rx="8"/>
+<text class="t-gtitle" x="534" y="822">Weather</text>
+<text class="t-gsub" x="596" y="822">weather service</text>
+<line class="sep" x1="530" y1="832" x2="1150" y2="832"/>
+<text class="t-host" x="534" y="852">api.open-meteo.com/v1/forecast</text>
+<text class="t-what" x="850" y="852">Winds aloft, MSL pressure</text>
 
 <rect class="box ext" x="520" y="896" width="640" height="90" rx="8"/>
 <text class="t-gtitle" x="534" y="918">OpenSky</text>
@@ -189,10 +191,10 @@
 <path class="edge" d="M450,250 L470,250 L470,286.0 L520,286.0" marker-end="url(#head)"/>
 <text class="t-edge" x="484" y="152" text-anchor="middle">tiles</text>
 <text class="t-edge" x="484" y="242" text-anchor="middle">tiles</text>
-<path class="edge" d="M450,480 L520,480" marker-end="url(#head)"/>
-<text class="t-edge" x="485.0" y="472" text-anchor="middle">HTTPS</text>
-<path class="edge" d="M450,816 L520,816" marker-end="url(#head)"/>
-<text class="t-edge" x="485.0" y="808" text-anchor="middle">HTTPS</text>
+<path class="edge" d="M450,502 L520,502" marker-end="url(#head)"/>
+<text class="t-edge" x="485.0" y="494" text-anchor="middle">HTTPS</text>
+<path class="edge" d="M450,838 L520,838" marker-end="url(#head)"/>
+<text class="t-edge" x="485.0" y="830" text-anchor="middle">HTTPS</text>
 <path class="edge" d="M450,946 L520,946" marker-end="url(#head)"/>
 <text class="t-edge" x="485.0" y="938" text-anchor="middle">HTTPS</text>
 </svg>

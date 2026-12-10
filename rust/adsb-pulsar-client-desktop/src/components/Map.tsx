@@ -8,6 +8,7 @@ import type { ReceiverPoint } from "@/lib/aircraft-details";
 import type { Airspace } from "@/lib/airspace";
 import type { Metar } from "@/lib/metar";
 import type { RadarView } from "@/lib/radar";
+import type { CloudsView } from "@/lib/map-gl/style";
 import type { SeaSettings } from "@/lib/sea";
 import type { Seamark } from "@/lib/seamark";
 import type { FlightPath } from "@/lib/flight-info";
@@ -44,6 +45,8 @@ export interface MapProps {
   metarNowMs?: number;
   radar?: RadarView | null;
   radarOpacity?: number;
+  /** EUMETSAT satellite clouds: the frame shown; null while the layer is off. */
+  clouds?: CloudsView | null;
   sea?: SeaSettings;
   seamarkItems?: Seamark[];
   relief?: { show: boolean; opacity: number };

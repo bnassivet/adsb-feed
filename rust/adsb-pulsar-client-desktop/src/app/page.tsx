@@ -51,6 +51,8 @@ import { DEFAULT_AIRSPACE_OPACITY, airspacesAt, airspaceTypes, filterByType } fr
 import { DEFAULT_METAR_OPACITY, filterByCategory, metarCategories, type CategoryKey } from "@/lib/metar";
 import { useMetars } from "@/hooks/useMetars";
 import { useRadar } from "@/hooks/useRadar";
+import { useCloudLayer } from "@/hooks/useCloudLayer";
+import { DEFAULT_CLOUD_PRODUCT, DEFAULT_CLOUDS_OPACITY, type CloudProduct } from "@/lib/clouds";
 import { useFrameAnimation, useRadarFrames } from "@/hooks/useRadarFrames";
 import { RadarTimeline } from "@/components/RadarTimeline";
 import { animationView, DEFAULT_RADAR_OPACITY, latestView } from "@/lib/radar";
@@ -185,6 +187,9 @@ export default function Dashboard() {
   const [showRadar, setShowRadar] = useLocalStorage<boolean>("adsb-show-radar", false);
   const [radarOpacity, setRadarOpacity] = useLocalStorage<number>("adsb-radar-opacity", DEFAULT_RADAR_OPACITY);
   const [radarAnimate, setRadarAnimate] = useLocalStorage<boolean>("adsb-radar-animate", false);
+  const [showClouds, setShowClouds] = useLocalStorage<boolean>("adsb-show-clouds", false);
+  const [cloudProduct, setCloudProduct] = useLocalStorage<CloudProduct>("adsb-clouds-product", DEFAULT_CLOUD_PRODUCT);
+  const [cloudsOpacity, setCloudsOpacity] = useLocalStorage<number>("adsb-clouds-opacity", DEFAULT_CLOUDS_OPACITY);
   const [showSeamarks, setShowSeamarks] = useLocalStorage<boolean>("adsb-show-seamarks", false);
   const [seamarkOpacity, setSeamarkOpacity] = useLocalStorage<number>("adsb-seamark-opacity", DEFAULT_SEAMARK_OPACITY);
   const [showDepthColours, setShowDepthColours] = useLocalStorage<boolean>("adsb-show-depth-colours", false);
@@ -519,6 +524,12 @@ export default function Dashboard() {
   const airspaceTypeList = useMemo(() => airspaceTypes(airspaceLayer.airspaces), [airspaceLayer.airspaces]);
   const metarLayer = useMetars(showMetar, receiverLocation ?? null);
   const radarLayer = useRadar(showRadar, receiverLocation ?? null);
+  const cloudLayer = useCloudLayer(showClouds, cloudProduct);
+  const cloudFrameTimes = cloudLayer.frame?.times ?? null;
+  const cloudsView = useMemo(
+    () => (cloudFrameTimes ? { product: cloudProduct, times: cloudFrameTimes, opacity: cloudsOpacity } : null),
+    [cloudProduct, cloudFrameTimes, cloudsOpacity],
+  );
   // The animation asks for frames again whenever a new latest image arrives.
   const radarAnimating = showRadar && radarAnimate;
   const radarFrames = useRadarFrames(radarAnimating, receiverLocation ?? null, radarLayer.snapshot?.validTimeMs ?? null);
@@ -2234,6 +2245,20 @@ export default function Dashboard() {
                 : null,
             frameCount: radarFrameCount,
           }}
+          clouds={{
+            show: showClouds,
+            onToggle: () => setShowClouds((prev: boolean) => !prev),
+            product: cloudProduct,
+            onProductChange: setCloudProduct,
+            validTimeMs: cloudLayer.frame?.validTimeMs ?? null,
+            nowMs: weatherClockMs,
+            loading: cloudLayer.loading,
+            error: cloudLayer.error,
+            onReload: cloudLayer.reload,
+            opacity: cloudsOpacity,
+            onOpacityChange: setCloudsOpacity,
+            theme: mapTheme,
+          }}
           metar={{
             show: showMetar,
             onToggle: () => setShowMetar((prev: boolean) => !prev),
@@ -2275,7 +2300,7 @@ export default function Dashboard() {
                   />
                 </div>
               )}
-              <Profiler id="map" onRender={onPerfRender}><AircraftMap airspaces={visibleAirspaces} airspaceOpacity={airspaceOpacity} airspaceHoverInfo={airspaceHoverInfo} metars={visibleMetars} metarOpacity={metarOpacity} metarHoverInfo={metarHoverInfo} metarNowMs={weatherClockMs} radar={radarView} radarOpacity={radarOpacity} sea={sea} relief={relief} buildings={buildings} seamarkItems={seamarkDetails.items} onSeamarkCells={seamarkDescriptions ? setSeamarkCells : undefined} tracks={mapTracks} historyTracks={mapHistory} importedTracks={mapImported} dbHistoryTracks={mapDbHistory} mapTheme={mapTheme} onToggleTheme={handleToggleTheme} trajectoryStyle={trajectoryStyle} showPositions={showPositions} showLabels={showLabels} rangeLineOrigin={receiverLocation} tileCacheOrigin={receiverLocation} rangeLineTargets={selectedRangeLineTargets} showRangeLines={showRangeLines} onToggleRangeLines={handleToggleRangeLines} densityTracks={densityTracks} densityMetric={densityMetric} densityAltitudeMin={densityAltitudeMin} densityAltitudeMax={densityAltitudeMax} densityTooltipMode={densityTooltipMode} densityIntensity={densityIntensity} densityResolutions={densityResolutions} onZoomEnd={setMapZoom} showDensity={showDensity} liveColorMode={liveColorMode} historyColorMode={historyColorMode} selectedHexIdents={selectedHexIdents} onSelectTrack={handleSelectTrack} receiverLocation={showReceiver ? receiverLocation : undefined} otherReceivers={showReceiver ? otherReceivers : undefined} simulatedRoutes={visibleRoutes} flightPath={showFlightPath ? selectedFlightPath : null} flightPathShown={showFlightPath} onToggleFlightPath={handleToggleFlightPath} eventsOfInterest={filteredEvents} rejectedPositions={rejectedOnMap} onContextMenu={handleMapContextMenu} mapPickingMode={mapPickingMode} onMapPickComplete={handleMapPickComplete} onMapPickCancel={handleMapPickCancel} onFlyToReady={(fn) => { flyToRef.current = fn; }} weather={mapWeather.snapshot} weatherLevel={weatherLevel} weatherBarbs={showWeatherBarbs} weatherParticles={showWeatherParticles} weatherField={showWeatherField} openSky={openSkyMap} openSkyNowMs={openSkyWatch.now} onTrackContextMenu={handleTrackContextMenu} /></Profiler>
+              <Profiler id="map" onRender={onPerfRender}><AircraftMap airspaces={visibleAirspaces} airspaceOpacity={airspaceOpacity} airspaceHoverInfo={airspaceHoverInfo} metars={visibleMetars} metarOpacity={metarOpacity} metarHoverInfo={metarHoverInfo} metarNowMs={weatherClockMs} radar={radarView} radarOpacity={radarOpacity} clouds={cloudsView} sea={sea} relief={relief} buildings={buildings} seamarkItems={seamarkDetails.items} onSeamarkCells={seamarkDescriptions ? setSeamarkCells : undefined} tracks={mapTracks} historyTracks={mapHistory} importedTracks={mapImported} dbHistoryTracks={mapDbHistory} mapTheme={mapTheme} onToggleTheme={handleToggleTheme} trajectoryStyle={trajectoryStyle} showPositions={showPositions} showLabels={showLabels} rangeLineOrigin={receiverLocation} tileCacheOrigin={receiverLocation} rangeLineTargets={selectedRangeLineTargets} showRangeLines={showRangeLines} onToggleRangeLines={handleToggleRangeLines} densityTracks={densityTracks} densityMetric={densityMetric} densityAltitudeMin={densityAltitudeMin} densityAltitudeMax={densityAltitudeMax} densityTooltipMode={densityTooltipMode} densityIntensity={densityIntensity} densityResolutions={densityResolutions} onZoomEnd={setMapZoom} showDensity={showDensity} liveColorMode={liveColorMode} historyColorMode={historyColorMode} selectedHexIdents={selectedHexIdents} onSelectTrack={handleSelectTrack} receiverLocation={showReceiver ? receiverLocation : undefined} otherReceivers={showReceiver ? otherReceivers : undefined} simulatedRoutes={visibleRoutes} flightPath={showFlightPath ? selectedFlightPath : null} flightPathShown={showFlightPath} onToggleFlightPath={handleToggleFlightPath} eventsOfInterest={filteredEvents} rejectedPositions={rejectedOnMap} onContextMenu={handleMapContextMenu} mapPickingMode={mapPickingMode} onMapPickComplete={handleMapPickComplete} onMapPickCancel={handleMapPickCancel} onFlyToReady={(fn) => { flyToRef.current = fn; }} weather={mapWeather.snapshot} weatherLevel={weatherLevel} weatherBarbs={showWeatherBarbs} weatherParticles={showWeatherParticles} weatherField={showWeatherField} openSky={openSkyMap} openSkyNowMs={openSkyWatch.now} onTrackContextMenu={handleTrackContextMenu} /></Profiler>
             </div>
             {selectedTrack && (
               <AircraftDetailsPanel

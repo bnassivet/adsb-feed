@@ -5,6 +5,7 @@ import { tileConfig } from "../basemap";
 import { SEA_HOSTS } from "../sea";
 import { RELIEF_DEM_HOST, RELIEF_HOST } from "../relief";
 import { BUILDINGS_HOST } from "../buildings";
+import { CLOUDS_HOST } from "../clouds";
 
 /**
  * The CSP lives in two places kept in sync by hand -- `tauri.conf.json` and
@@ -77,5 +78,14 @@ describe("CSP covers the sea overlays, the relief and the buildings", () => {
   // Radar frames are PNG data: URLs; MapLibre's image source fetches them.
   it("tauri.conf.json lets MapLibre fetch data: URLs (the radar frames)", () => {
     expect(directive(confCsp, "connect-src")).toContain("data:");
+  });
+});
+
+describe("CSP covers the satellite clouds", () => {
+  // MapLibre fetches the tiles, the mask protocol fetches and recolours them
+  // and the hook fetches capabilities (connect-src); the legend is an <img>.
+  it("tauri.conf.json allows EUMETSAT in img-src and connect-src", () => {
+    expect(directive(confCsp, "img-src")).toContain(CLOUDS_HOST);
+    expect(directive(confCsp, "connect-src")).toContain(CLOUDS_HOST);
   });
 });
