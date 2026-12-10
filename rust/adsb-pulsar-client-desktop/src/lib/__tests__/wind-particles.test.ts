@@ -6,9 +6,12 @@ import {
   degreesPerPixel,
   fieldBounds,
   intersectBounds,
+  lifeAlpha,
+  PARTICLE_FADE_S,
   MAX_PARTICLES,
   MAX_STEP_S,
   MIN_PARTICLES,
+  MIN_PARTICLE_AGE_S,
   PARTICLE_COLORS,
   particleCount,
   speedBucketLabel,
@@ -357,5 +360,26 @@ describe("spawn hook", () => {
     const p = createParticles(1, BOUNDS, sequence(0.25), () => false);
     expect(p.lat[0]).toBe(46.25);
     expect(p.lon[0]).toBe(-2.75);
+  });
+});
+
+describe("lifeAlpha", () => {
+  // A particle that appears and vanishes in one frame is a blink; thousands of
+  // them, short-lived and barely moving in a light wind, make the layer twinkle.
+  it("fades in from nothing at birth and out to nothing at the end of its life", () => {
+    expect(lifeAlpha(0, 4)).toBe(0);
+    expect(lifeAlpha(PARTICLE_FADE_S / 2, 4)).toBeCloseTo(0.5, 9);
+    expect(lifeAlpha(2, 4)).toBe(1);
+    expect(lifeAlpha(4 - PARTICLE_FADE_S / 2, 4)).toBeCloseTo(0.5, 9);
+    expect(lifeAlpha(4, 4)).toBe(0);
+  });
+
+  it("never leaves 0..1", () => {
+    expect(lifeAlpha(-1, 4)).toBe(0);
+    expect(lifeAlpha(5, 4)).toBe(0);
+  });
+
+  it("fades over a fraction of the shortest life, so every particle reaches full strength", () => {
+    expect(2 * PARTICLE_FADE_S).toBeLessThan(MIN_PARTICLE_AGE_S);
   });
 });

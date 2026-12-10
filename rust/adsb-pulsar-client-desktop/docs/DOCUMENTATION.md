@@ -674,7 +674,7 @@ useEffect(() => {
   const tick = (now: number) => {
     frame = requestAnimationFrame(tick);
     stepParticles(/* ... */);
-    particleLayerRef.current = windParticleLayer(trails.record(particles, z, theme), { modelMatrix });
+    particleLayerRef.current = windParticleLayer(trails.record(particles, z, theme, { palette, degPerPx }), { modelMatrix });
     pushLayers();                 // splices the particle layer into the deck.gl list
   };
   seedView();

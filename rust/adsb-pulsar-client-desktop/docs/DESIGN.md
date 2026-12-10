@@ -5585,6 +5585,16 @@ data `lib/weather.ts` already interpolates. The design, in the order a frame run
   that frame — otherwise each respawn would streak a line across the map. Initial ages are
   staggered so the whole layer does not blink in step. Frame gaps are clamped to 0.1 s, so a
   backgrounded tab does not make particles jump when it resumes.
+- **Fading, not popping.** A particle fades in over its first 0.5 s and out over its last
+  (`lifeAlpha`, `PARTICLE_FADE_S`). Without it each one appeared and vanished in one frame:
+  about 700 of each per second at 2,500 particles. At speed a long streak hides that; in a
+  light wind, where a trail is a pixel or two, the layer twinkled.
+- **No sub-pixel segments.** At 10 kt a frame moves a particle 0.1 px, and segments that
+  short cover a pixel centre only some frames, so a slow particle flickered even while alive.
+  `WindTrails.record` (given `degPerPx`) joins steps until a segment spans 1 px
+  (`MIN_SEGMENT_PX`), adds the leftover oldest steps to the last segment, and draws a trail
+  under a pixel in all as one pixel-long segment ending at the particle. Fast trails are
+  unchanged: their steps already exceed a pixel.
 - **Drawing.** Each particle keeps its last 16 positions (`WindTrails`), drawn as segments
   whose alpha falls by 0.92 a step, as one binary `LineLayer` at the level's altitude. Colours
   come from the speed bucket (<20, 20–40, … ≥100 kt): pale blue → sky blue → yellow → orange →

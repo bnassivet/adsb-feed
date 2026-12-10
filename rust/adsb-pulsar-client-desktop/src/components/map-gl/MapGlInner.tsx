@@ -627,7 +627,7 @@ export function MapGlInner(props: MapProps) {
       lastMs = nowMs;
       const degPerPx = degreesPerPixel(toAppZoom(map.getZoom()));
       stepParticles(p, field, bounds, { dtS, pxPerKtS: PARTICLE_PX_PER_KT_S, degPerPx, spawn });
-      particleLayerRef.current = windParticleLayer(trails.record(p, z, mapTheme, palette), { modelMatrix: modelMatrixRef.current });
+      particleLayerRef.current = windParticleLayer(trails.record(p, z, mapTheme, { palette, degPerPx }), { modelMatrix: modelMatrixRef.current });
       pushLayers();
     };
 
