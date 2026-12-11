@@ -624,6 +624,20 @@ export interface OpenSkyMapData {
   }[];
   /** OpenSky's version of Analysis-mode flights (opensky-history.ts). */
   history: HistoryMapItem[];
+  /** Recorded OpenSky flights in track history and DB History
+   *  (`recordedOpenSkyItems`), drawn as a live gap fill is. */
+  recorded?: RecordedOpenSkyFlight[];
+}
+
+/** A recorded OpenSky flight as the map draws it. */
+export interface RecordedOpenSkyFlight {
+  /** The history track's key: what a click selects. */
+  key: string;
+  hex: string;
+  callsign: string | null;
+  points: OpenSkyPoint[];
+  /** Per point: from a `/tracks` backfill (true) or a polled state (false). */
+  backfilled: boolean[];
 }
 
 /** How an area is drawn: a pinned one must read as different at a glance. */

@@ -242,3 +242,15 @@ describe("LegLayerBuilder colour", () => {
     expect(pos(shade)).toBe(pos(alt));
   });
 });
+
+describe("openSkyLegSets with recorded OpenSky flights", () => {
+  it("hangs a curtain under a selected recorded flight", () => {
+    const data: OpenSkyMapData = {
+      ...EMPTY_OPENSKY_MAP,
+      recorded: [{ key: "osky:C_0", hex: "C", callsign: null, points: [{ lat: 44, lng: -1, time: 1, altitude: 1_000 }], backfilled: [true] }],
+    };
+    expect(openSkyLegSets(data, NONE)).toEqual([]);
+    const [set] = openSkyLegSets(data, new Set(["osky:C_0"]));
+    expect(set.curtain.map((t) => t.positions)).toEqual([[[44, -1, 1_000]]]);
+  });
+});

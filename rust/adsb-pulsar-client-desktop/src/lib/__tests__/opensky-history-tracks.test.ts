@@ -3,6 +3,8 @@ import {
   isOpenSkyTrack,
   openSkyRowsToHistoryTracks,
   openSkyTrackRowsToRecords,
+  recordedOpenSkyItems,
+  splitOpenSkyTracks,
   withOpenSkyHistory,
   withoutOpenSkyHistory,
 } from "../opensky-history-tracks";
@@ -125,6 +127,60 @@ describe("openSkyRowsToHistoryTracks with fetched flights", () => {
       openSkyTrackRowsToRecords([trackRow("3c6444", [0, 60])], 0, 100_000_000),
     );
     expect(tracks.map((t) => t.track_id)).toEqual(["osky:3C6444_0", "osky:3C6444_1"]);
+  });
+});
+
+describe("which positions OpenSky polled and which it backfilled", () => {
+  it("flags each position of a history track by where it came from", () => {
+    const [t] = openSkyRowsToHistoryTracks(
+      [row("3c6444", 150)],
+      undefined,
+      openSkyTrackRowsToRecords([trackRow("3c6444", [100, 200])], 0, 1_000_000),
+    );
+    expect(t.position_times).toEqual([100_000, 150_000, 200_000]);
+    expect(t.opensky_backfilled).toEqual([true, false, true]);
+  });
+
+  it("flags nothing as backfilled for states alone", () => {
+    const [t] = openSkyRowsToHistoryTracks([row("3c6444", 100), row("3c6444", 110)]);
+    expect(t.opensky_backfilled).toEqual([false, false]);
+  });
+});
+
+describe("splitOpenSkyTracks", () => {
+  it("separates OpenSky tracks from the receiver's", () => {
+    const [osky] = openSkyRowsToHistoryTracks([row("3c6444", 100), row("3c6444", 110)]);
+    const own = receiverTrack("A1B2C3");
+    const { own: o, opensky } = splitOpenSkyTracks([own, osky]);
+    expect(o).toEqual([own]);
+    expect(opensky).toEqual([osky]);
+  });
+
+  it("hands back the same array when there is no OpenSky track, so memos hold", () => {
+    const tracks = [receiverTrack("A1B2C3")];
+    expect(splitOpenSkyTracks(tracks).own).toBe(tracks);
+  });
+});
+
+describe("recordedOpenSkyItems", () => {
+  it("draws a history track as OpenSky points, each knowing its origin", () => {
+    const tracks = openSkyRowsToHistoryTracks(
+      [row("3c6444", 150)],
+      undefined,
+      openSkyTrackRowsToRecords([trackRow("3c6444", [100])], 0, 1_000_000),
+    );
+    expect(recordedOpenSkyItems(tracks)).toEqual([
+      {
+        key: "osky:3C6444_0",
+        hex: "3C6444",
+        callsign: "DLH9LF",
+        points: [
+          { lat: 48, lng: -1, time: 100, altitude: 30000 },
+          { lat: 47, lng: -2, time: 150, altitude: 35000 },
+        ],
+        backfilled: [true, false],
+      },
+    ]);
   });
 });
 

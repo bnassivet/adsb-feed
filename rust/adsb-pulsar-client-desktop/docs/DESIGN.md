@@ -6298,8 +6298,16 @@ alone without taking the other down. They become **OpenSky tracks of their own**
 split into flights like the receiver's (`openSkyRowsToHistoryTracks`), keyed
 `osky:<HEX>_<n>`, `source: "opensky"`, and never merged into the receiver's
 track for the same aircraft. Turning it off removes them; changing the window
-reloads them. They are drawn with the history style, and their table rows carry
-the OSKY badge. Live OpenSky tracks are not moved into history as they age out,
+reloads them. On the map they are drawn as a live gap fill is, not with the
+history style: `MapGlInner` takes every `source: "opensky"` track out of the
+history and DB History sets (`splitOpenSkyTracks`) and hands them to the OpenSky
+layer as `OpenSkyMapData.recorded` (`recordedOpenSkyItems`). Every position is a
+violet-ringed dot. Polled stretches are a dashed trail in the altitude colour,
+and backfilled ones (`opensky_backfilled`, set per position when states and
+`/tracks` waypoints are merged) are dotted violet. Runs share their joining
+point, so the line is unbroken. A click selects the history track, as before;
+a selected one hangs a 3D curtain like the other OpenSky flights. Their table
+rows carry the OSKY badge. Live OpenSky tracks are not moved into history as they age out,
 because the database already holds them.
 
 **Filters.** `Filters.source` (`all` | `receiver` | `opensky`) is checked first in

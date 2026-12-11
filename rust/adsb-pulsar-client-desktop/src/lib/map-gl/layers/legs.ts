@@ -76,6 +76,9 @@ export function openSkyLegSets(data: OpenSkyMapData | null, selected: ReadonlySe
   for (const h of data.history) {
     if (selected.has(h.selectKey)) curtain.push(waypointTrack(`${OPENSKY_KEY_PREFIX}history:${h.key}`, h.hex, h.waypoints));
   }
+  for (const r of data.recorded ?? []) {
+    if (selected.has(r.key)) curtain.push(waypointTrack(`${OPENSKY_KEY_PREFIX}recorded:${r.key}`, r.hex, r.points));
+  }
   return heads.length > 0 || curtain.length > 0 ? [{ type: "opensky", colorMode: "plot", curtain, heads }] : [];
 }
 
