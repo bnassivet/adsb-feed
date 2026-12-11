@@ -332,6 +332,21 @@ export interface OpenSkyStateRow {
   matched: string;
 }
 
+/**
+ * One stored OpenSky flight fetched from `/tracks` (mirrors Rust
+ * OpenSkyTrackRecord). `path_json` is OpenSky's waypoint list, verbatim.
+ */
+export interface OpenSkyTrackRow {
+  /** Lowercase hex, as OpenSky sends it. */
+  icao24: string;
+  callsign: string | null;
+  start_time_s: number;
+  end_time_s: number;
+  fetched_ms: number;
+  waypoint_count: number;
+  path_json: string;
+}
+
 /** Bounding box + time window query parameters. */
 /** Window and page size for listing recorded weather snapshots. */
 export interface WeatherSnapshotQuery {

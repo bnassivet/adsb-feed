@@ -3,11 +3,11 @@ import { createContext, useContext, useCallback, useRef, useState, useMemo, useE
 import { useTauriEvent } from "@/hooks/useTauriEvent";
 import { perf } from "@/lib/perf/perf-recorder";
 import { useLocalStorage } from "@/hooks/useLocalStorage";
-import { queryOpenSkyHistoryArrow } from "@/lib/commands";
+import { queryOpenSkyHistoryArrow, queryOpenSkyTracksHistory } from "@/lib/commands";
 import { arrowToOpenSkyStateRows } from "@/lib/arrow-utils";
 import { preloadHistory } from "@/lib/history-preload";
 import { recordsToFlightTracks } from "@/lib/history-convert";
-import { openSkyRowsToHistoryTracks, withOpenSkyHistory, withoutOpenSkyHistory } from "@/lib/opensky-history-tracks";
+import { openSkyRowsToHistoryTracks, openSkyTrackRowsToRecords, withOpenSkyHistory, withoutOpenSkyHistory } from "@/lib/opensky-history-tracks";
 import type { AircraftPosition, AircraftTrack } from "@/lib/types";
 
 const TRACK_TTL_MS = 5 * 60 * 1000; // 5 minutes
@@ -273,9 +273,10 @@ export function AircraftTrackingProvider({ children }: { children: ReactNode }) 
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // OpenSky's recorded states join the history window when asked for, as
-  // tracks of their own; switched off, they leave it. Reloaded when the
-  // window changes. The TTL sweep above ages them out like any history track.
+  // OpenSky's recorded states, and the flights fetched from /tracks (the gap
+  // filler's backfills), join the history window when asked for, as tracks of
+  // their own; switched off, they leave it. Reloaded when the window changes.
+  // The TTL sweep above ages them out like any history track.
   useEffect(() => {
     const map = historyRef.current;
     if (!includeOpenSkyHistory) {
@@ -283,19 +284,23 @@ export function AircraftTrackingProvider({ children }: { children: ReactNode }) 
       return;
     }
     let cancelled = false;
-    const now = Date.now();
-    // Arrow, not JSON: up to 500,000 states.
-    queryOpenSkyHistoryArrow(now - trackHistoryHours * 60 * 60 * 1000, now)
-      .then((bytes) => {
-        if (cancelled || !(bytes instanceof ArrayBuffer)) return;
-        const rows = arrowToOpenSkyStateRows(bytes);
-        withoutOpenSkyHistory(map);
-        withOpenSkyHistory(map, openSkyRowsToHistoryTracks(rows));
-        setLiveVersion((c) => c + 1);
-      })
-      .catch(() => {
-        // Storage unavailable, or a server without OpenSky recording: no-op.
-      });
+    const end = Date.now();
+    const start = end - trackHistoryHours * 60 * 60 * 1000;
+    // Each read is optional on its own: storage unavailable, or a server
+    // without OpenSky recording, answers nothing rather than failing both.
+    // Arrow, not JSON, for the states: up to 500,000.
+    const states = queryOpenSkyHistoryArrow(start, end)
+      .then((bytes) => (bytes instanceof ArrayBuffer ? arrowToOpenSkyStateRows(bytes) : []))
+      .catch(() => []);
+    const fetched = queryOpenSkyTracksHistory(start, end)
+      .then((rows) => (Array.isArray(rows) ? openSkyTrackRowsToRecords(rows, start, end) : []))
+      .catch(() => []);
+    Promise.all([states, fetched]).then(([rows, waypoints]) => {
+      if (cancelled) return;
+      withoutOpenSkyHistory(map);
+      withOpenSkyHistory(map, openSkyRowsToHistoryTracks(rows, undefined, waypoints));
+      setLiveVersion((c) => c + 1);
+    });
     return () => {
       cancelled = true;
     };

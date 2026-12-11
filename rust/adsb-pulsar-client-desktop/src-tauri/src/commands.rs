@@ -857,6 +857,26 @@ pub async fn query_opensky_history_arrow(
     Ok(Response::new(bytes))
 }
 
+/// Every stored OpenSky flight (fetched from `/tracks`, the gap filler's
+/// backfills) that overlaps a time range (epoch ms), up to 5,000 by default.
+/// Track history and DB History merge their waypoints with the states.
+#[tauri::command]
+pub async fn query_opensky_tracks_history(
+    start_ms: i64,
+    end_ms: i64,
+    limit: Option<u32>,
+    state: State<'_, AppState>,
+) -> Result<Vec<adsb_data_engine::types::OpenSkyTrackRecord>, String> {
+    let guard = state.storage.read().await;
+    let storage = guard
+        .as_ref()
+        .ok_or_else(|| "Storage not available".to_string())?;
+    storage
+        .query_opensky_tracks_range(start_ms, end_ms, limit.unwrap_or(5_000))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Query raw SBS messages by hex_ident and time range.
 #[tauri::command]
 pub async fn get_raw_messages(

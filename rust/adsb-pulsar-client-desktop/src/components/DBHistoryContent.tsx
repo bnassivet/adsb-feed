@@ -1,9 +1,9 @@
 "use client";
 import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
 import { RADAR_BAND_WIDTH_NM } from "@/lib/detection-radar";
-import { getStorageStats, getAircraftSummaryArrow, getFlightSummaryArrow, getTrajectoryBatchArrow, getAllTrajectoriesArrow, getTimeDistribution, getDetectionRange, getHourlyHeatmap, getRawMessageCount, getMessageTypeDistribution, getOpenSkyStateCount, queryOpenSkyHistoryArrow } from "@/lib/commands";
+import { getStorageStats, getAircraftSummaryArrow, getFlightSummaryArrow, getTrajectoryBatchArrow, getAllTrajectoriesArrow, getTimeDistribution, getDetectionRange, getHourlyHeatmap, getRawMessageCount, getMessageTypeDistribution, getOpenSkyStateCount, queryOpenSkyHistoryArrow, queryOpenSkyTracksHistory } from "@/lib/commands";
 import { arrowToTracks, arrowToFlightSummaries, arrowToAircraftSummaries, arrowToOpenSkyStateRows } from "@/lib/arrow-utils";
-import { openSkyRowsToHistoryTracks } from "@/lib/opensky-history-tracks";
+import { openSkyRowsToHistoryTracks, openSkyTrackRowsToRecords } from "@/lib/opensky-history-tracks";
 import { countFlightSources, type DbFlightRow, type FlightSource } from "@/lib/db-flight-sources";
 import { useLocalStorage } from "@/hooks/useLocalStorage";
 import type { AircraftSummary, AircraftTrack, DetectionRangeSector, FlightSummary, HourlyHeatmapCell, MessageTypeBucket, StorageStats, TimeDistributionBucket, TimeDistributionMetric, TimeGranularity, TimeRangePreset, RejectedPosition } from "@/lib/types";
@@ -181,12 +181,19 @@ export function DBHistoryContent({
         .catch(() => 0),
     ];
 
-    // OpenSky flights, only when asked for. Optional: a server without OpenSky
-    // recording fails or answers nothing, and the receiver's flights still list.
+    // OpenSky flights, only when asked for: the recorded states merged with
+    // the flights fetched from /tracks (the gap filler's backfills). Each read
+    // is optional: a server without OpenSky recording fails or answers
+    // nothing, and the receiver's flights still list.
     const openSkyFlights: Promise<AircraftTrack[]> = withOpenSky
-      ? queryOpenSkyHistoryArrow(start, end)
-          .then((bytes) => (bytes instanceof ArrayBuffer ? openSkyRowsToHistoryTracks(arrowToOpenSkyStateRows(bytes)) : []))
-          .catch(() => [])
+      ? Promise.all([
+          queryOpenSkyHistoryArrow(start, end)
+            .then((bytes) => (bytes instanceof ArrayBuffer ? arrowToOpenSkyStateRows(bytes) : []))
+            .catch(() => []),
+          queryOpenSkyTracksHistory(start, end)
+            .then((rows) => (Array.isArray(rows) ? openSkyTrackRowsToRecords(rows, start, end) : []))
+            .catch(() => []),
+        ]).then(([rows, waypoints]) => openSkyRowsToHistoryTracks(rows, undefined, waypoints))
       : Promise.resolve([]);
 
     const [[summaryResults, flightResults, timeResults, rangeResults, heatmapResults, rawCountResult, typeResults, openSkyCount], openSkyTracks] =

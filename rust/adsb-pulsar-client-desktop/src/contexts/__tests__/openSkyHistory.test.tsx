@@ -37,6 +37,19 @@ function oneStateIPC(timePositionS: number): ArrayBuffer {
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 }
 
+/** A stored /tracks flight of `icao24`, waypoints at `times` (epoch s). */
+function trackRow(icao24: string, times: number[]) {
+  return {
+    icao24,
+    callsign: "AFR123",
+    start_time_s: times[0],
+    end_time_s: times[times.length - 1],
+    fetched_ms: Date.now(),
+    waypoint_count: times.length,
+    path_json: JSON.stringify(times.map((time) => ({ time, latitude: 48, longitude: -1, altitude_ft: 30000, track_deg: 90, on_ground: false }))),
+  };
+}
+
 describe("OpenSky in track history", () => {
   let windows: { startMs: number; endMs: number }[];
 
@@ -50,6 +63,7 @@ describe("OpenSky in track history", () => {
       windows.push(args as { startMs: number; endMs: number });
       return oneStateIPC(nowS() - 600);
     });
+    mockInvokeResponse("query_opensky_tracks_history", []);
   });
 
   it("is off by default and loads nothing from OpenSky", async () => {
@@ -69,5 +83,27 @@ describe("OpenSky in track history", () => {
 
     act(() => result.current.setIncludeOpenSkyHistory(false));
     await waitFor(() => expect(result.current.history.has("osky:3C6444_0")).toBe(false));
+  });
+
+  it("adds the flights fetched from /tracks, merged with the states", async () => {
+    mockInvokeResponse("query_opensky_tracks_history", [
+      trackRow("3c6444", [nowS() - 1200, nowS() - 900]),
+      trackRow("39de4f", [nowS() - 300, nowS() - 240]),
+    ]);
+    const { result } = renderHook(() => useAircraftTrackingContext(), { wrapper });
+    act(() => result.current.setIncludeOpenSkyHistory(true));
+    await waitFor(() => expect(result.current.history.has("osky:39DE4F_0")).toBe(true));
+    // The waypoints and the state of 3c6444 are one flight.
+    expect(result.current.history.get("osky:3C6444_0")?.positions).toHaveLength(3);
+    expect(result.current.history.has("osky:3C6444_1")).toBe(false);
+  });
+
+  it("still loads the states when the stored flights cannot be read", async () => {
+    mockInvokeResponse("query_opensky_tracks_history", () => {
+      throw new Error("Storage not available");
+    });
+    const { result } = renderHook(() => useAircraftTrackingContext(), { wrapper });
+    act(() => result.current.setIncludeOpenSkyHistory(true));
+    await waitFor(() => expect(result.current.history.has("osky:3C6444_0")).toBe(true));
   });
 });

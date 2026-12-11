@@ -218,6 +218,7 @@ pub fn run() {
             commands::get_raw_message_count,
             commands::get_opensky_state_count,
             commands::query_opensky_history_arrow,
+            commands::query_opensky_tracks_history,
             commands::get_recording_state,
             commands::set_recording_state,
             commands::get_storage_status,

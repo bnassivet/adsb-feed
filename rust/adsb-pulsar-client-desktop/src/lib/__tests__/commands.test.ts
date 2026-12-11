@@ -36,6 +36,7 @@ import {
   getAllTrajectoriesArrow,
   getAircraftSummaryArrow,
   queryOpenSkyHistoryArrow,
+  queryOpenSkyTracksHistory,
 } from "../commands";
 import type {
   BboxQuery,
@@ -281,6 +282,23 @@ describe("Historical query commands", () => {
       });
       expect(await queryOpenSkyHistoryArrow(1_000, 2_000)).toBe(bytes);
       await queryOpenSkyHistoryArrow(1_000, 2_000, 10);
+      expect(sent).toEqual([
+        { startMs: 1_000, endMs: 2_000, limit: null },
+        { startMs: 1_000, endMs: 2_000, limit: 10 },
+      ]);
+    });
+  });
+
+  describe("queryOpenSkyTracksHistory", () => {
+    it("sends the window and limit, and returns the stored flights", async () => {
+      const sent: unknown[] = [];
+      const rows = [{ icao24: "3c6444", callsign: null, start_time_s: 1, end_time_s: 2, fetched_ms: 3, waypoint_count: 0, path_json: "[]" }];
+      mockInvokeResponse("query_opensky_tracks_history", (args: unknown) => {
+        sent.push(args);
+        return rows;
+      });
+      expect(await queryOpenSkyTracksHistory(1_000, 2_000)).toEqual(rows);
+      await queryOpenSkyTracksHistory(1_000, 2_000, 10);
       expect(sent).toEqual([
         { startMs: 1_000, endMs: 2_000, limit: null },
         { startMs: 1_000, endMs: 2_000, limit: 10 },

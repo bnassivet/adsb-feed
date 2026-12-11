@@ -11,6 +11,7 @@ import type {
   LocationChange,
   LocationPeriod,
   OpenSkyStateRow,
+  OpenSkyTrackRow,
   ReceiverSummary,
   DetectionRangeSector,
   RejectedPositionPage,
@@ -330,6 +331,19 @@ export async function queryOpenSkyHistoryArrow(
   limit?: number | null
 ): Promise<ArrayBuffer> {
   return invoke("query_opensky_history_arrow", { startMs, endMs, limit: limit ?? null });
+}
+
+/**
+ * Every stored OpenSky flight fetched from `/tracks` (the gap filler's
+ * backfills) that overlaps a window (epoch ms): up to 5,000 by default.
+ * Merged with the states by `openSkyTrackRowsToRecords`.
+ */
+export async function queryOpenSkyTracksHistory(
+  startMs: number,
+  endMs: number,
+  limit?: number | null
+): Promise<OpenSkyTrackRow[]> {
+  return invoke("query_opensky_tracks_history", { startMs, endMs, limit: limit ?? null });
 }
 
 /** Stored OpenSky state vectors whose position time is in the range (epoch ms). */
