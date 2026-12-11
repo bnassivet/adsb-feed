@@ -29,6 +29,19 @@ export function inRange(value: CellValue, range: RangeValue | undefined): boolea
   return true;
 }
 
+/** A select filter: the values kept (the ticked choices). Empty keeps nothing. */
+export type SelectValue = readonly (string | number)[];
+
+/**
+ * Select match. Without a selection (every choice ticked) everything matches, missing
+ * values included; with one, only the selected values do, so an empty one matches nothing.
+ */
+export function inSelection(value: CellValue, selected: SelectValue | undefined): boolean {
+  if (selected === undefined) return true;
+  if (value === null || value === undefined) return false;
+  return selected.includes(value);
+}
+
 /** Reads one bound of a range input: a number, or undefined when blank or not a number. */
 export function parseBound(text: string): number | undefined {
   if (text.trim() === "") return undefined;

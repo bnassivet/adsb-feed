@@ -20,7 +20,7 @@ pub mod workbook;
 // Re-export primary public API at crate root.
 pub use error::StorageError;
 pub use ingest::{
-    BatchSink, IngestConfig, IngestPipeline, IngestStats, IngestStatsSnapshot, NoopSink,
+    BatchSink, IngestConfig, IngestPipeline, IngestStats, IngestStatsSnapshot, NoopSink, RawWatch,
     SharedStorage, merge_into_buffer,
 };
 pub use receiver_history::{

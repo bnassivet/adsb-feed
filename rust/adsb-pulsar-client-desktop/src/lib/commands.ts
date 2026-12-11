@@ -310,16 +310,20 @@ export async function getRawMessageCount(
   });
 }
 
-/** Every aircraft's stored OpenSky states in a window (epoch ms), grouped by icao24, oldest first. */
-export async function queryOpenSkyHistory(
+/** One aircraft's recorded OpenSky states, position time in the window (epoch ms), oldest first. */
+export async function getOpenSkyAircraftStates(
+  icao24: string,
   startMs: number,
   endMs: number,
-  limit?: number | null
 ): Promise<OpenSkyStateRow[]> {
-  return invoke("query_opensky_history", { startMs, endMs, limit: limit ?? null });
+  return invoke("get_opensky_aircraft_states", { icao24, startMs, endMs });
 }
 
-/** {@link queryOpenSkyHistory} as Arrow IPC: up to 500,000 rows by default. */
+/**
+ * Every aircraft's stored OpenSky states in a window (epoch ms), grouped by
+ * icao24, oldest first, as Arrow IPC: up to 500,000 rows by default. The only
+ * bulk read of OpenSky states; decode with `arrowToOpenSkyStateRows`.
+ */
 export async function queryOpenSkyHistoryArrow(
   startMs: number,
   endMs: number,
@@ -349,6 +353,15 @@ export async function getRawMessagesArrow(
   query: RawMessageQuery
 ): Promise<ArrayBuffer> {
   return invoke("get_raw_messages_arrow", { query });
+}
+
+/**
+ * Streams one aircraft's raw SBS-1 lines as `adsb:raw-messages` on every
+ * flush (the details panel's Messages table); null stops it. Independent of
+ * raw recording.
+ */
+export async function setRawWatch(hexIdent: string | null): Promise<void> {
+  return invoke("set_raw_watch", { hexIdent });
 }
 
 // --- Recording state commands ---

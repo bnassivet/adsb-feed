@@ -11,11 +11,12 @@ import {
   getRateStats,
   getStorageStats,
   getOpenSkyStateCount,
-  queryOpenSkyHistory,
   getDetectionRange,
   getRejectedPositions,
   getRecordingState,
   setRecordingState,
+  setRawWatch,
+  getOpenSkyAircraftStates,
   getStorageStatus,
   releaseStorage,
   startSharing,
@@ -270,19 +271,6 @@ describe("Historical query commands", () => {
     });
   });
 
-  describe("queryOpenSkyHistory", () => {
-    it("sends the window and returns the stored rows", async () => {
-      let sent: unknown;
-      const row = { icao24: "3c6444", time_position_s: 100, fetched_ms: 100_500, data_time_s: 100, callsign: "DLH9LF", latitude: 47, longitude: -2, altitude_ft: 35000, ground_speed_kt: 450, track_deg: 270, vertical_rate_fpm: null, on_ground: false, matched: "icao24" };
-      mockInvokeResponse("query_opensky_history", (args: unknown) => {
-        sent = args;
-        return [row];
-      });
-      expect(await queryOpenSkyHistory(1_000, 2_000)).toEqual([row]);
-      expect(sent).toEqual({ startMs: 1_000, endMs: 2_000, limit: null });
-    });
-  });
-
   describe("queryOpenSkyHistoryArrow", () => {
     it("sends the window and limit, and returns the Arrow bytes", async () => {
       const sent: unknown[] = [];
@@ -384,6 +372,38 @@ describe("Historical query commands", () => {
       await expect(
         setRecordingState({ record_positions: false, record_raw: true })
       ).resolves.toBeUndefined();
+    });
+  });
+
+  describe("setRawWatch", () => {
+    it("names the aircraft to stream, camelCased for Tauri", async () => {
+      let sent: unknown;
+      mockInvokeResponse("set_raw_watch", (args: unknown) => {
+        sent = args;
+      });
+      await setRawWatch("A1B2C3");
+      expect(sent).toEqual({ hexIdent: "A1B2C3" });
+    });
+
+    it("sends null to stop streaming", async () => {
+      let sent: unknown;
+      mockInvokeResponse("set_raw_watch", (args: unknown) => {
+        sent = args;
+      });
+      await setRawWatch(null);
+      expect(sent).toEqual({ hexIdent: null });
+    });
+  });
+
+  describe("getOpenSkyAircraftStates", () => {
+    it("asks for one aircraft's recorded OpenSky states in a window", async () => {
+      let sent: unknown;
+      mockInvokeResponse("get_opensky_aircraft_states", (args: unknown) => {
+        sent = args;
+        return [];
+      });
+      await expect(getOpenSkyAircraftStates("A1B2C3", 1_000, 2_000)).resolves.toEqual([]);
+      expect(sent).toEqual({ icao24: "A1B2C3", startMs: 1_000, endMs: 2_000 });
     });
   });
 

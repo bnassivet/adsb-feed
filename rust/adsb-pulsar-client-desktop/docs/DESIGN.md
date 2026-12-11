@@ -781,7 +781,7 @@ accumulation even when users navigate to Settings or other pages.
 - `lastSelectedHexIdent: string | null`: Anchor for shift-range selection and auto-scroll target
 - `hiddenSections: Map<TrackSection, Set<string>>`: Per-section track visibility — maps each `TrackSection` to a set of hidden hex_idents. Group visibility is derived (not stored separately)
 - `detailsPanelOpen: boolean`: Whether the details panel is expanded or collapsed (persisted)
-- `detailsPanelWidth: number`: Width of the expanded details panel in px, clamped 200–480 (persisted)
+- `detailsPanelWidth: number`: Width of the expanded details panel in px, clamped 200–720 (persisted)
 - `dbHistoryOpen: boolean`: DB History panel visible (persisted)
 - `dbHistoryDockedExpanded: boolean`: Docked panel expanded vs collapsed strip (persisted)
 - `dbHistoryWidth: number`: Docked panel width in px, 240–560 (persisted)
@@ -1382,36 +1382,45 @@ prefix, so a rotated CARTO key keeps its tiles.
 **Props**:
 - `track: AircraftTrack | null`: Selected track; returns `null` (renders nothing) when absent
 - `isOpen: boolean`: Whether the panel is expanded or collapsed to a 32px strip
-- `width: number`: Panel width in px (clamped 200–480, persisted)
+- `width: number`: Panel width in px (clamped 200–720, persisted)
 - `onToggle: () => void`: Called when fold/unfold button is clicked
 - `onWidthChange: (w: number) => void`: Called during drag resize
 - `isImported?: boolean`: When `true`, displays an indigo `IMPORTED` badge in the header (defaults to `false`)
 - `isDbHistory?: boolean`: When `true`, displays a cyan `DB HISTORY` badge in the header (defaults to `false`)
+- `isLive?: boolean`: A live selection (`isLiveSelection` in `page.tsx`): its Messages table streams. Otherwise it lists what was recorded (defaults to `false`)
 
 **Three States**:
 1. **Hidden** — `track === null`: renders nothing; map fills full width
 2. **Collapsed** — `isOpen === false`: 32px strip with `>>` button (title "Unfold panel")
 3. **Expanded** — `isOpen === true`: full-width panel with content and `<<` button (title "Fold panel")
 
-**Content Sections** (expanded state):
+**Content Sections** (expanded state). The header and identity are always shown. Everything below them sits in a foldable `DetailsSection` (`src/components/DetailsSection.tsx`): a header button with `aria-expanded`, and a body that is **not rendered** while folded. Fold state is one map under the localStorage key `adsb-details-sections` (`useDetailsSections`). It is remembered across selections and restarts. Every section starts open except **Messages**.
 1. **Header**: "Aircraft Details" label + optional `IMPORTED` badge (indigo, shown when `isImported === true`) + optional `DB HISTORY` badge (cyan, shown when `isDbHistory === true`) + fold button `<<`
 2. **Identity**: ICAO hex (monospace, prominent), callsign (or "—")
-3. **Altitude / Speed / Heading**: altitude ft, ground_speed kts, track °, on-ground badge
-   - **Distance** from the receiver to the latest position, great-circle (`receiverDistanceNm` → `haversineDistanceNm`), shown as `km / NM` (1 NM = 1.852 km; one decimal below 100, whole above) by `formatDistance` in `lib/aircraft-details.ts`. It comes from the configured receiver location (`receiverLocation` prop), regardless of the *Show receiver* toggle, and applies to live, imported and DB-history selections alike. The row is omitted when no receiver is configured, and shows `—` for a track with no position yet.
-   - **Azimuth**: initial great-circle bearing from the receiver, degrees true (`receiverAzimuthDeg`). It shows `—` exactly overhead, where no bearing exists.
-   - **Elevation**: angle above the receiver's local horizon, degrees, negative below it (`receiverElevationDeg`). It is geometric on the same sphere as the distance, so curvature is included (an aircraft at ground level 100 km away reads −0.45°) and refraction is not. Aircraft altitude and `receiver_altitude` are both **feet** (null receiver altitude = sea level). It shows `—` without an aircraft altitude.
-   - All three rows are omitted when no receiver location is configured.
-4. **Vertical Tendency**: arrow icon (▲ green / ▼ red / → slate) + formatted rate; SVG sparkline with axes:
-   - **Y-axis**: min/max altitude labels (`data-testid="sparkline-alt-min/max"`)
-   - **SVG** (120×40 viewBox): `<polyline>` coloured by tendency
-   - **X-axis**: `formatTrackTime(first_seen, resolvedTzName)` and `formatTrackTime(last_seen, resolvedTzName)` — timezone from `useDisplayTz().resolvedTzName` (`data-testid="sparkline-time-start/end"`)
-5. **Squawk**: 4-digit code (or "—") + special label badge (7700=EMERGENCY, 7600=RADIO FAILURE, 7500=HIJACK)
-6. **Message count**: cumulative SBS-1 messages for this aircraft
-7. **Last seen**: relative time string from `timeAgo(last_seen)`
+3. **Flight infos** (when `flightInfo`): `FlightInfoSection`. It is plain content; the section is its region.
+4. **OpenSky** (when `openSky` or `openSkyHistory`): `OpenSkyGapSection` and `OpenSkyHistorySection`
+5. **Location & movement**:
+   - **Altitude / Speed / Heading**: altitude ft, ground_speed kts, track °, on-ground badge
+      - **Distance** from the receiver to the latest position, great-circle (`receiverDistanceNm` → `haversineDistanceNm`), shown as `km / NM` (1 NM = 1.852 km; one decimal below 100, whole above) by `formatDistance` in `lib/aircraft-details.ts`. It comes from the configured receiver location (`receiverLocation` prop), regardless of the *Show receiver* toggle, and applies to live, imported and DB-history selections alike. The row is omitted when no receiver is configured, and shows `—` for a track with no position yet.
+      - **Azimuth**: initial great-circle bearing from the receiver, degrees true (`receiverAzimuthDeg`). It shows `—` exactly overhead, where no bearing exists.
+      - **Elevation**: angle above the receiver's local horizon, degrees, negative below it (`receiverElevationDeg`). It is geometric on the same sphere as the distance, so curvature is included (an aircraft at ground level 100 km away reads −0.45°) and refraction is not. Aircraft altitude and `receiver_altitude` are both **feet** (null receiver altitude = sea level). It shows `—` without an aircraft altitude.
+      - All three rows are omitted when no receiver location is configured.
+   - **Vertical Tendency**: arrow icon (▲ green / ▼ red / → slate) + formatted rate; SVG sparkline with axes:
+      - **Y-axis**: min/max altitude labels (`data-testid="sparkline-alt-min/max"`)
+      - **SVG** (120×40 viewBox): `<polyline>` coloured by tendency
+      - **X-axis**: `formatTrackTime(first_seen, resolvedTzName)` and `formatTrackTime(last_seen, resolvedTzName)` — timezone from `useDisplayTz().resolvedTzName` (`data-testid="sparkline-time-start/end"`)
+   - **Wind** at the aircraft, when a weather snapshot covers it
+6. **Squawk**: 4-digit code (or "—") + special label badge (7700=EMERGENCY, 7600=RADIO FAILURE, 7500=HIJACK). Folded, the header still shows the badge (or the code).
+7. **Messages**: the track's own count and last seen, then every message about this aircraft in a `DataGrid` (`AircraftMessagesTable`, columns in `components/aircraft-messages/columns.tsx`): the receiver's SBS-1 lines and OpenSky's state vectors. Columns: time to the ms in the display zone, **Source** (Receiver / OpenSky, a select filter), **Type**: `MSG1`–`MSG8` (colour and description from `MESSAGE_TYPES`), or `OpenSky` for a state vector, which has no SBS-1 type, so the Type filter can take OpenSky rows in or out with the message types. Every Type value is a string: the grid compares values as numbers unless both are strings, so a number beside "OpenSky" would sort as NaN, alt, GS, track, lat/lon, VR, squawk, callsign, ground, and the raw line, which is hidden by default (`GridColumn.defaultHidden`). Newest first. Folded, the header shows the count. Scrolled to the top (or, sorted oldest first, the bottom) it follows incoming rows; scrolled anywhere else it holds the rows being read (DataGrid → Follow mode).
+   - **Source** (`useAircraftMessages`): the recorded lines (`get_raw_messages`, i.e. `raw_messages`, present only where REC raw was on) from `first_seen`, to now for a live selection or to `last_seen` otherwise. A live selection then gets each flush's new lines from **`adsb:raw-messages`** (~2/s), recorded or not.
+   - **Streaming only while open.** The list is mounted only inside the open section. While mounted for a live selection it holds the backend's single raw watch (`set_raw_watch(hex)`) and releases it (`null`) on fold, deselection or unmount. A folded section costs nothing.
+   - **The track's count is not the table's.** A live track's `message_count` is the MSG1–7 lines merged into it since this session first saw it ("Merged messages"). A recorded track's is its stored positions ("Recorded positions": `arrowToTracks` sets it to the flight's row count, at most one per 500 ms flush, each merged from several lines). The table lists every raw line, MSG8 included, so it lists several times more. Both are labelled, and the table header counts what it lists per source ("4,331 receiver lines · 83 OpenSky states") under the window it covers: "Flight HH:MM:SS – HH:MM:SS" for a recorded track (one `flight_id` segment), "Since HH:MM:SS" for a live one.
+   - **OpenSky rows**: the aircraft's recorded states (`get_opensky_aircraft_states` → `opensky_states`, at their position time), then, for a live selection, this aircraft's states in each `adsb:opensky` poll. **Every poll that reported the aircraft counts**, whatever triggered it: followed, gap filling or a drawn area, from any desktop or stack (the recorder keeps every poll on the bus). A state's `matched` still says why it was polled (Raw column). A followed-polls-only filter was tried and dropped: the table is the flight's information, and an area poll over an airfield is as much about the aircraft as a follow. An unreadable OpenSky store is not an error (OpenSky may never have been recorded). An OpenSky row's identity is its position time alone (`messageKey`): OpenSky repeats a frozen position across polls, and the stored and polled copies of one state differ in their fields. Its Raw cell is the state vector as JSON.
+   - Rows are joined by `mergeMessages` (`lib/aircraft-messages.ts`): deduplicated on time + line (backfill and stream overlap), time-ordered, capped at `MESSAGE_CAP` = 5,000 newest. A simulated aircraft has no messages and shows a note instead.
 
 **Resize Behavior**:
 - Left edge: 1px `col-resize` draggable strip (tracks `clientX` delta; moving left = expanding)
-- Width clamped: min 200px, max 480px
+- Width clamped: min 200px, max 720px (room for the Messages table)
 - Owned internally by `ExpandedPanel` sub-component (compare: `ResizeHandle` delegates `deltaY` to parent)
 
 **Pure Utilities** (`src/lib/aircraft-details.ts`):
@@ -2189,10 +2198,17 @@ pub struct AppState {
 > here. It moved to `adsb_data_engine::ingest::IngestPipeline` so the desktop app and the
 > headless `adsb-data-server` daemon share one implementation and cannot drift. `bridge.rs`
 > now supplies only the Tauri-specific half: an `EmitSink` implementing
-> `adsb_data_engine::BatchSink` that emits `adsb:message`, plus the caller-owned toggles and
+> `adsb_data_engine::BatchSink` that emits `adsb:message` (and, from `on_raw`, `adsb:raw-messages`), plus the caller-owned toggles and
 > counters. `merge_into_buffer`, `persist_batch` and `persist_raw_batch` are gone from this
 > file — see `adsb-data-engine/src/ingest.rs`. The watchdog, metrics relay and
 > `StatusEventRecorder` stay here, because they are UI-facing.
+>
+> **Raw tap.** `BatchSink::on_raw` (a default no-op, so the daemon is unchanged) receives, on
+> each flush, the raw lines of the one aircraft named by the pipeline's `RawWatch`
+> (`AppState.raw_watch`, set by `set_raw_watch`), `timestamp_ms` resolved in the dump1090 zone.
+> It is read **before** the REC raw switch clears the buffer, so the details panel's Messages
+> table streams whether or not raw lines are recorded. With nothing watched it costs one read
+> lock per flush.
 
 **Key Function**: `start_feed(app: AppHandle, config: Config, storage: SharedStorage, ...) -> Result<FeedHandle, String>`
 
@@ -3344,7 +3360,7 @@ const positions = arrowToPositionRecords(bboxBytes);
 Historical queries are surfaced through the **DB History Panel** — a first-class dockable/floating panel (see [DB History Panel](#db-history-panel)). The panel provides:
 - **Stats strip**: Row count, flight count, flight size, raw message count, raw size, total DB size, oldest/newest timestamps (via `getStorageStats`)
 - **Time range picker**: Uncontrolled `datetime-local` inputs (WKWebView-safe pattern)
-- **Flight list**: Browse results from `getFlightSummaryArrow` → `arrowToFlightSummaries()`, load trajectories via `getTrajectoryBatchArrow` → `arrowToTracks()`. The list is a `DataGrid` (`components/db-history/flightColumns.tsx`): Callsign, Hex, First/Last seen, Dur, Pts, Min/Max alt, newest last-seen first by default.
+- **Flight list**: Browse results from `getFlightSummaryArrow` → `arrowToFlightSummaries()`, load trajectories via `getTrajectoryBatchArrow` → `arrowToTracks()`. The list is a `DataGrid` (`components/db-history/flightColumns.tsx`): Callsign, Hex, Source, First/Last seen, Dur, Pts, Min/Max alt, newest last-seen first by default. See [Flight sources](#db-history-flight-sources) for the Source column.
 - **Analytics**: recharts-based time distribution bar chart + altitude histogram (via `getTimeDistribution`)
 - **Track management**: Loaded tracks go into the `dbHistory` category (cyan, independent from `imported`)
 
@@ -4027,7 +4043,7 @@ The application includes a built-in simulation mode that animates 20 aircraft al
 | `adsb-density-resolution-editor-open` | `boolean` | `false` | "Cell size per zoom" fold state |
 | `adsb-density-intensity-dark`, `adsb-density-intensity-light` | `number` | `1` | Opacity factor of the H3 cells, one per map theme (`useDensityIntensity`), 0.25–4 (slider 25–400 %); the slider shows and sets the current theme's. A stored value out of range reads as the default. Fill alpha is capped at 0.6 and outline at 0.9 (`DENSITY_MAX_*_ALPHA` in `lib/map-gl/layers/density.ts`), so the cells stay transparent at any setting |
 | `adsb-details-panel-open` | `boolean` | `true` | Details panel expanded vs. collapsed |
-| `adsb-details-panel-width` | `number` | `280` | Details panel width in px (200–480) |
+| `adsb-details-panel-width` | `number` | `280` | Details panel width in px (200–720) |
 | `adsb-dbhistory-open` | `boolean` | `false` | DB History panel visible |
 | `adsb-dbhistory-docked-expanded` | `boolean` | `true` | DB History docked panel expanded vs collapsed |
 | `adsb-dbhistory-width` | `number` | `360` | DB History docked panel width in px (240–560) |
@@ -4137,6 +4153,24 @@ The flight list in `DBHistoryContent` supports multi-selection:
 - Single-click on a flight row loads to Live overlay via the same Arrow batch path (single-element batch); the checkbox only selects (`stopPropagation`)
 - **Select All selects every flight of the browse**, not only the rows the grid's search and filters leave, which keeps the single-query fast path (`getAllTrajectoriesArrow`) for that case
 - **Select shown (N)** appears while the search or filters hide flights: the selection becomes exactly the N shown flights (`SELECT_ONLY`; clicking again clears it). The grid reports them through `onVisibleKeysChange`
+
+### DB History Flight Sources
+
+The flight list can include flights known only from OpenSky. This is an option, the **Include OpenSky flights** checkbox under the time range. It is off by default and kept under `adsb-dbhist-include-opensky`.
+
+- **Off.** Browse doesn't query OpenSky at all: every flight is a receiver flight from the `flights` table, and Source reads Receiver.
+- **On.** Browse also reads the range's stored OpenSky states (`query_opensky_history_arrow`). This is one table, so it works over Quack. `openSkyRowsToHistoryTracks` splits the states into flights at a 1 h gap, the same `gap_threshold_ms` the receiver's flights use. A failure, such as a server that doesn't record OpenSky, leaves the receiver's list as it was. Changing the checkbox after a browse runs that browse again.
+- **Source** (`mergeFlightSources`, `lib/db-flight-sources.ts`, run in the browse reducer):
+  - **Mixed**: a receiver flight that an OpenSky flight of the same aircraft overlaps in time, touching edges included.
+  - **Receiver**: any other receiver flight.
+  - **OpenSky**: an OpenSky flight that overlaps no receiver flight. It is listed on its own: `flight_id` is its `osky:HEX_n` track id, and Pts counts its states.
+- **Loading.**
+  - A Receiver or Mixed row queries the receiver's positions, as before.
+  - A Mixed row also loads the OpenSky flights that overlap it, as separate `osky:` tracks; history never merges the two sources.
+  - An OpenSky row loads the track built at browse time, with no query.
+  - The select-all fast path applies when every receiver flight is selected.
+- **Counter**: the list's heading gives the total, *Flights (N)*, then how many of each source, coloured like the column, e.g. "8 Receiver 2 Mixed 3 OpenSky" (`countFlightSources`). A source no flight has is left out, so with the option off the heading reads "Flights (N) N Receiver".
+- **The reducer keeps two lists.** `flightSummaries` holds the receiver's flights; the analytics and the fast path use it, so their figures mean what they did. `flightRows` is the list shown, and Select all acts on it.
 
 ### Independent Filters
 
@@ -6093,8 +6127,18 @@ on a command line (`stack.sh` exports it inside a subshell).
 | Bottom bar | `OpenSky: used / limit (24h) · N left`, amber from 70 %, red from 90 % or while rate limited. `limit` is the service's configured allowance (`feeder` → 8,000); `N left` is OpenSky's latest `X-Rate-Limit-Remaining` for `/states` (the whole account), shown once OpenSky has replied, with `/tracks` in its tooltip. Tooltip with the interval |
 | DB History panel | A foldable **OpenSky Credits** section between DB Stats and Time Range, folded by default with the 24 h total in its title; open, it charts credits per hour over the last 24 h, both buckets stacked, with the hourly allowance as a reference line -- always the last 24 h, whatever range the panel shows. Absent when no OpenSky service answers |
 
-**Gaps only** hides an OpenSky aircraft while the receiver has a fresh position
-for it; **Always** draws both.
+**Gaps only / Always** changes two things, and neither starts a track the
+receiver never saw (areas do that, in either mode):
+
+- **When a followed aircraft is asked for** (`computeWatch`). Gaps only: once the
+  receiver has had no position for it for `GAP_THRESHOLD_MS` (20 s). Always: all the
+  time. Selecting an aircraft asks for nothing; following does.
+- **What is drawn** (`visibleExternal`, every OpenSky track, areas included). Gaps only
+  hides OpenSky's copy of an aircraft while the receiver has a fresh position for it;
+  Always draws both.
+
+The buttons' tooltips (`MODE_TITLES` in `OpenSkyControls.tsx`) say this. They used
+to speak of "selected aircraft", which neither part depends on.
 
 **Every position OpenSky filled in is a dot**: live trails, backfills and
 flight histories alike, filled by altitude like the receiver's points, ringed
@@ -6243,8 +6287,8 @@ transmission type.
 **History.** "Include OpenSky positions" (Filters → under *Show history*, key
 `adsb-history-include-opensky`, off by default) makes `AircraftTrackingContext`
 load the recorded `opensky_states` over the history window
-(`query_opensky_history` → `query_opensky_states_range_sync`, grouped by icao24,
-oldest first) into the history map. They become **OpenSky tracks of their own**,
+(`query_opensky_history_arrow` → `query_opensky_states_range_arrow_sync`, Arrow
+IPC, grouped by icao24, oldest first; there is no JSON variant) into the history map. They become **OpenSky tracks of their own**,
 split into flights like the receiver's (`openSkyRowsToHistoryTracks`), keyed
 `osky:<HEX>_<n>`, `source: "opensky"`, and never merged into the receiver's
 track for the same aircraft. Turning it off removes them; changing the window
@@ -7473,6 +7517,41 @@ flowchart LR
 - **Row handlers read the latest callbacks through a ref** set in a layout effect, so
   they stay stable for the memoized rows.
 
+### Follow mode (`follow`, opt-in)
+
+For rows that stream in (the details panel's Messages table, `follow="top"`), the
+grid lets the user either watch or read:
+
+- **At an edge, it follows.** Scrolled to the very top or bottom (`edgeOf`, 2 px
+  tolerance), every refresh puts the view back on that edge, so new rows show as they
+  arrive. It is edges, not "newest": newest-first sticks at the top, oldest-first at
+  the bottom, and the user picks one by scrolling there (or Ctrl/Cmd+Home/End).
+- **Anywhere else, it holds.** On scroll it records the first row showing and its
+  offset (`anchorAt`). After each refresh, a layout effect sets `scrollTop` so that row
+  is at the same place before paint (`restoreScrollTop`). Rows inserted above it no longer push
+  the view. If the row is gone (the 5,000 cap, a filter), the view stays put. A
+  re-sort keeps the held row in view.
+- **Toolbar.** "Live ↑/↓" while stuck. While held, a button "Held · N new ↑/↓" counts
+  the keys not present when the hold began (`countNew`) and jumps back to the edge last
+  followed.
+- The geometry (`rowsGeometry`) is computed on a scroll, a key press or a held
+  refresh, never on every refresh. One O(n) pass per flush showed up as a 15% slower
+  refresh in the track table's perf test. `overflow-anchor: none` keeps the browser's own scroll
+  anchoring out of it. Not for grids using `scrollToKey`, which moves the view itself.
+- Pure logic: `lib/data-grid/scroll-follow.ts`.
+
+### Keyboard navigation (every grid)
+
+The scroll container is focusable (`tabIndex=0`) and names the active cell with
+`aria-activedescendant`. The active cell is `{groupId, key, colId}`, so it stays on its row
+through refreshes and re-sorts. If its row leaves the view, there is no active cell.
+Arrows move a cell, PageUp/Down a page, Home/End go to the row's first or last column,
+and Ctrl/Cmd+Home/End (or Cmd+↑/↓) go to the first or last row, scrolling fully to
+that edge, which sticks a following grid. Group headers are skipped. A click on a cell
+makes it active. **Enter and Space act as a row click** (`onRowClick` receives the
+keyboard event, so Shift+Enter extends a range like Shift+click). Keys typed into the
+filter inputs are left alone. Pure logic: `lib/data-grid/grid-nav.ts` (`moveActive`).
+
 ### Persistence (`localStorage`)
 
 | Key | Holds |
@@ -7490,12 +7569,22 @@ minimum, so the table still fills its box; icon columns (`fixed`) are px.
 ### Reusing it
 
 `DataGrid<T>` takes `groups` (one group is fine), `columns: GridColumn<T>[]` (`value`
-for sort/filter/search, `cell` for display, `filter: "text" | "range"`, `searchable`,
-`fixed`), `getRowKey`, and optionally `getRowVersion` (only for in-place mutation),
+for sort/filter/search, `cell` for display, `filter: "text" | "range" | "select"`, `searchable`,
+`fixed`, `defaultHidden`), `getRowKey`, and optionally `getRowVersion` (only for in-place mutation),
 `rowClassName`, `selectedKeys`, `scrollToKey`, `onRowClick`, `onRowContextMenu`,
 `renderGroupExtra`, `onVisibleKeysChange` (the filtered keys in display order), a `storageKey` prefix and `showGroupHeaders` (off for a single-group
 list whose container already names it; a remembered collapse is then ignored, since
 nothing could reopen it).
+
+A `"select"` filter needs `filterOptions` (`{ value, label, title? }`, in display order,
+`value` compared with the column's `value`). It is a button summarising the choice
+("all", "none", one label, "n of m") that opens a checklist over the rows. **Ticked =
+shown**, and every choice starts ticked. *All*, *None* and *Invert selection* act on every
+choice; *All* is always offered, as the way back. Every choice ticked is sent as
+`undefined`, which removes the filter, so rows whose value is missing or outside the
+options show too. Any other selection keeps only its values, and an empty one keeps
+nothing (`inSelection` in `lib/data-grid/filter-fns.ts`). The Messages
+table's Type column offers MSG1 to MSG8 this way, labelled from `MESSAGE_TYPES`.
 
 | Consumer | Groups | Row click | Columns |
 |---|---|---|---|

@@ -44,7 +44,8 @@ export function FlightInfoSection({
   const credit = photoLink(aircraft);
 
   return (
-    <section aria-label="Flight info" className="px-3 py-2 border-b border-slate-800 space-y-1 text-xs">
+    // The panel's "Flight infos" section is the region; this is its content.
+    <div className="px-3 pb-2 space-y-1 text-xs">
       {status !== "loaded" && (
         <button
           onClick={request}
@@ -113,6 +114,6 @@ export function FlightInfoSection({
           <div className="text-[10px] text-slate-600">Source: {sourceLabel(info)} · not a filed flight plan</div>
         </>
       )}
-    </section>
+    </div>
   );
 }

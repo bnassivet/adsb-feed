@@ -2311,6 +2311,7 @@ export default function Dashboard() {
                 onWidthChange={setDetailsPanelWidth}
                 isImported={isImportedSelection}
                 isDbHistory={isDbHistorySelection}
+                isLive={isLiveSelection}
                 /* Routed, not suppressed: an imported or DB-history track now
                    gets the wind of the hour recorded nearest its own last_seen. */
                 wind={selectedWind}

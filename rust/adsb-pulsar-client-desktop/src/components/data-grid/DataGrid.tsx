@@ -12,16 +12,23 @@
  * Sorting and filtering run over every group at once, then rows are bucketed back
  * into their group, so the order within a group follows the sort.
  *
+ * Keyboard: the grid is focusable and keeps an active cell (by row key, so it follows its
+ * row through refreshes and re-sorts), moved by arrows, PageUp/Down, Home/End and
+ * Ctrl/Cmd+Home/End; Enter/Space act as a row click. Opt-in `follow` sticks the view to
+ * the top or bottom edge as rows stream in and otherwise holds the rows on screen.
+ *
  * Design: docs/DESIGN.md → Track Table (DataGrid).
  */
 import {
   memo,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
 } from "react";
@@ -38,8 +45,10 @@ import {
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useLocalStorage } from "@/hooks/useLocalStorage";
 import type { CellValue, RangeValue } from "@/lib/data-grid/filter-fns";
-import { flattenGroups, type GroupEntry } from "@/lib/data-grid/flatten-groups";
-import { applyPipeline, type PipelineColumn } from "@/lib/data-grid/pipeline";
+import { flattenGroups, type FlatRow, type GroupEntry } from "@/lib/data-grid/flatten-groups";
+import { applyPipeline, type FilterKind, type PipelineColumn } from "@/lib/data-grid/pipeline";
+import { moveActive } from "@/lib/data-grid/grid-nav";
+import { anchorAt, countNew, edgeOf, restoreScrollTop, type Anchor, type Edge } from "@/lib/data-grid/scroll-follow";
 import { ColumnFilter } from "./ColumnFilter";
 import { DataGridToolbar } from "./DataGridToolbar";
 
@@ -48,6 +57,13 @@ export interface RowContext {
   groupId: string;
   key: string;
   selected: boolean;
+}
+
+export interface FilterOption {
+  value: string | number;
+  label: string;
+  /** Tooltip on the choice. */
+  title?: string;
 }
 
 export interface GridColumn<T> {
@@ -65,11 +81,15 @@ export interface GridColumn<T> {
   fixed?: boolean;
   /** Defaults to true when the column has a `value`. */
   sortable?: boolean;
-  filter?: "text" | "range";
+  filter?: FilterKind;
+  /** The choices of a "select" filter, in display order; `value` is compared with the column's `value`. */
+  filterOptions?: readonly FilterOption[];
   /** Whether the search box looks in this column. */
   searchable?: boolean;
   /** Defaults to true unless `fixed`. */
   hideable?: boolean;
+  /** Hidden until shown from the Columns menu (before any choice is stored). */
+  defaultHidden?: boolean;
   cellClassName?: string;
 }
 
@@ -102,8 +122,11 @@ export interface DataGridProps<T> {
   selectedKeys?: ReadonlySet<string>;
   /** Scrolls this row into view when it changes, not on every data refresh. */
   scrollToKey?: string | null;
-  /** `order` is every row key passing the filters, in display order (for range selection). */
-  onRowClick?: (key: string, event: MouseEvent, order: readonly string[]) => void;
+  /**
+   * `order` is every row key passing the filters, in display order (for range selection).
+   * Enter and Space on the active cell call it too, with the keyboard event.
+   */
+  onRowClick?: (key: string, event: MouseEvent | KeyboardEvent, order: readonly string[]) => void;
   onRowContextMenu?: (key: string, event: MouseEvent) => void;
   /** Extra controls on a group header; `keys` are all of the group's rows, unfiltered. */
   renderGroupExtra?: (group: GridGroup<T>, keys: readonly string[]) => ReactNode;
@@ -125,6 +148,13 @@ export interface DataGridProps<T> {
    * result scrolls sideways instead of squeezing every column.
    */
   columnWidths?: "fill" | "scroll";
+  /**
+   * Edge-follow scrolling for rows that stream in: scrolled to the top or the bottom, the
+   * view stays at that edge as rows arrive; anywhere else it holds the rows on screen.
+   * The value is the edge followed at first. The toolbar shows the state and, while held,
+   * how many rows arrived and a button back to the edge. Do not combine with `scrollToKey`.
+   */
+  follow?: Edge;
 }
 
 const HEADER_HEIGHT = 26;
@@ -141,6 +171,10 @@ const textFilter: FilterFn<Entry<unknown>> = () => true;
 textFilter.autoRemove = (v) => v === undefined || String(v).trim() === "";
 const rangeFilter: FilterFn<Entry<unknown>> = () => true;
 rangeFilter.autoRemove = (v) => !v || ((v as RangeValue)[0] === undefined && (v as RangeValue)[1] === undefined);
+const selectFilter: FilterFn<Entry<unknown>> = () => true;
+// Every choice ticked is sent as undefined; an empty selection is a real filter (show none).
+selectFilter.autoRemove = (v) => v === undefined;
+const FILTER_FNS: Record<FilterKind, FilterFn<Entry<unknown>>> = { text: textFilter, range: rangeFilter, select: selectFilter };
 
 // The table gets no rows: it is the column model only.
 const NO_ROWS: never[] = [];
@@ -165,12 +199,16 @@ export function DataGrid<T>({
   showGroupHeaders = true,
   onVisibleKeysChange,
   columnWidths = "fill",
+  follow,
 }: DataGridProps<T>) {
   const [sorting, setSorting] = useLocalStorage<SortingState>(
     `${storageKey}-sort`,
     defaultSort ? [defaultSort] : [],
   );
-  const [columnVisibility, setColumnVisibility] = useLocalStorage<VisibilityState>(`${storageKey}-columns`, {});
+  const [columnVisibility, setColumnVisibility] = useLocalStorage<VisibilityState>(
+    `${storageKey}-columns`,
+    Object.fromEntries(columns.filter(c => c.defaultHidden).map(c => [c.id, false])),
+  );
   const [columnSizing, setColumnSizing] = useLocalStorage<ColumnSizingState>(`${storageKey}-sizes`, {});
   const [collapsedList, setCollapsedList] = useLocalStorage<string[]>(`${storageKey}-collapsed`, []);
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([]);
@@ -196,7 +234,7 @@ export function DataGrid<T>({
         minSize: c.fixed ? c.size : (c.minSize ?? DEFAULT_MIN_SIZE),
         enableSorting: c.sortable ?? c.value !== undefined,
         enableColumnFilter: c.filter !== undefined,
-        filterFn: (c.filter === "range" ? rangeFilter : textFilter) as FilterFn<Entry<T>>,
+        filterFn: FILTER_FNS[c.filter ?? "text"] as FilterFn<Entry<T>>,
         enableGlobalFilter: c.searchable ?? false,
         enableHiding: c.hideable ?? !c.fixed,
         enableResizing: !c.fixed,
@@ -301,6 +339,96 @@ export function DataGrid<T>({
     }
   }, [scrollToKey, flat.rows, virtualizer]);
 
+  // Computed on demand (scroll, key press, a held refresh), never on every refresh: an
+  // O(n) pass per flush is measurable on the 20k-row track table (perf test).
+  const contentHeight = headerHeight + virtualizer.getTotalSize();
+
+  // ── Follow ──
+  // The edge stuck to (null = held), and the row held on, live in refs: the scroll
+  // handler and the restoring layout effect both run outside render. State mirrors
+  // what the toolbar shows.
+  const stuckRef = useRef<Edge | null>(follow ?? null);
+  const lastEdgeRef = useRef<Edge>(follow ?? "top");
+  const anchorRef = useRef<Anchor | null>(null);
+  const [followView, setFollowView] = useState<{ stuck: Edge | null; lastEdge: Edge }>({
+    stuck: follow ?? null,
+    lastEdge: follow ?? "top",
+  });
+  // Keys on screen-or-off when the hold began: what is not in it is new.
+  const [heldSeen, setHeldSeen] = useState<ReadonlySet<string> | null>(null);
+  const followLatest = useRef({ rows: flat.rows, contentHeight, order: flat.order });
+  useLayoutEffect(() => {
+    followLatest.current = { rows: flat.rows, contentHeight, order: flat.order };
+  });
+
+  const handleScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!follow || !el) return;
+    const { rows, contentHeight: ch, order } = followLatest.current;
+    const edge = edgeOf(el.scrollTop, ch, el.clientHeight);
+    if (edge) {
+      anchorRef.current = null;
+      lastEdgeRef.current = edge;
+      if (stuckRef.current !== edge) {
+        stuckRef.current = edge;
+        setFollowView({ stuck: edge, lastEdge: edge });
+        setHeldSeen(null);
+      }
+      return;
+    }
+    const g = rowsGeometry(rows, rowHeight);
+    anchorRef.current = anchorAt(g.keys, g.tops, g.heights, el.scrollTop);
+    if (stuckRef.current !== null) {
+      stuckRef.current = null;
+      setFollowView({ stuck: null, lastEdge: lastEdgeRef.current });
+      setHeldSeen(new Set(order));
+    }
+  }, [follow, rowHeight]);
+
+  // Before paint, put the view back on its edge or its held row.
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!follow || !el) return;
+    const anchor = anchorRef.current;
+    let anchorTop: number | null = null;
+    if (anchor && stuckRef.current === null) {
+      const g = rowsGeometry(flat.rows, rowHeight);
+      const i = g.keys.indexOf(anchor.key);
+      if (i >= 0) anchorTop = g.tops[i];
+    }
+    const next = restoreScrollTop({
+      stuck: stuckRef.current,
+      anchorTop,
+      anchorOffset: anchor?.offset ?? 0,
+      maxScrollTop: contentHeight - el.clientHeight,
+      current: el.scrollTop,
+    });
+    if (next !== el.scrollTop) el.scrollTop = next;
+  }, [follow, flat.rows, rowHeight, contentHeight]);
+
+  const jumpToEdge = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTop = lastEdgeRef.current === "top" ? 0 : Math.max(0, contentHeight - el.clientHeight);
+    handleScroll();
+  };
+
+  const newCount = useMemo(
+    () => (heldSeen && followView.stuck === null ? countNew(flat.order, heldSeen) : 0),
+    [heldSeen, followView.stuck, flat.order],
+  );
+
+  // ── Keyboard ──
+  const gridId = useId();
+  const [active, setActive] = useState<{ groupId: string; key: string; colId: string } | null>(null);
+  // Derived, so a row that left the view simply has no active cell. One allocation-free
+  // scan per refresh, and only while a cell is active.
+  const activeIndex = useMemo(
+    () => (active ? flat.rows.findIndex(r => r.kind === "data" && r.key === active.key && r.groupId === active.groupId) : -1),
+    [active, flat.rows],
+  );
+  const cellId = (flatIndex: number, colId: string) => `${gridId}-${flatIndex}-${colId}`;
+
   // Reported when the order itself changes, not when the callback's identity does.
   const onVisibleKeysRef = useRef(onVisibleKeysChange);
   useLayoutEffect(() => {
@@ -325,6 +453,49 @@ export function DataGrid<T>({
     e.preventDefault();
     handler(key, e);
   }, []);
+
+  const handleCellClick = useCallback((groupId: string, key: string, colId: string) => {
+    setActive({ groupId, key, colId });
+  }, []);
+
+  const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    // Keys typed into the filter inputs in the sticky header are theirs.
+    if (e.target !== e.currentTarget) return;
+    const el = scrollRef.current;
+    if (e.key === "Enter" || e.key === " ") {
+      if (activeIndex < 0 || !active) return;
+      e.preventDefault();
+      latest.current.onRowClick?.(active.key, e, latest.current.order);
+      return;
+    }
+    const colIds = visibleColumns.map(c => c.id);
+    const col = active ? Math.max(0, colIds.indexOf(active.colId)) : 0;
+    const pageRows = Math.max(1, Math.floor(((el?.clientHeight ?? 0) - headerHeight) / rowHeight));
+    const { dataRows } = rowsGeometry(flat.rows, rowHeight);
+    const rowCount = dataRows.length;
+    const activeRow = activeIndex < 0 ? null : dataRows.indexOf(activeIndex);
+    const pos = moveActive(activeRow === null ? null : { row: activeRow, col }, e, rowCount, colIds.length, pageRows);
+    if (!pos) return;
+    e.preventDefault();
+    const flatIndex = dataRows[pos.row];
+    const r = flat.rows[flatIndex];
+    if (r.kind !== "data") return;
+    setActive({ groupId: r.groupId, key: r.key, colId: colIds[pos.col] });
+    const toEnds = (e.ctrlKey || e.metaKey) && (e.key === "Home" || e.key === "End" || e.key === "ArrowUp" || e.key === "ArrowDown");
+    if (el && toEnds && pos.row === 0) {
+      el.scrollTop = 0;
+      handleScroll();
+    } else if (el && toEnds && pos.row === rowCount - 1) {
+      el.scrollTop = Math.max(0, contentHeight - el.clientHeight);
+      handleScroll();
+    } else {
+      virtualizer.scrollToIndex(flatIndex, { align: "auto" });
+    }
+    // Reveal the cell sideways once it is rendered.
+    requestAnimationFrame(() => {
+      document.getElementById(cellId(flatIndex, colIds[pos.col]))?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    });
+  };
 
   const toggleGroup = (id: string) =>
     setCollapsedList(prev => (prev.includes(id) ? prev.filter(g => g !== id) : [...prev, id]));
@@ -357,8 +528,20 @@ export function DataGrid<T>({
         total={total}
         filtering={filtering}
         columns={hideable}
+        follow={follow ? { stuck: followView.stuck, lastEdge: followView.lastEdge, newCount, onJump: jumpToEdge } : undefined}
       />
-      <div ref={scrollRef} role="grid" aria-rowcount={shown} className="flex-1 min-h-0 overflow-auto">
+      <div
+        ref={scrollRef}
+        role="grid"
+        aria-rowcount={shown}
+        tabIndex={0}
+        aria-activedescendant={activeIndex >= 0 && active ? cellId(activeIndex, active.colId) : undefined}
+        onKeyDown={handleKeyDown}
+        onScroll={follow ? handleScroll : undefined}
+        // The browser's own scroll anchoring would fight the follow logic.
+        style={follow ? { overflowAnchor: "none" } : undefined}
+        className="flex-1 min-h-0 overflow-auto focus:outline-none focus-visible:ring-1 focus-visible:ring-sky-700"
+      >
         <div style={{ minWidth }}>
           <div role="rowgroup" className="sticky top-0 z-10 bg-slate-800 text-slate-400">
             {table.getHeaderGroups().map(hg => (
@@ -402,6 +585,7 @@ export function DataGrid<T>({
                         <ColumnFilter
                           kind={meta.filter}
                           label={meta.header}
+                          options={meta.filterOptions}
                           onChange={v => c.setFilterValue(v)}
                         />
                       )}
@@ -440,9 +624,13 @@ export function DataGrid<T>({
                   }
                   const selected = selectedKeys?.has(r.key) ?? false;
                   const ctx: RowContext = { groupId: r.groupId, key: r.key, selected };
+                  const isActive = v.index === activeIndex;
                   return (
                     <GridRow<T>
                       key={v.key}
+                      cellIdPrefix={`${gridId}-${v.index}`}
+                      activeColId={isActive ? active?.colId : undefined}
+                      onCellClick={handleCellClick}
                       item={r.item}
                       groupId={r.groupId}
                       rowKey={r.key}
@@ -471,6 +659,33 @@ export function DataGrid<T>({
   );
 }
 
+/**
+ * Row geometry in the rows' own coordinates (0 = just under the sticky header, which
+ * covers the top of the view): row i shows iff tops[i] + heights[i] > scrollTop.
+ * `keys` is null for group headers; `dataRows` are the data rows' indices.
+ */
+function rowsGeometry<T>(rows: readonly FlatRow<T>[], rowHeight: number) {
+  const tops: number[] = new Array(rows.length);
+  const heights: number[] = new Array(rows.length);
+  const keys: (string | null)[] = new Array(rows.length);
+  const dataRows: number[] = [];
+  let y = 0;
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const h = r.kind === "group" ? GROUP_HEIGHT : rowHeight;
+    tops[i] = y;
+    heights[i] = h;
+    y += h;
+    if (r.kind === "data") {
+      keys[i] = r.key;
+      dataRows.push(i);
+    } else {
+      keys[i] = null;
+    }
+  }
+  return { tops, heights, keys, dataRows };
+}
+
 interface GridRowProps<T> {
   item: T;
   groupId: string;
@@ -485,6 +700,11 @@ interface GridRowProps<T> {
   top: number;
   onRowClick: (key: string, e: MouseEvent) => void;
   onRowContextMenu: (key: string, e: MouseEvent) => void;
+  /** Cell ids are `${cellIdPrefix}-${columnId}` (aria-activedescendant). */
+  cellIdPrefix: string;
+  /** The active cell's column, on the active row only, so other rows stay memoized. */
+  activeColId: string | undefined;
+  onCellClick: (groupId: string, key: string, colId: string) => void;
 }
 
 /**
@@ -504,6 +724,9 @@ const GridRow = memo(function GridRow<T>({
   top,
   onRowClick,
   onRowContextMenu,
+  cellIdPrefix,
+  activeColId,
+  onCellClick,
 }: GridRowProps<T>) {
   const ctx: RowContext = { groupId, key: rowKey, selected };
   return (
@@ -520,11 +743,21 @@ const GridRow = memo(function GridRow<T>({
       className={`absolute left-0 w-full grid items-center border-b border-slate-800 text-slate-300 ${className}`}
       style={{ gridTemplateColumns: template, height, transform: `translateY(${top}px)` }}
     >
-      {columns.map(c => (
-        <div key={c.id} role="gridcell" className={`px-2 truncate font-mono ${c.cellClassName ?? ""}`}>
-          {c.cell(item, ctx)}
-        </div>
-      ))}
+      {columns.map(c => {
+        const isActive = c.id === activeColId;
+        return (
+          <div
+            key={c.id}
+            id={`${cellIdPrefix}-${c.id}`}
+            role="gridcell"
+            aria-selected={isActive || undefined}
+            onClick={() => onCellClick(groupId, rowKey, c.id)}
+            className={`px-2 truncate font-mono ${isActive ? "outline outline-1 -outline-offset-1 outline-sky-500" : ""} ${c.cellClassName ?? ""}`}
+          >
+            {c.cell(item, ctx)}
+          </div>
+        );
+      })}
     </div>
   );
 }) as <T>(props: GridRowProps<T>) => ReactNode;

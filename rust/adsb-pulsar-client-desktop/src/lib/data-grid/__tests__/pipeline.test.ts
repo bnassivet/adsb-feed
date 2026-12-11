@@ -10,7 +10,7 @@ interface Row {
 const columns: PipelineColumn<Row>[] = [
   { id: "name", value: r => r.name, filter: "text", searchable: true },
   { id: "n", value: r => r.n, filter: "range" },
-  { id: "id", value: r => r.id },
+  { id: "id", value: r => r.id, filter: "select" },
 ];
 
 const rows: Row[] = [
@@ -25,6 +25,10 @@ const run = (opts: Partial<Parameters<typeof applyPipeline<Row>>[2]> = {}) =>
   applyPipeline(rows, columns, { sorting: [], columnFilters: [], globalFilter: "", ...opts });
 
 describe("applyPipeline", () => {
+  it("filters a select column to the chosen values", () => {
+    expect(ids(run({ columnFilters: [{ id: "id", value: ["a", "d"] }] }))).toEqual(["a", "d"]);
+  });
+
   it("returns the input order with nothing to apply", () => {
     expect(ids(run())).toEqual(["a", "b", "c", "d"]);
   });

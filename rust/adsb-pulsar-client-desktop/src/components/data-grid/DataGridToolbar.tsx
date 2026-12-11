@@ -1,4 +1,5 @@
 "use client";
+import type { Edge } from "@/lib/data-grid/scroll-follow";
 
 interface ColumnToggle {
   id: string;
@@ -19,7 +20,11 @@ interface Props {
   total: number;
   filtering: boolean;
   columns: ColumnToggle[];
+  /** A following grid's state: at an edge, or held with the rows that arrived since. */
+  follow?: { stuck: Edge | null; lastEdge: Edge; newCount: number; onJump: () => void };
 }
+
+const ARROW: Record<Edge, string> = { top: "↑", bottom: "↓" };
 
 /** Search box, per-column filter toggle, column chooser and row count above a DataGrid. */
 export function DataGridToolbar({
@@ -34,6 +39,7 @@ export function DataGridToolbar({
   total,
   filtering,
   columns,
+  follow,
 }: Props) {
   const button = "px-2 py-0.5 rounded border border-slate-700 hover:bg-slate-800 disabled:opacity-40 disabled:hover:bg-transparent";
   return (
@@ -68,7 +74,27 @@ export function DataGridToolbar({
           ))}
         </div>
       </details>
-      <span data-testid="grid-count" className="ml-auto tabular-nums">
+      {follow && follow.stuck !== null && (
+        <span
+          data-testid="datagrid-follow"
+          title="Following new rows at this edge. Scroll away from it to hold the rows on screen."
+          className="ml-auto text-emerald-400"
+        >
+          Live {ARROW[follow.stuck]}
+        </span>
+      )}
+      {follow && follow.stuck === null && (
+        <button
+          type="button"
+          data-testid="datagrid-follow-jump"
+          onClick={follow.onJump}
+          title="Rows on screen are held. Click (or Ctrl+Home / Ctrl+End in the grid) to follow new rows again."
+          className={`${button} ml-auto border-amber-700 text-amber-300`}
+        >
+          Held · {follow.newCount} new {ARROW[follow.lastEdge]}
+        </button>
+      )}
+      <span data-testid="grid-count" className={`${follow ? "" : "ml-auto "}tabular-nums`}>
         {filtering ? `${shown} of ${total}` : total}
       </span>
     </div>

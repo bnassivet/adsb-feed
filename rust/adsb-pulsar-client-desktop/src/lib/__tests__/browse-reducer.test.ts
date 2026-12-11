@@ -4,7 +4,8 @@ import {
   initialBrowseState,
   type BrowseState,
 } from "../browse-reducer";
-import type { FlightSummary } from "../types";
+import type { AircraftTrack, FlightSummary } from "../types";
+import { mergeFlightSources } from "../db-flight-sources";
 
 const flight1: FlightSummary = {
   hex_ident: "A1B2C3",
@@ -84,6 +85,7 @@ describe("browseReducer", () => {
       const state: BrowseState = {
         ...initialBrowseState,
         flightSummaries: [flight1, flight2],
+        flightRows: mergeFlightSources([flight1, flight2], []).rows,
         selectedFlights: new Set(),
       };
       const next = browseReducer(state, {
@@ -98,6 +100,7 @@ describe("browseReducer", () => {
       const state: BrowseState = {
         ...initialBrowseState,
         flightSummaries: [flight1, flight2],
+        flightRows: mergeFlightSources([flight1, flight2], []).rows,
         selectedFlights: new Set(["A1B2C3_0", "D4E5F6_0"]),
       };
       const next = browseReducer(state, {
@@ -124,6 +127,7 @@ describe("browseReducer", () => {
       const state: BrowseState = {
         ...initialBrowseState,
         flightSummaries: [flight1, flight2],
+        flightRows: mergeFlightSources([flight1, flight2], []).rows,
         selectedFlights: new Set(),
       };
       const next = browseReducer(state, { type: "TOGGLE_ALL" });
@@ -136,6 +140,7 @@ describe("browseReducer", () => {
       const state: BrowseState = {
         ...initialBrowseState,
         flightSummaries: [flight1, flight2],
+        flightRows: mergeFlightSources([flight1, flight2], []).rows,
         selectedFlights: new Set(["A1B2C3_0", "D4E5F6_0"]),
       };
       const next = browseReducer(state, { type: "TOGGLE_ALL" });
@@ -146,10 +151,46 @@ describe("browseReducer", () => {
       const state: BrowseState = {
         ...initialBrowseState,
         flightSummaries: [flight1, flight2],
+        flightRows: mergeFlightSources([flight1, flight2], []).rows,
         selectedFlights: new Set(["A1B2C3_0"]),
       };
       const next = browseReducer(state, { type: "TOGGLE_ALL" });
       expect(next.selectedFlights.size).toBe(2);
+    });
+  });
+
+  describe("flight sources", () => {
+    const oskyTrack = {
+      hex_ident: "3C6444",
+      track_id: "osky:3C6444_0",
+      callsign: "DLH9LF",
+      positions: [[47, -2, 35000]],
+      first_seen: 1,
+      last_seen: 2,
+      message_count: 1,
+      source: "opensky",
+    } as AircraftTrack;
+
+    it("lists OpenSky flights after the receiver's, keeping flightSummaries the receiver's alone", () => {
+      const next = browseReducer(initialBrowseState, {
+        type: "BROWSE_RESULTS",
+        summaries: [],
+        flightSummaries: [flight1],
+        openSkyFlights: [oskyTrack],
+        timeBuckets: [],
+        detectionSectors: [],
+        heatmapCells: [],
+        rawMessageCount: 0,
+      });
+      expect(next.flightSummaries).toEqual([flight1]);
+      expect(next.flightRows.map((r) => [r.flight_id, r.source])).toEqual([
+        ["A1B2C3_0", "receiver"],
+        ["osky:3C6444_0", "opensky"],
+      ]);
+      expect(next.openSkyByFlight.get("osky:3C6444_0")).toEqual([oskyTrack]);
+
+      const all = browseReducer(next, { type: "TOGGLE_ALL" });
+      expect([...all.selectedFlights].sort()).toEqual(["A1B2C3_0", "osky:3C6444_0"]);
     });
   });
 

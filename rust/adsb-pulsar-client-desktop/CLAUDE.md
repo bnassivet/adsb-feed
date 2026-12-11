@@ -207,10 +207,14 @@ npm test && npm run lint
 
 ### AircraftDetailsPanel (src/components/AircraftDetailsPanel.tsx)
 - Collapsible right panel rendered beside the map when an aircraft is selected (`selectedTrack !== null`)
-- Three states: hidden (track=null), collapsed 32px strip (`>>` button), expanded (user-resizable, 200–480px)
+- Three states: hidden (track=null), collapsed 32px strip (`>>` button), expanded (user-resizable, 200–720px)
 - Width and open state persisted via `useLocalStorage` keys `adsb-details-panel-open` / `adsb-details-panel-width`
 - Left edge is a draggable `col-resize` strip (mirrors `ResizeHandle` but horizontal, width delta owned internally)
 - Sparkline: last ≤100 altitude positions rendered as SVG `<polyline>`; y-axis shows min/max ft labels; x-axis shows `HH:MM:SS` of `first_seen` and `last_seen`
+- Below the identity, everything is a foldable `DetailsSection` (Flight infos, OpenSky, Location & movement, Squawk, Messages). Fold state is one map under `adsb-details-sections` (`useDetailsSections`). Everything starts open except Messages. A folded body is **not rendered**.
+- **A track's `message_count` is not a message count for recorded tracks**: `arrowToTracks` sets it to the flight's stored position rows. Live, it is MSG1–7 lines merged this session. Label it by kind; never compare it with raw-line counts.
+- **OpenSky rows in Messages come from every poll that named the aircraft**: followed, gap filling or an area, from any desktop or stack (the recorder stores every poll on the bus). A followed-polls-only filter was tried and removed at the user's request: the table is the flight's information, whatever triggered the poll.
+- **Messages** lists the aircraft's raw SBS-1 lines and its OpenSky state vectors (`AircraftMessagesTable`, a `DataGrid`, with a Source column): the recorded ones, then, for a live selection (`isLive`), `adsb:raw-messages` on every flush and `adsb:opensky` polls. The backend streams **one** aircraft, named by `set_raw_watch`, and the list holds that watch only while it is mounted, i.e. while the section is open. Keep `useAircraftMessages` inside the section body. Hoisting it into the panel would stream for every selection. The tap (`BatchSink::on_raw`) reads the buffer before the REC raw switch clears it, so streaming does not depend on recording. DESIGN.md → AircraftDetailsPanel.
 
 ### Simulated tracks — two independent sources
 
@@ -562,6 +566,8 @@ Requires `adsb-agent` (:8000) and `adsb-simulation-agent` (:8300) running; witho
   (`measureElement`) made the virtualizer move `scrollTop` and pull a 20k-row view back.
   Perf tests (`AircraftTable.perf.test.tsx`) assert ratios against the old table kept in
   `src/test/reference/`; real-browser numbers come from `npm run bench:table` (docs/TABLE_BENCH.md).
+- **The DB History flight list has two sources** (DESIGN.md → DB History Flight Sources). With *Include OpenSky flights* on, OpenSky-only flights are listed beside the receiver's and receiver flights OpenSky overlaps are Mixed. In the browse reducer, `flightSummaries` stays the receiver's flights (analytics, select-all fast path) and `flightRows` is what the grid shows. Don't feed `flightRows` to anything that queries `positions`: an `osky:` row has no positions there.
+- **DataGrid `follow` and keyboard** (DESIGN.md → Track Table → Follow mode, Keyboard navigation). `follow` restores `scrollTop` in a layout effect keyed on the rows; `scrollToKey` is keyed on the key alone. They both move the view, so don't give one grid both. The active cell is kept by row key, not by index. Keep row geometry on demand (scroll, key press, held refresh): a per-refresh O(n) pass failed the track table's perf ratio.
 - **A scroll-into-view effect must key on the selection, not on the list.** The old table's
   effect depended on its row array, rebuilt every 500 ms flush, so a selected row snapped the
   view back twice a second.
@@ -572,6 +578,7 @@ Requires `adsb-agent` (:8000) and `adsb-simulation-agent` (:8300) running; witho
   - On a Mac, Ctrl + click is a *left* press with `ctrlKey`, which MapLibre also uses to rotate: menus open on a secondary press released in place (`isSecondaryPress`, `isClick`).
   - `maxPitch: 85` is set explicitly; MapLibre's default 60 silently clamps camera placement.
   - The old map's layer code is gone; the bench's `deckgl` and `canvas` variants still use Leaflet (devDependency), with `src/lib/deck-leaflet/` and `canvas-dots-layer.ts`.
+- **Import `@/test/mocks/tauri` before the component under test.** Its `vi.mock("@tauri-apps/api/core")` is registered when that module is imported, not hoisted like a `vi.mock` written in the test file. If the component's module graph loads first, the real `invoke` runs and fails with *"Cannot read properties of undefined (reading 'invoke')"*. A hook usually swallows that as an ordinary error, so the test sees empty data rather than a crash.
 - Root `.gitignore` has `lib/` which silently ignores `src/lib/`. Negated with `!**/src/lib/`
 - Tauri v2 commands silently fail without proper permissions in `capabilities/default.json`
 - `create-next-app` fails if `src-tauri/` exists — scaffold manually or use temp dir

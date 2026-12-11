@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { OpenSkyControls, describeOpenSkyService, type OpenSkyControlsProps } from "../OpenSkyControls";
-import type { OpenSkyStatus } from "@/lib/opensky";
+import { GAP_THRESHOLD_MS, type OpenSkyStatus } from "@/lib/opensky";
 
 const NOW = 1_764_000_000_000;
 
@@ -61,6 +61,20 @@ describe("OpenSkyControls", () => {
     await userEvent.click(screen.getByRole("button", { name: "Always" }));
     expect(onModeChange).toHaveBeenCalledWith("always");
     expect(screen.getByRole("button", { name: "Gaps only" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("explains each mode in terms of followed aircraft and display, not selection", () => {
+    render(<OpenSkyControls {...props()} />);
+    const gaps = screen.getByRole("button", { name: "Gaps only" }).getAttribute("title")!;
+    const always = screen.getByRole("button", { name: "Always" }).getAttribute("title")!;
+    for (const t of [gaps, always]) {
+      expect(t).not.toMatch(/selected/i);
+      expect(t).toMatch(/followed aircraft/);
+    }
+    expect(gaps).toContain(`${GAP_THRESHOLD_MS / 1000} s`);
+    expect(gaps).toMatch(/hide OpenSky's copy/i);
+    expect(always).toMatch(/beside the receiver's/);
+    expect(always).toMatch(/areas are polled in either mode/i);
   });
 
   it("warns when an area costs more than one credit and flags a refused one", () => {

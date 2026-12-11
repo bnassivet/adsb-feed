@@ -1,8 +1,11 @@
 "use client";
 import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
 import { RADAR_BAND_WIDTH_NM } from "@/lib/detection-radar";
-import { getStorageStats, getAircraftSummaryArrow, getFlightSummaryArrow, getTrajectoryBatchArrow, getAllTrajectoriesArrow, getTimeDistribution, getDetectionRange, getHourlyHeatmap, getRawMessageCount, getMessageTypeDistribution, getOpenSkyStateCount } from "@/lib/commands";
-import { arrowToTracks, arrowToFlightSummaries, arrowToAircraftSummaries } from "@/lib/arrow-utils";
+import { getStorageStats, getAircraftSummaryArrow, getFlightSummaryArrow, getTrajectoryBatchArrow, getAllTrajectoriesArrow, getTimeDistribution, getDetectionRange, getHourlyHeatmap, getRawMessageCount, getMessageTypeDistribution, getOpenSkyStateCount, queryOpenSkyHistoryArrow } from "@/lib/commands";
+import { arrowToTracks, arrowToFlightSummaries, arrowToAircraftSummaries, arrowToOpenSkyStateRows } from "@/lib/arrow-utils";
+import { openSkyRowsToHistoryTracks } from "@/lib/opensky-history-tracks";
+import { countFlightSources, type DbFlightRow, type FlightSource } from "@/lib/db-flight-sources";
+import { useLocalStorage } from "@/hooks/useLocalStorage";
 import type { AircraftSummary, AircraftTrack, DetectionRangeSector, FlightSummary, HourlyHeatmapCell, MessageTypeBucket, StorageStats, TimeDistributionBucket, TimeDistributionMetric, TimeGranularity, TimeRangePreset, RejectedPosition } from "@/lib/types";
 import { useDisplayTz, type DisplayTzMode } from "@/hooks/useDisplayTz";
 import { formatBytes, fromZonedInput, toZonedInput } from "@/lib/format";
@@ -15,7 +18,13 @@ import { RateStatsView } from "./RateStatsPanel";
 import { useDbRateStats } from "@/hooks/useDbRateStats";
 import { browseReducer, initialBrowseState } from "@/lib/browse-reducer";
 import { DataGrid, type GridGroup } from "./data-grid/DataGrid";
-import { buildFlightColumns } from "./db-history/flightColumns";
+import { buildFlightColumns, SOURCE_CLASS, SOURCE_LABEL } from "./db-history/flightColumns";
+
+/** Order of the per-source counts beside the flight total. */
+const COUNT_ORDER: FlightSource[] = ["receiver", "mixed", "opensky"];
+
+/** localStorage key of the "Include OpenSky flights" toggle. */
+export const INCLUDE_OPENSKY_FLIGHTS_KEY = "adsb-dbhist-include-opensky";
 
 interface Props {
   onLoadTracks: (tracks: AircraftTrack[]) => void;
@@ -85,7 +94,7 @@ export function DBHistoryContent({
   const [refreshing, setRefreshing] = useState(false);
 
   const [browse, dispatch] = useReducer(browseReducer, initialBrowseState);
-  const { browsing, loading, batchLoading, summaries, flightSummaries, timeBuckets, detectionSectors, heatmapCells, rawMessageCount, openSkyStateCount, messageTypeBuckets, selectedFlights } = browse;
+  const { browsing, loading, batchLoading, summaries, flightSummaries, flightRows, openSkyByFlight, timeBuckets, detectionSectors, heatmapCells, rawMessageCount, openSkyStateCount, messageTypeBuckets, selectedFlights } = browse;
 
   // Flight list: a DataGrid with one group. `dispatch` is stable, so the columns change
   // only with the display time zone.
@@ -93,13 +102,16 @@ export function DBHistoryContent({
     () => buildFlightColumns({ formatTime, onToggleSelected: flightId => dispatch({ type: "TOGGLE_FLIGHT", flightId }) }),
     [formatTime, dispatch],
   );
-  const flightGroups = useMemo<GridGroup<FlightSummary>[]>(
-    () => [{ id: "flights", label: "Flights", rows: flightSummaries }],
-    [flightSummaries],
+  const flightGroups = useMemo<GridGroup<DbFlightRow>[]>(
+    () => [{ id: "flights", label: "Flights", rows: flightRows }],
+    [flightRows],
   );
   // Flights the grid's search and filters leave, for "Select shown".
   const [shownFlightIds, setShownFlightIds] = useState<readonly string[]>([]);
-  const flightById = useMemo(() => new Map(flightSummaries.map(f => [f.flight_id, f])), [flightSummaries]);
+  const sourceCounts = useMemo(() => countFlightSources(flightRows), [flightRows]);
+  const flightById = useMemo(() => new Map(flightRows.map(f => [f.flight_id, f])), [flightRows]);
+  // Off by default: OpenSky flights cost a query over every stored state in the range.
+  const [includeOpenSky, setIncludeOpenSky] = useLocalStorage<boolean>(INCLUDE_OPENSKY_FLIGHTS_KEY, false);
 
   // Controlled time range state
   const now = Date.now();
@@ -123,7 +135,7 @@ export function DBHistoryContent({
     });
   }, []);
 
-  const doBrowse = useCallback(async (start: number, end: number, gran: TimeGranularity = granularity, met: TimeDistributionMetric = timeMetric) => {
+  const doBrowse = useCallback(async (start: number, end: number, gran: TimeGranularity = granularity, met: TimeDistributionMetric = timeMetric, withOpenSky: boolean = includeOpenSky) => {
     dispatch({ type: "START_BROWSE" });
     onBrowse?.(start, end);
 
@@ -169,7 +181,16 @@ export function DBHistoryContent({
         .catch(() => 0),
     ];
 
-    const [summaryResults, flightResults, timeResults, rangeResults, heatmapResults, rawCountResult, typeResults, openSkyCount] = await Promise.all(promises);
+    // OpenSky flights, only when asked for. Optional: a server without OpenSky
+    // recording fails or answers nothing, and the receiver's flights still list.
+    const openSkyFlights: Promise<AircraftTrack[]> = withOpenSky
+      ? queryOpenSkyHistoryArrow(start, end)
+          .then((bytes) => (bytes instanceof ArrayBuffer ? openSkyRowsToHistoryTracks(arrowToOpenSkyStateRows(bytes)) : []))
+          .catch(() => [])
+      : Promise.resolve([]);
+
+    const [[summaryResults, flightResults, timeResults, rangeResults, heatmapResults, rawCountResult, typeResults, openSkyCount], openSkyTracks] =
+      await Promise.all([Promise.all(promises), openSkyFlights]);
 
     const sums = typeof summaryResults === "string" ? [] : (summaryResults as AircraftSummary[]);
     const flights = typeof flightResults === "string" ? [] : (flightResults as FlightSummary[]);
@@ -182,6 +203,7 @@ export function DBHistoryContent({
       type: "BROWSE_RESULTS",
       summaries: sums,
       flightSummaries: flights,
+      openSkyFlights: openSkyTracks,
       timeBuckets: buckets,
       detectionSectors: sectors,
       heatmapCells: heatmap,
@@ -190,7 +212,7 @@ export function DBHistoryContent({
       messageTypeBuckets: typeResults,
     });
     onSummariesLoaded?.(sums);
-  }, [granularity, timeMetric, onBrowse, onSummariesLoaded, receiverSourceId, receiverLat, receiverLon, dispatch]);
+  }, [granularity, timeMetric, onBrowse, onSummariesLoaded, receiverSourceId, receiverLat, receiverLon, dispatch, includeOpenSky]);
 
   function handlePresetClick(p: TimeRangePreset) {
     setPreset(p);
@@ -252,12 +274,22 @@ export function DBHistoryContent({
     setRefreshing(false);
   }
 
-  async function handleLoadTrajectory(flight: FlightSummary) {
-    const bytes = await getTrajectoryBatchArrow([
-      [{ hex_ident: flight.hex_ident, start_ms: flight.first_seen_ms, end_ms: flight.last_seen_ms }, flight.flight_id],
-    ]);
-    if (!(bytes instanceof ArrayBuffer) || bytes.byteLength === 0) return;
-    const tracks = arrowToTracks(bytes, [flight]);
+  /** The OpenSky tracks that go with these rows: built at browse time, no query. */
+  function openSkyTracksOf(rows: DbFlightRow[]): AircraftTrack[] {
+    const seen = new Set<AircraftTrack>();
+    for (const f of rows) for (const t of openSkyByFlight.get(f.flight_id) ?? []) seen.add(t);
+    return [...seen];
+  }
+
+  async function handleLoadTrajectory(flight: DbFlightRow) {
+    const tracks: AircraftTrack[] = [];
+    if (flight.source !== "opensky") {
+      const bytes = await getTrajectoryBatchArrow([
+        [{ hex_ident: flight.hex_ident, start_ms: flight.first_seen_ms, end_ms: flight.last_seen_ms }, flight.flight_id],
+      ]);
+      if (bytes instanceof ArrayBuffer && bytes.byteLength > 0) tracks.push(...arrowToTracks(bytes, [flight]));
+    }
+    tracks.push(...openSkyTracksOf([flight]));
     if (tracks.length > 0) onLoadTracks(tracks);
   }
 
@@ -268,8 +300,7 @@ export function DBHistoryContent({
   /** Chunk size for batched IPC — large enough to minimize round-trips, small enough to avoid one giant transfer. */
   const BATCH_CHUNK_SIZE = 1000;
 
-  async function fetchSelectedTracks(): Promise<AircraftTrack[]> {
-    const selected = flightSummaries.filter(f => selectedFlights.has(f.flight_id));
+  async function fetchSelectedTracks(selected: FlightSummary[]): Promise<AircraftTrack[]> {
     if (selected.length === 0) return [];
 
     // Single IPC call with Arrow binary — 1 Mutex acquisition, ~4x less data
@@ -290,10 +321,16 @@ export function DBHistoryContent({
    * and returns them in a single batch to avoid O(n²) marker cascades.
    */
   async function fetchSelectedTracksChunked(): Promise<AircraftTrack[]> {
-    const selected = flightSummaries.filter(f => selectedFlights.has(f.flight_id));
+    const rows = flightRows.filter(f => selectedFlights.has(f.flight_id));
+    const receiverTracks = await fetchReceiverTracksChunked(rows.filter(f => f.source !== "opensky"));
+    return [...receiverTracks, ...openSkyTracksOf(rows)];
+  }
+
+  /** The receiver's positions for these flights (Receiver and Mixed rows). */
+  async function fetchReceiverTracksChunked(selected: FlightSummary[]): Promise<AircraftTrack[]> {
     if (selected.length === 0) return [];
 
-    // Fast path: "select all" — single query joining positions with flights, filtered by time range
+    // Fast path: every receiver flight — single query joining positions with flights, filtered by time range
     if (selected.length === flightSummaries.length) {
       const bytes = await getAllTrajectoriesArrow(startMs, endMs);
       if (!(bytes instanceof ArrayBuffer) || bytes.byteLength === 0) return [];
@@ -302,7 +339,7 @@ export function DBHistoryContent({
 
     // Small selections: single IPC call (no chunking overhead)
     if (selected.length <= BATCH_CHUNK_SIZE) {
-      return fetchSelectedTracks();
+      return fetchSelectedTracks(selected);
     }
 
     const allTracks: AircraftTrack[] = [];
@@ -473,6 +510,23 @@ export function DBHistoryContent({
             </button>
           ))}
         </div>
+        <label
+          className="mt-1 flex items-center gap-1 text-[10px] text-slate-400 cursor-pointer select-none"
+          title="Also list flights built from stored OpenSky states, and mark receiver flights OpenSky also reported as Mixed. Reads every OpenSky state in the range."
+        >
+          <input
+            type="checkbox"
+            checked={includeOpenSky}
+            onChange={(e) => {
+              const on = e.target.checked;
+              setIncludeOpenSky(on);
+              if (browsing) doBrowse(startMs, endMs, granularity, timeMetric, on);
+            }}
+            data-testid="dbhist-include-opensky"
+            className="accent-amber-500"
+          />
+          Include OpenSky flights
+        </label>
       </div>
 
       {/* Custom datetime inputs — only visible when preset is "custom" */}
@@ -518,15 +572,26 @@ export function DBHistoryContent({
       {/* Results area */}
       {browsing && (
         <div className="flex flex-col gap-1 px-3 pb-2">
-          {flightSummaries.length === 0 && !loading && (
+          {flightRows.length === 0 && !loading && (
             <p className="text-xs text-slate-500 italic">No aircraft found.</p>
           )}
 
-          {flightSummaries.length > 0 && (
+          {flightRows.length > 0 && (
             <details className="group" data-testid="dbhist-track-list">
               <summary className="flex items-center gap-1.5 cursor-pointer select-none text-xs font-semibold text-slate-400 list-none [&::-webkit-details-marker]:hidden">
                 <span className="text-[10px] transition-transform duration-150 group-open:rotate-90">▶</span>
-                <span className="flex-1">Flights ({flightSummaries.length})</span>
+                <span className="flex-1 flex flex-wrap items-baseline gap-x-1.5" data-testid="dbhist-flights-loaded">
+                  <span>Flights ({flightRows.length})</span>
+                  {COUNT_ORDER.filter((s) => sourceCounts[s] > 0).map((s) => (
+                    <span
+                      key={s}
+                      data-testid={`dbhist-flights-loaded-${s}`}
+                      className={`text-[10px] font-normal ${SOURCE_CLASS[s]}`}
+                    >
+                      {sourceCounts[s]} {SOURCE_LABEL[s]}
+                    </span>
+                  ))}
+                </span>
                 {dbHistoryCount > 0 && (
                   <button
                     onClick={(e) => { e.preventDefault(); onClearTracks(); }}
@@ -544,13 +609,13 @@ export function DBHistoryContent({
                 <label className="flex items-center gap-1 text-[10px] text-slate-500 cursor-pointer select-none" data-testid="dbhist-select-all">
                   <input
                     type="checkbox"
-                    checked={selectedFlights.size === flightSummaries.length && flightSummaries.length > 0}
+                    checked={selectedFlights.size === flightRows.length && flightRows.length > 0}
                     onChange={toggleSelectAll}
                     className="accent-cyan-500"
                   />
-                  {selectedFlights.size === flightSummaries.length ? "Deselect all" : "Select all"}
+                  {selectedFlights.size === flightRows.length ? "Deselect all" : "Select all"}
                 </label>
-                {shownFlightIds.length < flightSummaries.length && shownFlightIds.length > 0 && (
+                {shownFlightIds.length < flightRows.length && shownFlightIds.length > 0 && (
                   <button
                     onClick={() => dispatch({ type: "SELECT_ONLY", flightIds: shownFlightIds })}
                     data-testid="dbhist-select-shown"
@@ -588,7 +653,7 @@ export function DBHistoryContent({
               </div>
 
               <div className="mt-1 h-64" data-testid="dbhist-flight-grid">
-                <DataGrid<FlightSummary>
+                <DataGrid<DbFlightRow>
                   columns={flightColumns}
                   groups={flightGroups}
                   getRowKey={flightKey}

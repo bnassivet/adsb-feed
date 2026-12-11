@@ -2,9 +2,9 @@
  * Columns of the DB History flight list (a DataGrid over FlightSummary rows).
  * Design: docs/DESIGN.md → Track Table (DataGrid).
  */
-import type { GridColumn } from "@/components/data-grid/DataGrid";
+import type { FilterOption, GridColumn } from "@/components/data-grid/DataGrid";
+import type { DbFlightRow, FlightSource } from "@/lib/db-flight-sources";
 import { formatDuration } from "@/lib/format";
-import type { FlightSummary } from "@/lib/types";
 
 interface Options {
   /** Formats epoch ms in the display time zone. */
@@ -12,9 +12,23 @@ interface Options {
   onToggleSelected: (flightId: string) => void;
 }
 
+export const SOURCE_LABEL: Record<FlightSource, string> = { receiver: "Receiver", opensky: "OpenSky", mixed: "Mixed" };
+
+const SOURCE_OPTIONS: FilterOption[] = [
+  { value: "receiver", label: SOURCE_LABEL.receiver, title: "Recorded by this station's receiver only" },
+  { value: "opensky", label: SOURCE_LABEL.opensky, title: "Known only from stored OpenSky states" },
+  { value: "mixed", label: SOURCE_LABEL.mixed, title: "Recorded by the receiver, and OpenSky states overlap it" },
+];
+
+export const SOURCE_CLASS: Record<FlightSource, string> = {
+  receiver: "text-slate-300",
+  opensky: "text-amber-300",
+  mixed: "text-sky-300",
+};
+
 const fmtAlt = (v: number | null) => (v === null ? "—" : v.toLocaleString());
 
-export function buildFlightColumns({ formatTime, onToggleSelected }: Options): GridColumn<FlightSummary>[] {
+export function buildFlightColumns({ formatTime, onToggleSelected }: Options): GridColumn<DbFlightRow>[] {
   return [
     {
       id: "select",
@@ -57,6 +71,20 @@ export function buildFlightColumns({ formatTime, onToggleSelected }: Options): G
       cellClassName: "text-slate-400",
     },
     {
+      id: "source",
+      header: "Source",
+      title: "Receiver, OpenSky, or Mixed: a receiver flight OpenSky also reported",
+      value: f => f.source,
+      cell: f => (
+        <span data-testid="dbhist-source" className={SOURCE_CLASS[f.source]}>
+          {SOURCE_LABEL[f.source]}
+        </span>
+      ),
+      size: 64,
+      filter: "select",
+      filterOptions: SOURCE_OPTIONS,
+    },
+    {
       id: "first",
       header: "First seen",
       value: f => f.first_seen_ms,
@@ -84,7 +112,7 @@ export function buildFlightColumns({ formatTime, onToggleSelected }: Options): G
     {
       id: "points",
       header: "Pts",
-      title: "Positions recorded",
+      title: "Positions recorded by the receiver; OpenSky states for an OpenSky flight",
       value: f => f.position_count,
       cell: f => f.position_count.toLocaleString(),
       size: 50,

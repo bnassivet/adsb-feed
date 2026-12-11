@@ -48,7 +48,19 @@ pub type SharedStorage = Arc<RwLock<Option<StorageHandle>>>;
 pub trait BatchSink: Send {
     /// Called once per flush with the merged positions for that window.
     fn on_positions(&self, batch: &[AircraftPosition]);
+
+    /// Called once per flush with the raw lines of the watched aircraft (see
+    /// [`IngestPipeline::with_raw_watch`]), `timestamp_ms` resolved, in
+    /// arrival order. Never called with an empty slice. Independent of the
+    /// raw-recording switch: watching is for display, not for the archive.
+    fn on_raw(&self, _batch: &[RawSbsRecord]) {}
 }
+
+/// The hex ident whose raw lines a pipeline hands to [`BatchSink::on_raw`].
+///
+/// A std lock, not tokio's: it is read once per flush and written on a UI
+/// selection change, never held across an await.
+pub type RawWatch = Arc<std::sync::RwLock<Option<String>>>;
 
 /// A [`BatchSink`] that discards batches. Used by the headless daemon, whose
 /// only consumer of the data is DuckDB.
@@ -213,6 +225,8 @@ pub struct IngestPipeline {
     config: IngestConfig,
     record_positions: Arc<AtomicBool>,
     record_raw: Arc<AtomicBool>,
+    /// The aircraft whose raw lines go to [`BatchSink::on_raw`]; none when `None`.
+    raw_watch: RawWatch,
     /// Every line delivered to the pipeline, parsed or not (the hits/s rate).
     lines_received: Arc<AtomicU64>,
     /// MSG lines merged into aircraft state (the msgs/s rate): see
@@ -239,6 +253,7 @@ impl IngestPipeline {
             config,
             record_positions: Arc::new(AtomicBool::new(true)),
             record_raw: Arc::new(AtomicBool::new(true)),
+            raw_watch: Arc::new(std::sync::RwLock::new(None)),
             lines_received: Arc::new(AtomicU64::new(0)),
             messages_parsed: Arc::new(AtomicU64::new(0)),
             positions_parsed: Arc::new(AtomicU64::new(0)),
@@ -276,6 +291,16 @@ impl IngestPipeline {
     /// Replaces the raw-recording toggle with a caller-owned handle.
     pub fn with_record_raw(mut self, flag: Arc<AtomicBool>) -> Self {
         self.record_raw = flag;
+        self
+    }
+
+    /// Replaces the raw-line watch with a caller-owned handle.
+    ///
+    /// The desktop sets it to the hex of the aircraft whose messages the
+    /// details panel lists, so a selection change takes effect on the next
+    /// flush without restarting the feed.
+    pub fn with_raw_watch(mut self, watch: RawWatch) -> Self {
+        self.raw_watch = watch;
         self
     }
 
@@ -488,6 +513,9 @@ impl IngestPipeline {
             }
         }
 
+        // Before the recording switch below can clear the buffer.
+        self.tap_watched_raw(raw_buffer, sink);
+
         let had_raw = !raw_buffer.is_empty();
         let raw = if self.record_raw.load(Ordering::Relaxed) {
             std::mem::take(raw_buffer)
@@ -508,6 +536,29 @@ impl IngestPipeline {
         // Idle ticks are not flushes: counting them would bury the real ones.
         if batch_size > 0 || had_raw {
             self.stats.record_flush(batch_size, queue_wait, sink_time);
+        }
+    }
+}
+
+impl IngestPipeline {
+    /// Hands the watched aircraft's lines of this flush to the sink.
+    fn tap_watched_raw(&self, raw_buffer: &[RawSbsRecord], sink: &impl BatchSink) {
+        let watched = match self.raw_watch.read() {
+            Ok(guard) => guard.clone(),
+            Err(_) => return,
+        };
+        let Some(hex) = watched else { return };
+        let tz = &self.config.dump1090_tz;
+        let batch: Vec<RawSbsRecord> = raw_buffer
+            .iter()
+            .filter(|r| r.hex_ident.eq_ignore_ascii_case(&hex))
+            .map(|r| RawSbsRecord {
+                timestamp_ms: crate::storage::parse_timestamp_to_ms(&r.timestamp, tz),
+                ..r.clone()
+            })
+            .collect();
+        if !batch.is_empty() {
+            sink.on_raw(&batch);
         }
     }
 }
@@ -835,17 +886,30 @@ mod tests {
     #[derive(Clone, Default)]
     struct RecordingSink {
         batches: Arc<std::sync::Mutex<Vec<Vec<AircraftPosition>>>>,
+        raw: Arc<std::sync::Mutex<Vec<Vec<RawSbsRecord>>>>,
     }
 
     impl RecordingSink {
         fn batches(&self) -> Vec<Vec<AircraftPosition>> {
             self.batches.lock().unwrap().clone()
         }
+
+        fn raw(&self) -> Vec<RawSbsRecord> {
+            self.raw.lock().unwrap().iter().flatten().cloned().collect()
+        }
+
+        fn raw_calls(&self) -> usize {
+            self.raw.lock().unwrap().len()
+        }
     }
 
     impl BatchSink for RecordingSink {
         fn on_positions(&self, batch: &[AircraftPosition]) {
             self.batches.lock().unwrap().push(batch.to_vec());
+        }
+
+        fn on_raw(&self, batch: &[RawSbsRecord]) {
+            self.raw.lock().unwrap().push(batch.to_vec());
         }
     }
 
@@ -919,6 +983,75 @@ mod tests {
         let flat: Vec<_> = sink_for_assert.batches().into_iter().flatten().collect();
         // test_pipeline's zone is UTC.
         assert_eq!(flat[0].position_time_ms, Some(1_705_314_600_123));
+    }
+
+    // --- Raw tap: the watched aircraft's lines, live, for the details panel ---
+
+    const OTHER_MSG3: &str = "MSG,3,1,1,DDEEFF,1,2024/01/15,10:30:00.000,2024/01/15,10:30:00.000,,12000,,,45.0,-73.0,,,,,,0";
+    async fn run_watched(watch: Option<&str>, record_raw: bool, lines: &[&str]) -> RecordingSink {
+        let (tx, rx) = broadcast::channel(64);
+        let sink = RecordingSink::default();
+        let sink_for_assert = sink.clone();
+        let watched = Arc::new(std::sync::RwLock::new(watch.map(str::to_string)));
+        let pipeline = test_pipeline(no_storage())
+            .with_record_raw(Arc::new(AtomicBool::new(record_raw)))
+            .with_raw_watch(watched);
+        for line in lines {
+            tx.send(line.as_bytes().to_vec()).unwrap();
+        }
+        drop(tx);
+        pipeline.run(rx, sink).await;
+        sink_for_assert
+    }
+
+    #[tokio::test]
+    async fn raw_tap_delivers_only_the_watched_aircraft() {
+        let sink = run_watched(
+            Some("A1B2C3"),
+            true,
+            &[SAMPLE_MSG3, OTHER_MSG3, SAMPLE_MSG1],
+        )
+        .await;
+        let raw = sink.raw();
+        assert_eq!(raw.len(), 2, "got {raw:?}");
+        assert!(raw.iter().all(|r| r.hex_ident == "A1B2C3"));
+        assert_eq!(raw[0].raw_message, SAMPLE_MSG3, "in arrival order");
+        assert_eq!(raw[1].raw_message, SAMPLE_MSG1);
+    }
+
+    #[tokio::test]
+    async fn raw_tap_is_silent_when_nothing_is_watched() {
+        let sink = run_watched(None, true, &[SAMPLE_MSG3, OTHER_MSG3]).await;
+        assert_eq!(sink.raw_calls(), 0);
+    }
+
+    #[tokio::test]
+    async fn raw_tap_is_silent_when_the_watched_aircraft_sent_nothing() {
+        let sink = run_watched(Some("123456"), true, &[SAMPLE_MSG3]).await;
+        assert_eq!(sink.raw_calls(), 0, "no empty batches");
+    }
+
+    #[tokio::test]
+    async fn raw_tap_works_with_raw_recording_off() {
+        // The live table must not depend on REC raw: the tap reads the buffer
+        // before the recording switch clears it.
+        let sink = run_watched(Some("A1B2C3"), false, &[SAMPLE_MSG3]).await;
+        assert_eq!(sink.raw().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn raw_tap_resolves_the_generated_time_to_epoch_ms() {
+        let sink = run_watched(Some("A1B2C3"), true, &[SAMPLE_MSG3]).await;
+        // test_pipeline's zone is UTC: 2024-01-15 10:30:00.000.
+        assert_eq!(sink.raw()[0].timestamp_ms, 1_705_314_600_000);
+    }
+
+    #[tokio::test]
+    async fn raw_tap_includes_messages_that_do_not_update_aircraft_state() {
+        let sink = run_watched(Some("A1B2C3"), true, &[SAMPLE_MSG8]).await;
+        let raw = sink.raw();
+        assert_eq!(raw.len(), 1);
+        assert_eq!(raw[0].transmission_type, Some(8));
     }
 
     #[tokio::test]
