@@ -254,6 +254,37 @@ http_bind = "127.0.0.1"
 # The 24 h credit ledger survives restarts here. Stack-scoped.
 state_path = ".run/opensky-state.json"
 
+[ais]
+# Maritime AIS from a SECOND RTL-SDR dongle: a decoder (AIS-catcher) turns the
+# 162 MHz signal into NMEA !AIVDM lines, ais-connector forwards them raw onto
+# the same broker, and the recorder and desktop show the ships (Live AIS /
+# Analysis AIS tabs). `make up-ais` starts it. See docs/AIS.md.
+#
+# Off by default: it needs a second dongle and a decoder, or the simulator.
+enabled = false
+# How lines arrive from the decoder: "udp" (AIS-catcher -u 127.0.0.1 10110,
+# one sentence per datagram) or "tcp" (connect to a decoder's NMEA server).
+input = "udp"
+udp_bind = "0.0.0.0"
+udp_port = 10110
+tcp_host = "127.0.0.1"
+tcp_port = 10110
+# /metrics of the connector (ais_feed_* counters); 0 disables it.
+metrics_port = 8792
+# Store ais_positions / ais_vessels in the data server's database (and an
+# embedded desktop's). false = live display only.
+record = true
+# No radio yet? ais-sim plays a few Class A and Class B ships, placed around
+# [receiver] by bearing and distance, to the connector's udp_port.
+sim = false
+sim_scenario = "rust/ais-sim/scenarios/demo.toml"
+# >1 plays the scenario faster (a 10 s report interval every 10/x s).
+sim_time_scale = 1
+# Leave unset to derive it from mqtt.topic: adsb/<stage>/sbs/raw becomes
+# adsb/<stage>/ais/raw (/<id> appended with per_receiver_topic). The connector,
+# recorder and desktop apply the same rule.
+# topic = "adsb/dev/ais/raw"
+
 [metrics]
 # Prometheus scrape endpoints. The recorder, the weather service and the two
 # agents serve /metrics on ports they already have (storage.http_port 8787,

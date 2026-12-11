@@ -393,6 +393,29 @@ last 24 h (amber from 70 %, red from 90 %); the DB History panel's OpenSky
 Credits section charts them per hour, with OpenSky's own remaining count. Close the desktop and the service stops
 polling within a minute: the watch list is a lease the desktop renews.
 
+## 9b. AIS ships (second dongle, or simulated)
+
+A second RTL-SDR on 162 MHz receives maritime AIS. `ais-connector` forwards the
+decoder's NMEA lines to the broker, the recorder stores them in `ais_positions`
+/ `ais_vessels`, and the desktop shows them in two tabs, **Live AIS** and
+**Analysis AIS**. Without a radio, `ais-sim` plays five ships around
+`[receiver]`:
+
+```toml
+[ais]
+enabled = true
+sim = true          # false with a real decoder: AIS-catcher -d:AIS01 -u 127.0.0.1 10110
+```
+
+```bash
+make build && make up      # starts AIS after the recorder
+make ais-status            # the connector's counters
+make up-ais / down-ais     # AIS on its own
+```
+
+Live ships need the MQTT live source, like weather. Dongle serials, the
+decoder, topics and storage: [docs/AIS.md](docs/AIS.md).
+
 ## 10. Load testing (2000 simulated aircraft)
 
 A separate stack whose mock receiver is `rust/adsb-load-sim`: 2000 seeded
@@ -442,6 +465,8 @@ The desktop opens with a perf overlay (Ctrl+Alt+P) that records to
 | 40003 / 11883 / 18787 / 13200 | The load stack's generator, broker, data server, desktop (`make load-config`: every port +10000) |
 | 8789 | Weather service control API (`[weather].http_port`) |
 | 8791 | OpenSky service control API (`[opensky].http_port`) |
+| 8792 | AIS connector `/metrics` (`[ais].metrics_port`) |
+| 10110/udp | AIS sentences from the decoder or `ais-sim` (`[ais].udp_port`) |
 | 9090 | Prometheus (`make monitoring`) |
 | 8000 / 8300 | adsb-agent / adsb-simulation-agent |
 

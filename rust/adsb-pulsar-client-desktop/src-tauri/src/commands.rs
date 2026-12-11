@@ -69,6 +69,7 @@ pub async fn start_feed(app: tauri::AppHandle, state: State<'_, AppState>) -> Re
         Arc::clone(&state.weather_service),
         Arc::clone(&state.receiver_weather),
         state.opensky.clone(),
+        Arc::clone(&state.ais),
         // Cloned out of the mutex rather than held across the call: the mode is
         // a small value and start_feed does real work.
         state
@@ -873,6 +874,50 @@ pub async fn query_opensky_tracks_history(
         .ok_or_else(|| "Storage not available".to_string())?;
     storage
         .query_opensky_tracks_range(start_ms, end_ms, limit.unwrap_or(5_000))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Every ship in the live picture, for a Live AIS tab that mounts between
+/// two `adsb:ais` batches.
+#[tauri::command]
+pub fn get_ais_vessels(state: State<'_, AppState>) -> Result<Vec<crate::ais::VesselView>, String> {
+    Ok(state.ais.read().map_err(|e| e.to_string())?.all())
+}
+
+/// Recorded ship positions in a time range (epoch ms), grouped by MMSI and
+/// oldest first, optionally of one vessel. The Analysis AIS tab's tracks.
+#[tauri::command]
+pub async fn query_ais_tracks_history(
+    start_ms: i64,
+    end_ms: i64,
+    mmsi: Option<i64>,
+    limit: Option<u32>,
+    state: State<'_, AppState>,
+) -> Result<Vec<adsb_data_engine::AisPositionRow>, String> {
+    let guard = state.storage.read().await;
+    let storage = guard
+        .as_ref()
+        .ok_or_else(|| "Storage not available".to_string())?;
+    storage
+        .query_ais_tracks(start_ms, end_ms, mmsi, limit.unwrap_or(200_000))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Vessels seen in a time range (epoch ms), with their static data.
+#[tauri::command]
+pub async fn query_ais_vessels_history(
+    start_ms: i64,
+    end_ms: i64,
+    state: State<'_, AppState>,
+) -> Result<Vec<adsb_data_engine::AisVesselRow>, String> {
+    let guard = state.storage.read().await;
+    let storage = guard
+        .as_ref()
+        .ok_or_else(|| "Storage not available".to_string())?;
+    storage
+        .query_ais_vessels(start_ms, end_ms)
         .await
         .map_err(|e| e.to_string())
 }

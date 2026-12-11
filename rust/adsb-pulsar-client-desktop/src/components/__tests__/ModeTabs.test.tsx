@@ -110,5 +110,59 @@ describe("ModeTabs", () => {
     await user.click(screen.getByTestId("mode-tab-live"));
     expect(onModeChange).toHaveBeenCalledWith("live");
   });
-});
 
+  describe("AIS tabs", () => {
+    const ais = (over: Partial<NonNullable<Parameters<typeof ModeTabs>[0]["aisTabs"]>> = {}) => ({
+      active: null,
+      onSelect: vi.fn(),
+      liveCount: 5,
+      analysisCount: 2,
+      ...over,
+    });
+
+    it("are absent unless asked for", () => {
+      renderTabs();
+      expect(screen.queryByTestId("mode-tab-ais-live")).toBeNull();
+      expect(screen.queryByTestId("mode-tab-ais-analysis")).toBeNull();
+    });
+
+    it("show Live AIS and Analysis AIS with their counts, between the aircraft tabs and SQL", () => {
+      renderTabs({ aisTabs: ais(), sqlTab: { active: false, onSelect: vi.fn() } });
+      expect(screen.getByTestId("mode-tab-ais-live")).toHaveTextContent("Live AIS (5)");
+      expect(screen.getByTestId("mode-tab-ais-analysis")).toHaveTextContent("Analysis AIS (2)");
+      const ids = screen.getAllByRole("button").map((b) => b.dataset.testid);
+      expect(ids).toEqual(["mode-tab-live", "mode-tab-analysis", "mode-tab-ais-live", "mode-tab-ais-analysis", "mode-tab-sql"]);
+    });
+
+    it("report which AIS tab was clicked, the aircraft mode untouched", async () => {
+      const user = userEvent.setup();
+      const tabs = ais();
+      const { onModeChange } = renderTabs({ aisTabs: tabs });
+      await user.click(screen.getByTestId("mode-tab-ais-analysis"));
+      await user.click(screen.getByTestId("mode-tab-ais-live"));
+      expect(tabs.onSelect.mock.calls).toEqual([["analysis"], ["live"]]);
+      expect(onModeChange).not.toHaveBeenCalled();
+    });
+
+    it("while an AIS tab is shown, only it is highlighted and Clear all is hidden", () => {
+      renderTabs({ activeMode: "analysis", analysisCount: 3, aisTabs: ais({ active: "live" }) });
+      expect(screen.getByTestId("mode-tab-ais-live").className).toContain("text-teal-300");
+      expect(screen.getByTestId("mode-tab-ais-analysis").className).toContain("text-slate-500");
+      expect(screen.getByTestId("mode-tab-analysis").className).toContain("text-slate-500");
+      expect(screen.queryByTestId("mode-tabs-clear-analysis")).toBeNull();
+    });
+
+    it("SQL wins if both claim the bottom area", () => {
+      renderTabs({ aisTabs: ais({ active: "analysis" }), sqlTab: { active: true, onSelect: vi.fn() } });
+      expect(screen.getByTestId("mode-tab-sql").className).toContain("text-emerald-300");
+      expect(screen.getByTestId("mode-tab-ais-analysis").className).toContain("text-slate-500");
+    });
+
+    it("show the Analysis AIS controls only on that tab", () => {
+      const { rerender, ...props } = renderTabs({ aisTabs: ais({ active: "live", analysisControls: <button>ais clear</button> }) });
+      expect(screen.queryByRole("button", { name: "ais clear" })).toBeNull();
+      rerender(<ModeTabs {...props} aisTabs={ais({ active: "analysis", analysisControls: <button>ais clear</button> })} />);
+      expect(screen.getByRole("button", { name: "ais clear" })).toBeInTheDocument();
+    });
+  });
+});

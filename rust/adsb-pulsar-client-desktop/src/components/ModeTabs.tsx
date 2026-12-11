@@ -17,6 +17,23 @@ interface Props {
    * docked here. It changes what the bottom area shows, not the map's mode.
    */
   sqlTab?: { active: boolean; onSelect: () => void; controls?: ReactNode };
+  /**
+   * Live AIS and Analysis AIS: ships in place of the aircraft table. Like the
+   * SQL tab, they change what the bottom area shows, never the aircraft mode.
+   */
+  aisTabs?: AisTabs;
+}
+
+export type AisTab = "live" | "analysis";
+
+export interface AisTabs {
+  /** The AIS tab shown, or null when the bottom area shows something else. */
+  active: AisTab | null;
+  onSelect: (tab: AisTab) => void;
+  liveCount: number;
+  analysisCount: number;
+  /** Shown at the right while Analysis AIS is the tab (e.g. its Clear all). */
+  analysisControls?: ReactNode;
 }
 
 function countLabel(shown: number, total: number | undefined): string {
@@ -36,9 +53,16 @@ export function ModeTabs({
   analysisTotal,
   onClearAnalysis,
   sqlTab,
+  aisTabs,
 }: Props) {
   const sqlShown = sqlTab?.active ?? false;
-  const shownMode = sqlShown ? null : activeMode;
+  // SQL wins if both claim the bottom area; the page keeps them exclusive anyway.
+  const aisShown = sqlShown ? null : (aisTabs?.active ?? null);
+  const shownMode = sqlShown || aisShown ? null : activeMode;
+  const aisClass = (tab: AisTab) =>
+    `px-3 py-1.5 text-xs font-medium transition-colors border-b-2 ${
+      aisShown === tab ? "text-teal-300 border-teal-400" : "text-slate-500 border-transparent hover:text-slate-300"
+    }`;
   return (
     <div className="flex items-center gap-0.5 px-2 bg-slate-900 border-b border-slate-800" data-testid="mode-tabs">
       <button
@@ -65,6 +89,26 @@ export function ModeTabs({
       >
         Analysis ({countLabel(analysisCount, analysisTotal)})
       </button>
+      {aisTabs && (
+        <>
+          <button
+            onClick={() => aisTabs.onSelect("live")}
+            data-testid="mode-tab-ais-live"
+            title="Ships heard over AIS now"
+            className={aisClass("live")}
+          >
+            Live AIS ({aisTabs.liveCount})
+          </button>
+          <button
+            onClick={() => aisTabs.onSelect("analysis")}
+            data-testid="mode-tab-ais-analysis"
+            title="Recorded ship tracks loaded from the database"
+            className={aisClass("analysis")}
+          >
+            Analysis AIS ({aisTabs.analysisCount})
+          </button>
+        </>
+      )}
       {sqlTab && (
         <button
           onClick={sqlTab.onSelect}
@@ -76,6 +120,9 @@ export function ModeTabs({
         >
           SQL
         </button>
+      )}
+      {aisShown === "analysis" && aisTabs?.analysisControls && (
+        <div className="ml-auto flex items-center gap-1">{aisTabs.analysisControls}</div>
       )}
       {sqlShown && sqlTab?.controls && <div className="ml-auto flex items-center gap-1">{sqlTab.controls}</div>}
       {shownMode === "analysis" && analysisCount > 0 && (

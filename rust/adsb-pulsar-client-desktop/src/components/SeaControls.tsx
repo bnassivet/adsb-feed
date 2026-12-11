@@ -18,6 +18,16 @@ export interface SeaControlsProps {
   onToggleSeamarkHoverInfo: () => void;
   /** State of the descriptions for the view. */
   seamarkDetails: SeamarkDetails;
+  /** Live AIS ships on the map, whatever the bottom tab. Absent: no switch. */
+  ships?: {
+    show: boolean;
+    onToggle: () => void;
+    count: number;
+    /** Ship names under the ships. Absent: no switch. */
+    labels?: { show: boolean; onToggle: () => void };
+    /** Mast and sails on sailing ships, in the 3D view. Absent: no switch. */
+    sails?: { show: boolean; onToggle: () => void };
+  };
 }
 
 export interface SeamarkDetails {
@@ -68,6 +78,24 @@ export function SeaControls(p: SeaControlsProps) {
   const depthOn = p.depthColours || p.depthContours;
   return (
     <div className="flex flex-col gap-1">
+      {p.ships && (
+        <>
+          <Switch checked={p.ships.show} onChange={p.ships.onToggle} label="Ships (AIS)" />
+          <span className="ml-5 text-[10px] text-slate-600">
+            {p.ships.count} ships heard. Always drawn while the Live AIS tab is open.
+          </span>
+          {p.ships.labels && (
+            <div className="ml-5">
+              <Switch checked={p.ships.labels.show} onChange={p.ships.labels.onToggle} label="Ship names" />
+            </div>
+          )}
+          {p.ships.sails && (
+            <div className="ml-5">
+              <Switch checked={p.ships.sails.show} onChange={p.ships.sails.onToggle} label="Sails (3D)" />
+            </div>
+          )}
+        </>
+      )}
       <Switch checked={p.seamarks} onChange={p.onToggleSeamarks} label="Seamarks (OpenSeaMap)" />
       {p.seamarks && (
         <div className="ml-5 flex flex-col gap-1 text-[11px] text-slate-500">

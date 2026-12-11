@@ -80,5 +80,49 @@ describe("SeaControls", () => {
       expect(screen.queryByText(/zoom in|loading|described/i)).toBeNull();
     });
   });
-});
 
+  it("has a Ships (AIS) switch only when the page offers one, with the ship count", async () => {
+    const { unmount } = render(<SeaControls {...props()} />);
+    expect(screen.queryByRole("checkbox", { name: /ships \(ais\)/i })).toBeNull();
+    unmount();
+    const onToggleShips = vi.fn();
+    render(<SeaControls {...props({ ships: { show: false, onToggle: onToggleShips, count: 4 } })} />);
+    await userEvent.click(screen.getByRole("checkbox", { name: /ships \(ais\)/i }));
+    expect(onToggleShips).toHaveBeenCalledOnce();
+    expect(screen.getByText(/4 ships heard/)).toBeInTheDocument();
+  });
+
+  it("has a Ship names switch beside Ships (AIS) when the page offers labels", async () => {
+    const onToggleLabels = vi.fn();
+    const { unmount } = render(
+      <SeaControls {...props({ ships: { show: true, onToggle: vi.fn(), count: 2 } })} />,
+    );
+    expect(screen.queryByRole("checkbox", { name: /ship names/i })).toBeNull();
+    unmount();
+    render(
+      <SeaControls
+        {...props({ ships: { show: true, onToggle: vi.fn(), count: 2, labels: { show: false, onToggle: onToggleLabels } } })}
+      />,
+    );
+    const sw = screen.getByRole("checkbox", { name: /ship names/i });
+    expect(sw).not.toBeChecked();
+    await userEvent.click(sw);
+    expect(onToggleLabels).toHaveBeenCalledOnce();
+  });
+
+  it("has a Sails (3D) switch beside Ships (AIS) when the page offers it", async () => {
+    const onToggleSails = vi.fn();
+    const { unmount } = render(<SeaControls {...props({ ships: { show: true, onToggle: vi.fn(), count: 2 } })} />);
+    expect(screen.queryByRole("checkbox", { name: /sails/i })).toBeNull();
+    unmount();
+    render(
+      <SeaControls
+        {...props({ ships: { show: true, onToggle: vi.fn(), count: 2, sails: { show: true, onToggle: onToggleSails } } })}
+      />,
+    );
+    const sw = screen.getByRole("checkbox", { name: /sails \(3d\)/i });
+    expect(sw).toBeChecked();
+    await userEvent.click(sw);
+    expect(onToggleSails).toHaveBeenCalledOnce();
+  });
+});

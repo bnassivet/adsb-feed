@@ -182,6 +182,9 @@ stack_ports() {
   # Same for the OpenSky service.
   opensky_enabled && [ "$(cfg opensky http_port 8791)" != "0" ] && \
     echo "$(cfg opensky http_port 8791)"
+  # And the AIS connector's /metrics.
+  ais_enabled && [ "$(cfg ais metrics_port 8792)" != "0" ] && \
+    echo "$(cfg ais metrics_port 8792)"
 }
 
 render() { python3 "$REPO/scripts/render-config.py" "$STACK" "$RUN"; }
@@ -428,6 +431,34 @@ start_opensky() {
   )
 }
 
+# AIS from a second dongle is opt-in: it needs the radio and a decoder, or
+# [ais] sim = true. See [ais] in the template and docs/AIS.md.
+ais_enabled() { [ "$(cfg ais enabled false)" = "true" ]; }
+
+# The connector, then (sim = true) the simulator playing to its UDP port,
+# centred on this stack's receiver. Connector first: UDP has no backlog, so a
+# simulator started first loses its opening statics.
+start_ais() {
+  if [ ! -x "$BIN/ais-connector" ]; then
+    echo "  ais-connector is not built ($BIN/ais-connector). Run: make build" >&2
+    return 1
+  fi
+  start ais "$BIN/ais-connector" --config "$RUN/ais.toml"
+  [ "$(cfg ais sim false)" = "true" ] || return 0
+  if [ ! -x "$BIN/ais-sim" ]; then
+    echo "  ais-sim is not built ($BIN/ais-sim). Run: make build" >&2
+    return 1
+  fi
+  local scenario; scenario="$(cfg ais sim_scenario rust/ais-sim/scenarios/demo.toml)"
+  case "$scenario" in /*) ;; *) scenario="$REPO/$scenario" ;; esac
+  start ais-sim "$BIN/ais-sim" \
+    --scenario "$scenario" \
+    --lat "$(cfg receiver latitude 46.717915)" \
+    --lon "$(cfg receiver longitude -2.33716964)" \
+    --udp "127.0.0.1:$(cfg ais udp_port 10110)" \
+    --time-scale "$(cfg ais sim_time_scale 1)"
+}
+
 # Whether this stack gives the OpenSky service any credentials, from the stack
 # file or the caller's environment. Anonymous works, at a tenth of the budget.
 opensky_has_credentials() {
@@ -468,6 +499,10 @@ desktop_live_env() {
   echo "ADSB_OPENSKY_API_URL=http://$(cfg mqtt host localhost):$(cfg opensky http_port 8791)"
   # An embedded desktop records OpenSky too; only "off" is worth exporting.
   [ "$(cfg opensky record true)" != "false" ] || echo "ADSB_OPENSKY_RECORD=false"
+  # Ships: the topic only when explicit, and recording only when turned off.
+  local at; at="$(cfg ais topic "")"
+  [ -z "$at" ] || echo "ADSB_MQTT_AIS_TOPIC=$at"
+  [ "$(cfg ais record true)" != "false" ] || echo "ADSB_AIS_RECORD=false"
 }
 
 # The stand-in receiver for [dump1090] mock = true. It must listen where THIS
@@ -635,7 +670,7 @@ put("receiver", "id", '"%s-load"' % (rid[: -len("-dev")] if rid.endswith("-dev")
 put("mqtt", "topic", '"adsb/load/sbs/raw"')
 put("dump1090", "mock", "true")
 put("dump1090", "mock_kind", '"load"')
-for section in ("weather", "opensky", "pulsar", "agents"):
+for section in ("weather", "opensky", "ais", "pulsar", "agents"):
     put(section, "enabled", "false")
 open(path, "w", encoding="utf-8").write(text)
 PY
@@ -708,6 +743,8 @@ doctor)
   bins="adsb-pulsar-client adsb-data-server"
   weather_enabled && bins="$bins adsb-weather-server"
   opensky_enabled && bins="$bins adsb-opensky-server"
+  ais_enabled && bins="$bins ais-connector"
+  ais_enabled && [ "$(cfg ais sim false)" = "true" ] && bins="$bins ais-sim"
   for b in $bins; do
     if [ -x "$BIN/$b" ]; then echo "  ok      $b"
     else echo "  MISSING $b -- run: make build"; rc=1; fi
@@ -748,7 +785,7 @@ doctor)
   # That storm produced 567k reconnects and a 144 MB log before it was noticed,
   # so it is worth naming rather than leaving to be discovered.
   echo "Duplicates:"
-  for proc in adsb-pulsar-client adsb-data-server adsb-weather-server adsb-opensky-server; do
+  for proc in adsb-pulsar-client adsb-data-server adsb-weather-server adsb-opensky-server ais-connector; do
     # macOS pgrep has no -c; count lines instead.
     n=$(pgrep -f "target/release/$proc " 2>/dev/null | wc -l | tr -d " ")
     if [ "$n" -gt 1 ]; then
@@ -913,6 +950,13 @@ up)
     start_opensky
   fi
 
+  if ais_enabled; then
+    echo "AIS:"
+    # After the recorder: lines are QoS 0 and not retained, so ships heard
+    # before it subscribed are not recorded.
+    start_ais || echo "  AIS skipped -- the rest of the stack is up"
+  fi
+
   if [ "${2-}" = "--agents" ] || [ "$(cfg agents enabled false)" = "true" ]; then
     start_agents
   fi
@@ -1042,6 +1086,50 @@ stop-opensky)
   stop opensky
   ;;
 
+ais)
+  # AIS on its own: the connector, and the simulator when [ais] sim = true.
+  require_config
+  if ! ais_enabled; then
+    echo "error: [ais] enabled = false in ${STACK#"$REPO"/}." >&2
+    echo "  Off by default: it needs a second RTL-SDR and a decoder (docs/AIS.md)," >&2
+    echo "  or sim = true. Set enabled = true there, then run this again." >&2
+    exit 1
+  fi
+  if [ ! -x "$BIN/ais-connector" ]; then
+    echo "error: $BIN/ais-connector is not built -- run: make build" >&2
+    exit 1
+  fi
+  render
+  echo "AIS:"
+  if owns_broker && ! port_busy "$(cfg mqtt port 1883)"; then
+    echo "  note: no broker on :$(cfg mqtt port 1883) yet -- it will retry until one is up (make up)"
+  fi
+  start_ais || exit 1
+  echo "  watch it with: make logs N=ais"
+  ;;
+
+stop-ais)
+  echo "AIS:"
+  # Producer first.
+  stop ais-sim
+  stop ais
+  ;;
+
+ais-status)
+  require_config
+  port="$(cfg ais metrics_port 8792)"
+  if [ "$port" = "0" ]; then
+    echo "error: the connector serves no metrics ([ais] metrics_port = 0)." >&2
+    exit 1
+  fi
+  url="http://127.0.0.1:$port/metrics"
+  if ! body="$("$CURL" -s -m 3 "$url")" || [ -z "$body" ]; then
+    echo "error: no metrics on $url -- is the connector running? (make up-ais)" >&2
+    exit 1
+  fi
+  grep '^ais_feed_' <<<"$body"
+  ;;
+
 opensky-status|opensky-credits|opensky-enable|opensky-disable)
   require_config
   port="$(cfg opensky http_port 8791)"
@@ -1117,7 +1205,7 @@ down)
   # Reverse of start order: producers first, so the recorder sees the tail.
   # weather is stopped whether or not it is enabled now: it may have been
   # started before [weather].enabled was turned off.
-  for n in desktop agent sim-agent weather opensky feed mock data-server; do stop "$n"; done
+  for n in desktop agent sim-agent weather opensky ais-sim ais feed mock data-server; do stop "$n"; done
   echo "Broker:"
   if owns_broker; then
     compose down 2>&1 | sed 's/^/  /'
@@ -1161,7 +1249,7 @@ reap)
 status)
   require_config
   http="$(cfg storage http_port 8787)"
-  for n in data-server feed mock weather opensky desktop agent sim-agent; do
+  for n in data-server feed mock weather opensky ais ais-sim desktop agent sim-agent; do
     if running "$n"; then
       printf "  %-12s running (pid %s)\n" "$n" "$(cat "$(pidfile "$n")")"
     else
@@ -1227,6 +1315,9 @@ usage: stack.sh <command>
   opensky-credits  OpenSky credits spent per hour, last 24 h
   opensky-enable   resume polling OpenSky (in memory only)
   opensky-disable  pause polling OpenSky
+  ais          start just AIS: the connector, and ais-sim when [ais] sim = true
+  stop-ais     stop the connector and the simulator
+  ais-status   the connector's counters (its /metrics)
   down      stop everything this script started
   reap      kill whatever still holds the stack's ports (orphans)
   status    what is running

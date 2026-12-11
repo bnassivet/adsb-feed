@@ -58,6 +58,10 @@ help:
 	@echo "  make opensky-status   what the OpenSky service is doing and spending"
 	@echo "  make opensky-credits  OpenSky credits spent per hour, last 24 h"
 	@echo "  make opensky-enable / opensky-disable  resume / pause polling"
+	@echo "  make up-ais       start just AIS ([ais] enabled = true): ais-connector, + ais-sim if sim = true"
+	@echo "  make down-ais     stop the connector and the simulator"
+	@echo "  make restart-ais  pick up an edited [ais]"
+	@echo "  make ais-status   the connector's counters"
 	@echo "  make reap         kill orphans still holding the stack's ports"
 	@echo "  make status       what is running"
 	@echo "  make logs         tail all logs (make logs N=feed for one)"
@@ -153,6 +157,14 @@ weather-disable: ; @$(SH) weather-disable
 up-opensky:      ; @$(SH) opensky
 down-opensky:    ; @$(SH) stop-opensky
 restart-opensky: ; @$(SH) stop-opensky && $(SH) opensky
+
+# AIS from a second RTL-SDR, on its own. `make up` starts it when [ais].enabled
+# is true. docs/AIS.md.
+.PHONY: up-ais down-ais restart-ais ais-status
+up-ais:      ; @$(SH) ais
+down-ais:    ; @$(SH) stop-ais
+restart-ais: ; @$(SH) stop-ais && $(SH) ais
+ais-status:  ; @$(SH) ais-status
 
 .PHONY: opensky-status opensky-credits opensky-enable opensky-disable
 opensky-status:  ; @$(SH) opensky-status
@@ -251,6 +263,7 @@ test-scripts:
 	@bash scripts/tests/test_stack_paths.sh
 	@bash scripts/tests/test_stack_weather.sh
 	@bash scripts/tests/test_stack_opensky.sh
+	@bash scripts/tests/test_stack_ais.sh
 	@bash scripts/tests/test_stack_agents.sh
 	@bash scripts/tests/test_stack_inspector.sh
 	@bash scripts/tests/test_stack_metrics.sh

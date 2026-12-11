@@ -189,6 +189,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "ais-connector"
+version = "0.1.0"
+dependencies = [
+ "adsb-pulsar-client",
+ "async-trait",
+ "bytes",
+ "clap",
+ "serde",
+ "thiserror 2.0.18",
+ "tokio",
+ "toml 0.8.2",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "ais-sim"
+version = "0.1.0"
+dependencies = [
+ "adsb-data-engine",
+ "clap",
+ "serde",
+ "tokio",
+ "toml 0.8.2",
+]
+
+[[package]]
 name = "alloc-no-stdlib"
 version = "2.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"

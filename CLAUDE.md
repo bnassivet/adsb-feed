@@ -30,6 +30,7 @@ make paths  STACK=prod     # which files does this resolve to?
 | `make up-agents` | ...and the AI agents |
 | `make restart-agents` | just the two AI agents, without touching the stack (also starts them if down); `down-agents` stops them |
 | `make client` | desktop + agents ONLY — for a machine whose data lives elsewhere |
+| `make up-ais` | AIS alone (`[ais] enabled = true`): `ais-connector`, plus `ais-sim` with `sim = true`; `down-ais`, `restart-ais`, `ais-status`. docs/AIS.md |
 | `make up-opensky` | the OpenSky gap filler alone (`[opensky] enabled = true`); `down-opensky`, `restart-opensky`, `opensky-status`, `opensky-credits` |
 | `make up-load` | a separate load stack (`make load-config` once): 2000 simulated aircraft from `rust/adsb-load-sim` through the real path, desktop with perf overlay; `load-status`, `load-report`, `restart-load`, `down-load`. docs/LOAD_TEST.md |
 | `make receivers` | receivers in the database and where each one is (`receiver-history R=id`, `receiver ARGS=...` to edit) |
@@ -108,6 +109,18 @@ topics through `adsb_data_server::opensky`. They read them with
 `with_aux_stream`, not `with_aux_topic`, whose latest-wins drops records. A
 stored, settled past flight is served without spending credits. DESIGN.md →
 OpenSky Gap Filling → Storage.
+
+**AIS** (`[ais]`, off by default) is a fourth producer on the bus:
+`ais-connector` forwards a second dongle's NMEA lines, raw and not retained, to
+`adsb/<stage>/ais/raw` (`/<id>` per receiver). Topic rule `Config::ais_topic` /
+`ais_topic()` in `render-config.py` -- change both or neither. Its MQTT client
+id is `<id>-ais` and its availability topic `ais/connector/<id>/availability`,
+never the feed's: same id = eviction loop, same topic = an AIS crash marks the
+receiver offline. The recorder and the desktop decode with
+`adsb_data_engine::ais_parser` into `ais_positions` / `ais_vessels`, read with
+`with_aux_stream` + `with_keyed_aux_stream` (every line), not `with_keyed_aux`
+(latest wins). The desktop's Live AIS / Analysis AIS tabs are an `aisTabs`
+prop like the SQL tab -- never widen `ActiveMode`. DESIGN.md → AIS Ships.
 
 Design detail:
 `rust/adsb-pulsar-client-desktop/docs/DESIGN.md` §27 (Message Sources & the MQTT

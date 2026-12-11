@@ -72,6 +72,34 @@ impl MqttForwarder {
         }
     }
 
+    /// Publishes to `topic` instead of the config's SBS-1 topic. For another
+    /// service on the same receiver (`ais-connector`) reusing this forwarder.
+    pub fn with_topic(mut self, topic: impl Into<String>) -> Self {
+        self.topic = topic.into();
+        self
+    }
+
+    /// Connects under another client id. Two processes sharing one id evict
+    /// each other in a loop, so a second service on a receiver must set one.
+    pub fn with_client_id(mut self, client_id: impl Into<String>) -> Self {
+        self.client_id = client_id.into();
+        self
+    }
+
+    /// Says `online`/`offline` on `topic` instead of the receiver's
+    /// availability topic, so this process going down does not mark the
+    /// receiver's ADS-B feed offline.
+    pub fn with_availability_topic(mut self, topic: impl Into<String>) -> Self {
+        self.availability_topic = topic.into();
+        self
+    }
+
+    /// Does not publish the receiver's location: that is the feed's job.
+    pub fn without_announcement(mut self) -> Self {
+        self.announcement = None;
+        self
+    }
+
     /// The topic this forwarder publishes to.
     pub fn topic(&self) -> &str {
         &self.topic
@@ -271,6 +299,35 @@ mod tests {
             forwarders: vec![ForwarderKind::Mqtt],
             ..Config::default()
         }
+    }
+
+    #[test]
+    fn test_builders_retarget_a_second_service_on_the_receiver() {
+        let config = Config {
+            receiver_latitude: Some(46.0),
+            receiver_longitude: Some(-3.0),
+            ..mqtt_config()
+        };
+        let plain = MqttForwarder::new(&config);
+        assert!(plain.announcement().is_some());
+
+        let f = MqttForwarder::new(&config)
+            .with_topic("adsb/dev/ais/raw/rx")
+            .with_client_id("rx-ais")
+            .with_availability_topic("adsb/dev/ais/connector/rx/availability")
+            .without_announcement();
+        assert_eq!(f.topic(), "adsb/dev/ais/raw/rx");
+        assert_eq!(f.client_id(), "rx-ais");
+        assert_eq!(
+            f.availability_topic(),
+            "adsb/dev/ais/connector/rx/availability"
+        );
+        assert!(f.announcement().is_none());
+        assert_eq!(f.mqtt_options().client_id(), "rx-ais");
+        assert_eq!(
+            f.mqtt_options().last_will().map(|w| w.topic.clone()),
+            Some("adsb/dev/ais/connector/rx/availability".to_string())
+        );
     }
 
     #[test]

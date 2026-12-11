@@ -113,6 +113,12 @@ struct KeyedAux {
     tx: watch::Sender<KeyedPayloads>,
 }
 
+/// A keyed prefix whose every payload is delivered, with its key, in order.
+struct KeyedStream {
+    prefix: String,
+    tx: broadcast::Sender<(String, Vec<u8>)>,
+}
+
 /// An auxiliary topic and the channel its latest payload is kept in, plus,
 /// when asked for, a queue of every payload.
 struct AuxTopic {
@@ -142,6 +148,9 @@ pub struct MqttSource {
     /// Prefixes whose `<prefix>/<key>` topics are kept per key (every
     /// receiver's weather grid).
     keyed: Vec<KeyedAux>,
+    /// Prefixes whose `<prefix>/<key>` publishes are each delivered (AIS
+    /// lines per receiver).
+    keyed_streams: Vec<KeyedStream>,
     status_tx: watch::Sender<SourceStatus>,
     status_rx: watch::Receiver<SourceStatus>,
     shutdown_tx: watch::Sender<bool>,
@@ -177,6 +186,7 @@ impl MqttSource {
             announce_tx: None,
             aux: Vec::new(),
             keyed: Vec::new(),
+            keyed_streams: Vec::new(),
             status_tx,
             status_rx,
             shutdown_tx,
@@ -286,6 +296,43 @@ impl MqttSource {
         true
     }
 
+    /// Also subscribes to `<prefix>/+`, delivering **every** payload with its
+    /// key (`<prefix>/<key>` -> `key`), in order.
+    ///
+    /// For per-receiver streams of records that must each be kept: AIS lines
+    /// on `<ais>/<receiver>`. `with_keyed_aux` keeps only the latest per key
+    /// and `with_aux_stream` matches one exact topic, so neither fits. The
+    /// prefix itself is not matched: pair it with `with_aux_stream(prefix)`.
+    /// Asking twice for one prefix shares its channel.
+    pub fn with_keyed_aux_stream(
+        &mut self,
+        prefix: impl Into<String>,
+        capacity: usize,
+    ) -> broadcast::Receiver<(String, Vec<u8>)> {
+        let prefix = prefix.into();
+        if let Some(existing) = self.keyed_streams.iter().find(|k| k.prefix == prefix) {
+            return existing.tx.subscribe();
+        }
+        let (tx, rx) = broadcast::channel(capacity);
+        self.keyed_streams.push(KeyedStream { prefix, tx });
+        rx
+    }
+
+    /// Hands one publish to its keyed stream, if it has one. Returns whether
+    /// it did.
+    fn deliver_keyed_stream(&self, topic: &str, payload: &[u8]) -> bool {
+        let Some((index, key)) =
+            route_keyed(topic, self.keyed_streams.iter().map(|k| k.prefix.as_str()))
+        else {
+            return false;
+        };
+        // No reader yet, or none left: a live feed, nothing to keep.
+        let _ = self.keyed_streams[index]
+            .tx
+            .send((key.to_string(), payload.to_vec()));
+        true
+    }
+
     /// Lines with the receiver each came from (see [`SourcedLine`]).
     /// Idempotent: a second call shares the channel.
     pub fn subscribe_sourced(&mut self, capacity: usize) -> broadcast::Receiver<SourcedLine> {
@@ -344,6 +391,12 @@ impl MqttSource {
             topics.push(format!("{}/+", self.announce_prefix));
         }
         topics.extend(self.keyed.iter().map(|k| format!("{}/+", k.prefix)));
+        for k in &self.keyed_streams {
+            let filter = format!("{}/+", k.prefix);
+            if !topics.contains(&filter) {
+                topics.push(filter);
+            }
+        }
         topics
     }
 
@@ -447,6 +500,7 @@ impl MessageSource for MqttSource {
                                 }
                                 Route::Ignore => {
                                     self.deliver_keyed(&publish.topic, &publish.payload);
+                                    self.deliver_keyed_stream(&publish.topic, &publish.payload);
                                 }
                             }
                         }
@@ -838,6 +892,43 @@ mod tests {
         );
         assert!(source.deliver_keyed("adsb/dev/weather/grid/pi-b", b""));
         assert_eq!(again.borrow().len(), 1);
+    }
+
+    #[test]
+    fn test_keyed_stream_delivers_every_payload_with_its_key() {
+        const AIS: &str = "adsb/dev/ais/raw";
+        let mut source = MqttSource::new(&mqtt_config());
+        let mut rx = source.with_keyed_aux_stream(AIS, 8);
+        let _again = source.with_keyed_aux_stream(AIS, 8);
+        assert_eq!(source.keyed_streams.len(), 1, "one channel per prefix");
+        assert_eq!(
+            source
+                .topics()
+                .iter()
+                .filter(|t| *t == "adsb/dev/ais/raw/+")
+                .count(),
+            1
+        );
+
+        assert!(source.deliver_keyed_stream("adsb/dev/ais/raw/pi-a", b"L1"));
+        assert!(source.deliver_keyed_stream("adsb/dev/ais/raw/pi-a", b"L2"));
+        assert!(source.deliver_keyed_stream("adsb/dev/ais/raw/pi-b", b"L3"));
+        assert!(
+            !source.deliver_keyed_stream(AIS, b"base"),
+            "prefix itself is not keyed"
+        );
+        assert!(!source.deliver_keyed_stream("adsb/dev/ais/raw/pi-a/x", b"deep"));
+
+        let got: Vec<(String, Vec<u8>)> = (0..3).map(|_| rx.try_recv().unwrap()).collect();
+        assert_eq!(
+            got,
+            vec![
+                ("pi-a".to_string(), b"L1".to_vec()),
+                ("pi-a".to_string(), b"L2".to_vec()),
+                ("pi-b".to_string(), b"L3".to_vec()),
+            ]
+        );
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]

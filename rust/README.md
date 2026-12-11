@@ -19,6 +19,8 @@ adsb-feed/rust/
 ├── adsb-weather-server/         # Cargo: winds aloft + pressure from Open-Meteo, published over MQTT
 ├── adsb-opensky-server/         # Cargo: OpenSky gap filler for followed aircraft and areas, over MQTT
 ├── adsb-load-sim/               # Cargo: dump1090 stand-in serving thousands of simulated aircraft
+├── ais-connector/               # Cargo: AIS decoder (AIS-catcher) → MQTT, raw NMEA lines
+├── ais-sim/                     # Cargo: a few simulated Class A / Class B AIS ships, NMEA over UDP/TCP
 ├── adsb-pulsar-client-desktop/  # Cargo: Tauri v2 desktop app (Rust backend + Next.js frontend)
 │   └── src-tauri/               #   (workspace member)
 ├── adsb-agent/                  # Python: optional AI agent (AG-UI chat + voice), not a Cargo member
@@ -46,6 +48,8 @@ server, `8789` = weather control API. Each stack's own ports come from its
 | [**adsb-weather-server**](adsb-weather-server/) | Cargo | Optional. Fetches gridded winds aloft and MSL pressure from Open-Meteo around each active receiver and publishes them, retained, over MQTT. | |
 | [**adsb-opensky-server**](adsb-opensky-server/) | Cargo | Optional. Polls OpenSky, within its daily credit budget, for aircraft the receiver has lost and areas a desktop asks for, and publishes the results over MQTT. | |
 | [**adsb-load-sim**](adsb-load-sim/) | Cargo | Load generator: a dump1090 stand-in that serves thousands of simulated aircraft through the real path. See [docs/LOAD_TEST.md](../docs/LOAD_TEST.md). | |
+| [**ais-connector**](ais-connector/) | Cargo | Optional. Forwards maritime AIS sentences from a decoder on a second RTL-SDR (UDP or TCP) to MQTT, checksum-checked and raw. No Pulsar, Pi-friendly. See [docs/AIS.md](../docs/AIS.md). | [README](ais-connector/README.md) |
+| [**ais-sim**](ais-sim/) | Cargo | AIS stand-in: a few Class A and Class B ships from a TOML scenario, at the ITU-R reporting rates. | [README](ais-sim/README.md) |
 | [**adsb-pulsar-client-desktop**](adsb-pulsar-client-desktop/) | Cargo | Tauri v2 desktop application: interactive map, historical analysis, SQL workbook, storage management, and GeoJSON export/import. | [README](adsb-pulsar-client-desktop/README.md) |
 | [**adsb-agent**](adsb-agent/) | uv (Python) | Optional local AI agent (LangGraph + FastAPI): AG-UI chat and voice over the desktop app's live and historical data. It runs as a separate process, and the app works without it. | [README](adsb-agent/README.md) |
 | [**adsb-simulation-agent**](adsb-simulation-agent/) | uv (Python) | Optional A2A agent (LangGraph) that turns a natural-language route request into kinematically plausible timed waypoints. `adsb-agent` calls it. The LLM only classifies; Python computes the geometry. | [README](adsb-simulation-agent/README.md) |
@@ -97,6 +101,9 @@ adsb-pulsar-client-desktop (Tauri app)
 
 adsb-data-server (recorder)
 └── adsb-data-engine
+
+ais-connector
+└── adsb-pulsar-client     (default-features = false, mqtt + metrics: no Pulsar, no protoc)
 ```
 
 - The desktop app uses **adsb-pulsar-client** as a library, with `default-features = false` to exclude the `clap` CLI dependency.
@@ -283,6 +290,8 @@ Check `cargo test`'s exit code, not only its summary. A DuckDB thread still aliv
 | adsb-weather-server | Grid geometry, Open-Meteo budget, receiver following, control API, MQTT topics |
 | adsb-opensky-server | Watch leases, credit ledger, polling, track recording |
 | adsb-load-sim | Simulated traffic, SBS-1 output |
+| ais-connector | NMEA checks, UDP/TCP input, reconnects, MQTT topics and identity, metrics |
+| ais-sim | AIS encoders (round-tripped through the engine's decoder), scenarios, reporting rates, UDP/TCP output |
 | adsb-pulsar-client-desktop (Rust) | AppState, commands' pure logic, serialization |
 | adsb-pulsar-client-desktop (TS) | Utilities, hooks, components, playback state machines, SQL workbook (Vitest + testing-library) |
 | adsb-agent (Python) | Graph, tools, A2A simulation client, AG-UI streaming, voice |

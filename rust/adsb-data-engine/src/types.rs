@@ -141,6 +141,132 @@ pub struct OpenSkyTrackRecord {
     pub path_json: String,
 }
 
+/// One AIS position report as stored in `ais_positions`: a ship heard by a
+/// receiver's AIS antenna. Kept apart from the aircraft `positions`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AisPositionRow {
+    /// When the recorder received it, epoch ms. AIS reports carry only the
+    /// UTC second, so reception time is the timestamp.
+    pub timestamp_ms: i64,
+    /// The receiver whose topic it came on; `None` on the shared topic of a
+    /// recorder with no id of its own.
+    pub receiver_id: Option<String>,
+    pub mmsi: i64,
+    /// `A` or `B`.
+    pub vessel_class: String,
+    pub msg_type: i32,
+    pub latitude: f64,
+    pub longitude: f64,
+    pub sog_kn: Option<f64>,
+    pub cog_deg: Option<f64>,
+    pub heading_deg: Option<i32>,
+    /// Class A only: 0 under way, 1 at anchor, 5 moored...
+    pub nav_status: Option<i32>,
+    pub rot_deg_min: Option<f64>,
+}
+
+impl AisPositionRow {
+    /// A storable row, or `None` when the report has no position.
+    pub fn from_report(
+        p: &crate::ais_parser::AisPosition,
+        timestamp_ms: i64,
+        receiver_id: Option<&str>,
+    ) -> Option<Self> {
+        Some(Self {
+            timestamp_ms,
+            receiver_id: receiver_id.map(str::to_string),
+            mmsi: i64::from(p.mmsi),
+            vessel_class: p.class.as_str().to_string(),
+            msg_type: i32::from(p.msg_type),
+            latitude: p.latitude?,
+            longitude: p.longitude?,
+            sog_kn: p.sog_kn,
+            cog_deg: p.cog_deg,
+            heading_deg: p.heading_deg.map(i32::from),
+            nav_status: p.nav_status.map(i32::from),
+            rot_deg_min: p.rot_deg_min,
+        })
+    }
+}
+
+/// What is known about one vessel, `ais_vessels`, keyed by MMSI. Static
+/// fields come from types 5, 19 and 24 and are merged: a type 24 part A
+/// (name) must not erase what part B (call sign) said.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AisVesselRow {
+    pub mmsi: i64,
+    pub vessel_class: Option<String>,
+    pub name: Option<String>,
+    pub callsign: Option<String>,
+    pub imo: Option<i64>,
+    pub ship_type: Option<i32>,
+    pub length_m: Option<i32>,
+    pub beam_m: Option<i32>,
+    pub draught_m: Option<f64>,
+    pub destination: Option<String>,
+    /// `MM-DD HH:MM` UTC, as sent.
+    pub eta: Option<String>,
+    pub first_seen_ms: i64,
+    pub last_seen_ms: i64,
+}
+
+impl AisVesselRow {
+    pub fn from_static(s: &crate::ais_parser::AisStatic, timestamp_ms: i64) -> Self {
+        Self {
+            mmsi: i64::from(s.mmsi),
+            vessel_class: s.class.map(|c| c.as_str().to_string()),
+            name: s.name.clone(),
+            callsign: s.callsign.clone(),
+            imo: s.imo.map(i64::from),
+            ship_type: s.ship_type.map(i32::from),
+            length_m: s.length_m().map(i32::from),
+            beam_m: s.beam_m().map(i32::from),
+            draught_m: s.draught_m,
+            destination: s.destination.clone(),
+            eta: s.eta.clone(),
+            first_seen_ms: timestamp_ms,
+            last_seen_ms: timestamp_ms,
+        }
+    }
+
+    /// A sighting: class and times only.
+    pub fn from_position(p: &crate::ais_parser::AisPosition, timestamp_ms: i64) -> Self {
+        Self {
+            mmsi: i64::from(p.mmsi),
+            vessel_class: Some(p.class.as_str().to_string()),
+            first_seen_ms: timestamp_ms,
+            last_seen_ms: timestamp_ms,
+            ..Self::default()
+        }
+    }
+
+    /// Folds a newer row for the same vessel into this one: its known
+    /// fields win, its unknown ones keep ours, times widen.
+    pub fn merge(&mut self, newer: &AisVesselRow) {
+        macro_rules! keep {
+            ($($f:ident),*) => {$(
+                if newer.$f.is_some() {
+                    self.$f = newer.$f.clone();
+                }
+            )*};
+        }
+        keep!(
+            vessel_class,
+            name,
+            callsign,
+            imo,
+            ship_type,
+            length_m,
+            beam_m,
+            draught_m,
+            destination,
+            eta
+        );
+        self.first_seen_ms = self.first_seen_ms.min(newer.first_seen_ms);
+        self.last_seen_ms = self.last_seen_ms.max(newer.last_seen_ms);
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WeatherSnapshotRecord {
     pub source_id: String,

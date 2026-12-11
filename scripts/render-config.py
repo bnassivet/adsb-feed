@@ -152,6 +152,7 @@ def render_server(cfg: dict, out: Path = OUT) -> str:
     # only when explicit: unset, the recorder derives it by the rule the
     # service and the desktop share (Config::opensky_topic / opensky_topic()).
     o = cfg.get("opensky", {})
+    a = cfg.get("ais", {})
 
     pairs = [
         ("source_id", rx["id"]),
@@ -173,9 +174,15 @@ def render_server(cfg: dict, out: Path = OUT) -> str:
         ("share", s.get("share", False)),
         ("share_uri", s.get("share_uri", "quack:0.0.0.0:9494")),
         ("record_opensky", o.get("record", True)),
+        # AIS lines from ais-connector, on the topic derived by ais_topic()
+        # unless [ais] topic is set. Recorded even when [ais] is disabled
+        # here: the connector may run on another machine of the site.
+        ("record_ais", a.get("record", True)),
     ]
     if o.get("topic"):
         pairs.append(("mqtt_opensky_topic", o["topic"]))
+    if a.get("topic"):
+        pairs.append(("mqtt_ais_topic", a["topic"]))
     token = s.get("share_token")
     if s.get("share") and token:
         pairs.append(("share_token", token))
@@ -290,6 +297,52 @@ def render_opensky(cfg: dict, out: Path = OUT) -> str:
          str(run_scoped(o.get("state_path", ".run/opensky-state.json"), out))),
     ]
     return HEADER + "\n" + emit(pairs)
+
+
+def ais_topic(mqtt_topic: str) -> str:
+    """The AIS lines topic that goes with a feed topic.
+
+    `adsb/<stage>/sbs/raw` becomes `adsb/<stage>/ais/raw`; any other topic gets
+    an `/ais` sibling. The connector, the recorder and the desktop derive it by
+    the SAME rule (`Config::ais_topic` in adsb-pulsar-client). Change both or
+    neither.
+    """
+    suffix = "/sbs/raw"
+    if mqtt_topic.endswith(suffix):
+        return mqtt_topic[: -len(suffix)] + "/ais/raw"
+    return mqtt_topic + "/ais"
+
+
+def render_ais(cfg: dict, out: Path = OUT) -> str:
+    """ais-connector's config: a second radio's AIS lines onto the same broker.
+
+    It gets the feed's base topic and derives its own (only an explicit
+    [ais] topic is rendered), and the feed's id and per-receiver setting, so
+    its lines are attributed to the same receiver. Only keys the connector
+    knows: its Config refuses unknown ones.
+    """
+    rx, m = cfg["receiver"], cfg["mqtt"]
+    a = cfg.get("ais", {})
+    pairs = [
+        ("source_id", rx["id"]),
+        ("input", a.get("input", "udp")),
+        ("udp_bind", a.get("udp_bind", "0.0.0.0")),
+        ("udp_port", a.get("udp_port", 10110)),
+        ("tcp_host", a.get("tcp_host", "127.0.0.1")),
+        ("tcp_port", a.get("tcp_port", 10110)),
+    ]
+    body = emit(pairs) + '\nforwarders = ["mqtt"]\n\n' + emit([
+        ("mqtt_broker", m["host"]),
+        ("mqtt_port", m["port"]),
+        ("mqtt_topic", m["topic"]),
+        ("mqtt_ais_topic", a.get("topic")),
+        ("mqtt_per_receiver_topic", bool(m.get("per_receiver_topic", False))),
+        ("mqtt_qos", m.get("qos", 0)),
+        # 0 = off: a stack file from before [ais] gains no listener.
+        ("metrics_port", a.get("metrics_port", 0)),
+        ("metrics_bind", a.get("metrics_bind", "127.0.0.1")),
+    ])
+    return HEADER + "\n" + body
 
 
 # --- fleet mode -------------------------------------------------------------
@@ -466,6 +519,7 @@ def render_stack(stack: Path, out: Path) -> int:
         ("data-server.toml", render_server(cfg, out)),
         ("weather.toml", render_weather(cfg, out)),
         ("opensky.toml", render_opensky(cfg, out)),
+        ("ais.toml", render_ais(cfg, out)),
     ):
         (out / name).write_text(text)
         try:
