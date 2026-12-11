@@ -201,3 +201,39 @@ describe("recordsToFlightTracks", () => {
     expect(tracks[1].callsign).toBe("FLT2");
   });
 });
+
+describe("recordsToFlightTracks names each flight after its last known callsign", () => {
+  it("keeps the last known callsign when the latest rows carry none", () => {
+    // The receiver writes the callsign only on the messages that carry it.
+    // The startup history preload has no FlightSummary to override with, so
+    // a flight named after its last row lost it, and a callsign filter then
+    // dropped the receiver's flight (recordsToTrack stays last-row: 15d4aef).
+    const track = recordsToFlightTracks([
+      makeRecord({ timestamp_ms: 1_000, callsign: "MTTE35" }),
+      makeRecord({ timestamp_ms: 2_000, callsign: null }),
+      makeRecord({ timestamp_ms: 3_000, callsign: null }),
+    ])[0];
+    expect(track.callsign).toBe("MTTE35");
+  });
+
+  it("takes the latest callsign when it changes", () => {
+    const track = recordsToFlightTracks([
+      makeRecord({ timestamp_ms: 1_000, callsign: "OLD1" }),
+      makeRecord({ timestamp_ms: 2_000, callsign: "NEW2" }),
+      makeRecord({ timestamp_ms: 3_000, callsign: null }),
+    ])[0];
+    expect(track.callsign).toBe("NEW2");
+  });
+
+  it("has no callsign when no row carries one", () => {
+    expect(recordsToFlightTracks([makeRecord({ callsign: null })])[0].callsign).toBeNull();
+  });
+
+  it("per flight: one flight's callsign does not leak into the next", () => {
+    const [a, b] = recordsToFlightTracks([
+      makeRecord({ timestamp_ms: 0, callsign: "FIRST1" }),
+      makeRecord({ timestamp_ms: 7_200_000, callsign: null }),
+    ], 3_600_000);
+    expect([a.callsign, b.callsign]).toEqual(["FIRST1", null]);
+  });
+});

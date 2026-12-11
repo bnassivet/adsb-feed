@@ -26,6 +26,10 @@ export function recordsToFlightTracks(
         const flightRecords = sorted.slice(flightStart, i);
         const track = recordsToTrack(flightRecords);
         track.track_id = `${hexIdent}_${flightNum}`;
+        // The receiver writes a callsign only on the messages that carry one,
+        // so the flight's last row often has none. No FlightSummary to
+        // override with here (the startup preload): use the last known one.
+        if (track.callsign === null) track.callsign = lastCallsign(flightRecords);
         tracks.push(track);
         flightNum++;
         flightStart = i;
@@ -47,6 +51,12 @@ export function recordsToTracks(records: PositionRecord[]): AircraftTrack[] {
     else groups.set(r.hex_ident, [r]);
   }
   return Array.from(groups.values()).map(recordsToTrack);
+}
+
+/** The latest non-empty callsign among time-sorted records, or null. */
+function lastCallsign(records: PositionRecord[]): string | null {
+  for (let i = records.length - 1; i >= 0; i--) if (records[i].callsign) return records[i].callsign;
+  return null;
 }
 
 /**
