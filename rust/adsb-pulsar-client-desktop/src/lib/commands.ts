@@ -64,6 +64,7 @@ import type {
   StatesMessage,
   WatchAccepted,
 } from "./opensky";
+import type { AisPositionRow, AisVesselRow, Vessel } from "./ais";
 import type { CountryAirspaces } from "./airspace";
 import type { MetarSnapshot } from "./metar";
 import type { RadarFrames, RadarSnapshot } from "./radar";
@@ -671,4 +672,29 @@ export interface OpenSkyTrackReply {
  */
 export async function getOpenSkyTrack(icao24: string, time?: number): Promise<OpenSkyTrackReply> {
   return invoke("get_opensky_track", time === undefined ? { icao24 } : { icao24, time });
+}
+
+// ── AIS (ships) ─────────────────────────────────────────────────────────────
+
+/** Every ship in the live picture (for a Live AIS tab mounting between batches). */
+export async function getAisVessels(): Promise<Vessel[]> {
+  return invoke("get_ais_vessels");
+}
+
+/** Recorded ship positions in a time range (epoch ms), optionally of one MMSI. */
+export async function queryAisTracksHistory(
+  startMs: number,
+  endMs: number,
+  mmsi?: number | null,
+  limit?: number | null,
+): Promise<AisPositionRow[]> {
+  return invoke("query_ais_tracks_history", { startMs, endMs, mmsi: mmsi ?? null, limit: limit ?? null });
+}
+
+/** Vessels seen in a time range (epoch ms), with their static data. */
+export async function queryAisVesselsHistory(
+  startMs: number,
+  endMs: number,
+): Promise<AisVesselRow[]> {
+  return invoke("query_ais_vessels_history", { startMs, endMs });
 }

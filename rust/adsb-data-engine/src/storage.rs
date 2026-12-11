@@ -30,9 +30,11 @@ mod receivers;
 
 mod flight_cache;
 
+mod ais;
 mod opensky;
 mod rate_stats;
 mod sql_workbook;
+pub use ais::merge_vessel_rows;
 pub use opensky::OPENSKY_TRACK_SETTLED_S;
 pub use sql_workbook::SQL_HISTORY_KEPT;
 
@@ -436,6 +438,43 @@ const SCHEMA_OBSERVED_SQL: &str = r#"
         ON opensky_states (icao24, time_position_s);
     CREATE INDEX IF NOT EXISTS idx_opensky_states_time
         ON opensky_states (time_position_s);
+
+    -- Ships heard by a receiver's AIS antenna (ais-connector). See storage/ais.rs.
+    CREATE TABLE IF NOT EXISTS ais_positions (
+        timestamp_ms  BIGINT  NOT NULL,
+        receiver_id   TEXT,
+        mmsi          BIGINT  NOT NULL,
+        vessel_class  TEXT    NOT NULL,
+        msg_type      INTEGER NOT NULL,
+        latitude      DOUBLE  NOT NULL,
+        longitude     DOUBLE  NOT NULL,
+        sog_kn        DOUBLE,
+        cog_deg       DOUBLE,
+        heading_deg   INTEGER,
+        nav_status    INTEGER,
+        rot_deg_min   DOUBLE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_ais_positions_mmsi_time
+        ON ais_positions (mmsi, timestamp_ms);
+    CREATE INDEX IF NOT EXISTS idx_ais_positions_time
+        ON ais_positions (timestamp_ms);
+
+    CREATE TABLE IF NOT EXISTS ais_vessels (
+        mmsi          BIGINT  PRIMARY KEY,
+        vessel_class  TEXT,
+        name          TEXT,
+        callsign      TEXT,
+        imo           BIGINT,
+        ship_type     INTEGER,
+        length_m      INTEGER,
+        beam_m        INTEGER,
+        draught_m     DOUBLE,
+        destination   TEXT,
+        eta           TEXT,
+        first_seen_ms BIGINT  NOT NULL,
+        last_seen_ms  BIGINT  NOT NULL
+    );
 
     CREATE TABLE IF NOT EXISTS opensky_tracks (
         icao24          TEXT    NOT NULL,
@@ -1782,6 +1821,13 @@ impl StorageHandle {
         storage.conn.execute(
             "DELETE FROM opensky_states WHERE time_position_s < ?",
             params![older_than_ms / 1_000],
+        )?;
+
+        // Ship positions age out with aircraft positions; what is known about
+        // each vessel (ais_vessels) is small and kept.
+        storage.conn.execute(
+            "DELETE FROM ais_positions WHERE timestamp_ms < ?",
+            params![older_than_ms],
         )?;
 
         info!(
@@ -4000,6 +4046,8 @@ impl StorageHandle {
              CREATE TABLE export_db.receiver_locations AS SELECT * FROM receiver_locations;
              CREATE TABLE export_db.opensky_states AS SELECT * FROM opensky_states;
              CREATE TABLE export_db.opensky_tracks AS SELECT * FROM opensky_tracks;
+             CREATE TABLE export_db.ais_positions AS SELECT * FROM ais_positions;
+             CREATE TABLE export_db.ais_vessels AS SELECT * FROM ais_vessels;
              DETACH export_db;",
             path_str
         ))?;
@@ -4956,7 +5004,9 @@ mod tests {
                 "receivers",
                 "receiver_locations",
                 "opensky_states",
-                "opensky_tracks"
+                "opensky_tracks",
+                "ais_positions",
+                "ais_vessels"
             ],
             "only the tables the daemon lacks should be skipped"
         );

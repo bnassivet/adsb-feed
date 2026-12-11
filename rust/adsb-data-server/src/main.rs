@@ -195,6 +195,18 @@ async fn run(cfg: ServerConfig) -> anyhow::Result<()> {
         }
     });
 
+    // Ships: raw AIS lines from ais-connector, on the base AIS topic and one
+    // level below per receiver. Streams, not latest-wins: every line counts.
+    let ais = cfg.record_ais.then(|| {
+        let topic = feed.ais_topic();
+        info!("Recording AIS from '{topic}' and '{topic}/+'");
+        adsb_data_server::ais::AisStreams {
+            base: source.with_aux_stream(&topic, 1024),
+            keyed: source.with_keyed_aux_stream(&topic, 1024),
+            own_receiver: cfg.source_id.clone(),
+        }
+    });
+
     // Lines are attributed to the receiver whose topic they came on: feeds on
     // `<topic>/<source_id>` are recorded under their own id, the base topic
     // under ours. Feeds' retained location announcements go into the
@@ -216,6 +228,7 @@ async fn run(cfg: ServerConfig) -> anyhow::Result<()> {
             Some(weather_rx),
             Some(weather_grids_rx),
             opensky,
+            ais,
         ) => result,
         _ = shutdown_signal() => {
             info!("Shutdown signal received, stopping gracefully...");

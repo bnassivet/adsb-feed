@@ -1,0 +1,25 @@
+[package]
+name = "ais-sim"
+version = "0.1.0"
+edition = "2024"
+description = "Tiny AIS simulator: a few Class A and Class B ships emitting !AIVDM position and static reports over UDP and/or TCP, like AIS-catcher"
+license = "MIT OR Apache-2.0"
+rust-version = "1.85"
+
+[dependencies]
+tokio = { workspace = true }
+serde = { workspace = true }
+toml = "0.8"
+clap = { version = "4.5", features = ["derive", "env"] }
+
+[dev-dependencies]
+# Round-trip tests decode what we emit with the decoder the pipeline really uses.
+adsb-data-engine = { path = "../adsb-data-engine", default-features = false }
+
+[lib]
+name = "ais_sim"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ais-sim"
+path = "src/main.rs"

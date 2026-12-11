@@ -7981,3 +7981,145 @@ aggregates.
 - **A read-only token** for clients: it needs a Quack authorization hook
   able to restrict DML.
 
+
+## AIS Ships
+
+A second RTL-SDR on 162 MHz receives maritime AIS. The chain mirrors the ADS-B
+one: **decoder → `ais-connector` → MQTT → recorder → DuckDB → desktop**. Setup
+and operation: `docs/AIS.md` (repo root of `adsb-feed`). Plan:
+`docs/plans/2026-12-11-ais-reception-prototype.md`.
+
+### Decisions
+
+- **Raw NMEA on the bus, decoded at the edges that use it.** The connector
+  checks checksums and forwards lines, like the feed client forwards SBS-1. The
+  recorder and the desktop decode with one decoder,
+  `adsb-data-engine::ais_parser`, so a decoding fix lands everywhere at once and
+  the bus keeps the original sentences.
+- **Multi-sentence messages are reassembled per receiver.** `AisAssembler` keys
+  fragments by (receiver, channel, sequence id) and drops partials after 5 s.
+  Two receivers hearing the same ship cannot splice each other's halves.
+- **Separate tabs, not a new `ActiveMode`.** Live AIS and Analysis AIS are built
+  like the SQL tab: an `aisTabs` prop on `ModeTabs` and an `aisTab` state in
+  `page.tsx`. `ActiveMode` drives aircraft filters, `isLive` and the views in
+  many places; widening it would have touched all of them for objects that
+  share none of that logic. Selecting an aircraft tab clears `aisTab`, and the
+  SQL tab wins if both claim the bottom area.
+- **AIS has its own tables.** `ais_positions` (one row per report) and
+  `ais_vessels` (one row per MMSI) are observed tables, listed in
+  `OBSERVED_TABLES`, so remote mode reads them over Quack unchanged. Nothing
+  enters `positions`, which stays "aircraft my antenna heard".
+- **`ais_vessels` is a COALESCE upsert.** Type 24A carries only the name, 24B
+  only the type, call sign and dimensions, type 5 everything. An unconditional
+  update would erase what the other part gave (the full-row-update trap noted
+  for scenarios). `first_seen_ms` / `last_seen_ms` take LEAST / GREATEST.
+- **The connector is a second MQTT identity.** Its client id is
+  `<source_id>-ais` and its availability topic is
+  `ais/connector/<id>/availability`. With the feed's id the two would evict
+  each other; on the receiver's availability topic an AIS crash would mark the
+  ADS-B receiver offline.
+
+### Topics
+
+`Config::ais_topic` (Rust) and `ais_topic()` (`render-config.py`):
+`adsb/<stage>/sbs/raw` → `adsb/<stage>/ais/raw`, else `<topic>/ais`. Lines go
+to that topic, or to `<topic>/<source_id>` with `per_receiver_topic`. Every
+subscriber listens on both: `MqttSource::with_aux_stream` for the exact topic
+and `with_keyed_aux_stream` for `<topic>/+`, which delivers **every** payload
+with its last topic level as the receiver. The older `with_keyed_aux` is
+latest-wins per key, right for retained state and wrong for a line stream.
+
+### Recorder
+
+`adsb_data_server::ais::AisStreams` decodes into an `AisBatcher` and flushes
+once a second: positions through the Appender, vessels through one upsert per
+batch (merged first, `merge_vessel_rows`). Per-row statements would repeat the
+per-row cost measured on `flights` bookkeeping. `record_ais` (default true)
+turns it off. An embedded desktop records the same way, gated like OpenSky
+(`ADSB_AIS_RECORD`).
+
+### Desktop
+
+```mermaid
+flowchart LR
+  MQTT[MQTT ais/raw and ais/raw/+] --> SRC[MqttSource aux streams]
+  SRC --> BOOK[VesselBook in ais.rs]
+  BOOK -->|adsb:ais every 1 s, changed vessels only| HOOK[useAisVessels]
+  BOOK -->|get_ais_vessels on mount| HOOK
+  HOOK --> LIVE[Live AIS tab: VesselTable]
+  HOOK --> SHIPS[ships layer]
+  DB[ais_positions, ais_vessels] -->|query_ais_tracks_history| AN[Analysis AIS tab]
+  AN --> TRK[ship-tracks layer]
+```
+
+- `src-tauri/src/ais.rs::VesselBook` keeps the latest picture per MMSI:
+  position and movement from position reports, merged with whatever static
+  data has arrived. A report without a fix keeps the last known position.
+  It remembers which vessels changed, so each batch carries only those.
+  Vessels unheard for 30 minutes are pruned (an anchored Class B reports
+  every 3 minutes, so a few missed reports do not drop it).
+- The book lives in `AppState` and outlives a feed restart, like the weather
+  and OpenSky state. `get_ais_vessels` serves it whole, and `useAisVessels`
+  merges that seed only where it is newer than a batch already received.
+- **Ships layer** (`lib/map-gl/layers/ships.ts`): an `IconLayer` hull, rotated
+  by `screenHeading` (true heading, else course over ground), or a round marker
+  for a ship at anchor, moored, below 0.5 kn or with no direction. Colour by
+  ship-type category. A position older than 10 minutes fades. Ages are measured
+  against the page's 5 s AIS clock passed as a prop: a `Date.now()` in the map's
+  memo is a read the React Compiler cannot see.
+- **Tilted map (3D view)**: ships become lit 3D models lying on the water
+  (`lib/map-gl/layers/ship-models.ts`, one extruded `SolidPolygonLayer`): a
+  pointed hull at its freeboard, and a taller, lighter superstructure where
+  that kind of ship carries it (bridge aft on cargo ships and tankers, a long
+  deckhouse on passenger ships, a cabin amidships on small craft). The model
+  is turned to the true heading in lon/lat, with no screen rotation. It uses
+  the real length and beam when known, scaled up so it is never smaller than
+  the class's icon size (`SHIP_SIZE`), so Class A and Class B stay apart at any
+  zoom. A ship with no heading or course is a low round puck.
+- **Sails** (ship type 36, tilted map only; Filters → Sea → *Sails (3D)*, on
+  by default, `adsb-show-ship-sails`; off leaves a bare hull): a mast in the extruded parts and
+  two triangular sails, a mainsail and a jib, which an extruded footprint
+  cannot make. They are one mesh (`SAIL_MESH`, a unit-length ship) drawn by
+  `SimpleMeshLayer` (`@deck.gl/mesh-layers`, a direct dependency pinned with
+  the other deck.gl packages), turned per ship with yaw `-heading` (deck.gl's
+  yaw is counter-clockwise from east) and scaled by the model's length, so
+  the rig follows the hull's size rules. Masthead at 1.25 hull lengths.
+- **Name labels** (Filters → Sea → *Ship names*, on by default,
+  `adsb-show-ship-labels`): a `TextLayer` chip under each ship, the name or
+  `MMSI n` until a static report names it, offset by half the zoom-scaled icon
+  size. No collision layout, unlike the aircraft labels: there are few ships.
+  Drawn without depth test, never picked; faded with a stale position.
+- **Size follows the zoom** (icons and models alike): the floor is
+  `SHIP_SIZE x shipZoomScale(zoom)`, 1 up to zoom 10, then x1.41 a level,
+  capped at 3, after which a 3D model's real dimensions take over. A fixed
+  pixel floor made ships shrink against a coast that doubles at every zoom
+  level. The zoom is tracked live in quarter steps (a `zoom` listener that sets
+  state only when the step changes): sizing at a move's end made the models
+  grow with the map mid-gesture, then snap back down.
+- **Clicks**: every ship layer id starts with `ais-ships`, and
+  `shipMmsiOfPick` turns a pick into an MMSI. A ship click selects the ship
+  (`VesselInfo` card) and does not select an aircraft. A click elsewhere
+  deselects the ship. A selection from a table also flies to the ship.
+- **Analysis AIS** loads `ais_positions` and `ais_vessels` for a window
+  (15 min to 24 h), optionally one MMSI (a 9-digit query is sent to the
+  backend) or a name / call sign (filtered after grouping). `groupAisTracks`
+  builds one track per vessel. Loading adds; a vessel loaded again is
+  replaced.
+
+### Simulator
+
+`ais-sim` encodes types 1, 5, 18, 24A and 24B with the same bit layouts the
+decoder reads, and every encoder is tested by decoding its output with
+`ais_parser`. Ships are placed by bearing and distance from a centre given at
+run time, so scenarios hold no location. Reporting intervals follow
+ITU-R M.1371 (`schedule.rs`).
+
+### Verified end to end (2026-12-11)
+
+`ais-sim` (demo fleet, 20x for 45 s) → UDP → `ais-connector` → a scratch
+broker → `adsb-data-server`: 325 sentences forwarded, 0 checksum errors,
+295 position rows for 5 MMSIs, and the 30 static sentences merged into 5
+complete `ais_vessels` rows. Report counts matched the rate rules: 5 each
+for the anchored tanker and the 1.5 kn Class B, 29 for the 6 kn Class B.
+The desktop tabs and layers are covered by unit and component tests. They
+had not yet been checked in the running app at this date.

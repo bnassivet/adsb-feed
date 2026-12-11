@@ -6,6 +6,7 @@
 
 mod aircraft_photo;
 mod airspace;
+mod ais;
 mod bridge;
 mod commands;
 mod emit_payload;
@@ -219,6 +220,8 @@ pub fn run() {
             commands::get_opensky_state_count,
             commands::query_opensky_history_arrow,
             commands::query_opensky_tracks_history,
+            commands::query_ais_tracks_history,
+            commands::query_ais_vessels_history,
             commands::get_recording_state,
             commands::set_recording_state,
             commands::get_storage_status,
@@ -282,6 +285,7 @@ pub fn run() {
             commands::get_weather_at,
             commands::get_opensky_service,
             commands::get_opensky_states,
+            commands::get_ais_vessels,
             commands::set_opensky_watch,
             commands::clear_opensky_watch,
             commands::set_opensky_enabled,
@@ -393,6 +397,10 @@ fn apply_env_overrides(mut config: Config, get: &dyn Fn(&str) -> Option<String>)
     }
     if let Some(v) = var("ADSB_OPENSKY_API_URL") {
         config.opensky_api_url = v;
+    }
+    // Ships from ais-connector: only when the AIS topic is set explicitly.
+    if let Some(v) = var("ADSB_MQTT_AIS_TOPIC") {
+        config.mqtt_ais_topic = v;
     }
 
     config

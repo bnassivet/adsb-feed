@@ -126,6 +126,8 @@ pub struct AppState {
     /// The last OpenSky poll and what the OpenSky service last reported.
     /// Outlives a feed restart like `weather`. Never recorded.
     pub opensky: crate::opensky::OpenSkyShared,
+    /// The live picture of every ship heard over AIS. Outlives a feed restart.
+    pub ais: crate::ais::SharedVesselBook,
     /// The SQL workbook, started by the first `sql_open_session`. Shut down
     /// before the database is released, swapped or reopened in another mode:
     /// its sessions hold the database open.
@@ -167,6 +169,7 @@ impl AppState {
             weather_service: Arc::new(std::sync::RwLock::new(Default::default())),
             receiver_weather: Arc::new(std::sync::RwLock::new(Default::default())),
             opensky: Default::default(),
+            ais: Default::default(),
             workbook: Default::default(),
         }
     }

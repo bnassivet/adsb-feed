@@ -94,6 +94,10 @@ Higher-performance and desktop components (Cargo workspace):
 | `adsb-data-engine/` | Shared SBS-1 parser, geo utilities, and DuckDB local storage |
 | `adsb-data-server/` | Headless recorder: subscribes over MQTT, writes DuckDB, serves it over Quack and a read-only HTTP query API |
 | `adsb-weather-server/` | Optional weather service: gridded winds aloft and MSL pressure from Open-Meteo, published as a retained MQTT snapshot |
+| `adsb-opensky-server/` | Optional OpenSky gap filler: polls OpenSky for followed aircraft the receiver lost and drawn areas, within the daily credit budget, and publishes over MQTT |
+| `ais-connector/` | Optional AIS connector: forwards NMEA sentences from a decoder on a second RTL-SDR to MQTT; ships appear in the desktop's Live AIS / Analysis AIS tabs ([docs/AIS.md](docs/AIS.md)) |
+| `ais-sim/` | AIS simulator: a few Class A and Class B ships from a TOML scenario, for running the AIS chain without a radio |
+| `adsb-load-sim/` | Load generator: a dump1090 stand-in serving thousands of simulated aircraft ([docs/LOAD_TEST.md](docs/LOAD_TEST.md)) |
 | `adsb-pulsar-client-desktop/` | Tauri v2 desktop app (Rust backend + Next.js 16 / React 19 frontend) |
 | `adsb-agent/` | AI agent layer (LangGraph ReAct loop, AG-UI chat, voice/audio models) — Python, not a Cargo member |
 | `adsb-simulation-agent/` | A2A agent generating kinematically plausible simulated trajectories — Python, not a Cargo member |

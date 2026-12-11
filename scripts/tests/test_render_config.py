@@ -523,6 +523,76 @@ class ServerRecordsOpenSky(unittest.TestCase):
         self.assertEqual(recorder["mqtt_opensky_topic"], "lab/osky")
 
 
+AIS_STACK = dict(STACK, ais={"enabled": True, "input": "udp", "udp_port": 10110,
+                              "metrics_port": 8792})
+
+
+class AisContent(unittest.TestCase):
+    """The AIS connector: identity and broker from the feed, its own topic."""
+
+    def render(self, cfg=AIS_STACK):
+        return parse(rc.render_ais(cfg, REPO / ".run"))
+
+    def test_topic_follows_the_feed_topic_with_the_same_rule_as_rust(self):
+        # Same cases as the ais_topic tests in adsb-pulsar-client config.rs.
+        self.assertEqual(rc.ais_topic("adsb/prod/sbs/raw"), "adsb/prod/ais/raw")
+        self.assertEqual(rc.ais_topic("adsb/sbs/raw"), "adsb/ais/raw")
+        self.assertEqual(rc.ais_topic("legacy/raw"), "legacy/raw/ais")
+        # The connector is given the base topic and derives its own, like the
+        # recorder and the desktop: only an explicit topic is rendered.
+        a = self.render()
+        self.assertEqual(a["mqtt_topic"], "adsb/dev/sbs/raw")
+        self.assertNotIn("mqtt_ais_topic", a)
+
+    def test_an_explicit_topic_wins_everywhere(self):
+        cfg = dict(STACK, ais={"topic": "lab/ais"})
+        self.assertEqual(self.render(cfg)["mqtt_ais_topic"], "lab/ais")
+        self.assertEqual(parse(rc.render_server(cfg, REPO / ".run"))["mqtt_ais_topic"], "lab/ais")
+
+    def test_identity_input_and_metrics(self):
+        a = self.render()
+        self.assertEqual(a["source_id"], "dev-laptop-dev")
+        self.assertEqual(a["mqtt_broker"], "localhost")
+        self.assertEqual(a["input"], "udp")
+        self.assertEqual(a["udp_port"], 10110)
+        self.assertEqual(a["metrics_port"], 8792)
+        self.assertEqual(a["forwarders"], ["mqtt"])
+        self.assertIs(a["mqtt_per_receiver_topic"], False)
+
+    def test_tcp_input(self):
+        cfg = dict(STACK, ais={"input": "tcp", "tcp_host": "pi.local", "tcp_port": 5631})
+        a = self.render(cfg)
+        self.assertEqual((a["input"], a["tcp_host"], a["tcp_port"]), ("tcp", "pi.local", 5631))
+
+    def test_follows_the_feed_per_receiver_setting(self):
+        cfg = dict(AIS_STACK, mqtt=dict(STACK["mqtt"], per_receiver_topic=True))
+        self.assertIs(self.render(cfg)["mqtt_per_receiver_topic"], True)
+
+    def test_only_keys_the_connector_knows(self):
+        # ais-connector's Config is deny_unknown_fields: a stray key stops it.
+        known = {"source_id", "input", "udp_bind", "udp_port", "tcp_host", "tcp_port",
+                 "forwarders", "mqtt_broker", "mqtt_port", "mqtt_topic", "mqtt_ais_topic",
+                 "mqtt_per_receiver_topic", "mqtt_qos", "metrics_port", "metrics_bind"}
+        cfg = dict(STACK, ais={"topic": "x", "sim": True, "record": False, "enabled": True})
+        self.assertLessEqual(set(self.render(cfg)), known)
+
+    def test_a_config_from_before_ais_still_renders(self):
+        a = parse(rc.render_ais(STACK, REPO / ".run"))
+        self.assertEqual(a["udp_port"], 10110)
+        self.assertEqual(a["metrics_port"], 0)
+
+    def test_recorded_by_default_and_can_be_turned_off(self):
+        self.assertIs(parse(rc.render_server(STACK, REPO / ".run"))["record_ais"], True)
+        cfg = dict(STACK, ais={"record": False})
+        self.assertIs(parse(rc.render_server(cfg, REPO / ".run"))["record_ais"], False)
+
+    def test_the_template_has_ais_off(self):
+        template = tomllib.loads((REPO / "adsb-stack-template.toml").read_text())
+        self.assertIs(template["ais"]["enabled"], False)
+        self.assertIs(template["ais"]["sim"], False)
+        self.assertEqual(template["ais"]["udp_port"], 10110)
+
+
 class MetricsContent(unittest.TestCase):
     """The feed client's scrape endpoint.
 

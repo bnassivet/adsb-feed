@@ -12,6 +12,8 @@ import type { CloudsView } from "@/lib/map-gl/style";
 import type { SeaSettings } from "@/lib/sea";
 import type { Seamark } from "@/lib/seamark";
 import type { FlightPath } from "@/lib/flight-info";
+import type { Vessel } from "@/lib/ais";
+import type { AisTrack } from "@/lib/ais-analysis";
 
 const loading = () => (
   <div className="h-full w-full flex items-center justify-center bg-slate-900 text-slate-500">
@@ -95,6 +97,19 @@ export interface MapProps {
   /** OpenSky's gaps/always mode: in "gaps", recorded OpenSky flights in
    *  history draw only where the receiver's tracks lack the aircraft. */
   openSkyMode?: OpenSkyMode;
+  /** Live AIS ships to draw (positioned ones only are drawn). */
+  ships?: readonly Vessel[];
+  /** Analysis AIS: recorded ship tracks to draw. */
+  shipTracks?: readonly AisTrack[];
+  selectedMmsi?: number | null;
+  /** The clock ship staleness and tooltip ages are measured against. */
+  shipsNowMs?: number;
+  /** Name labels under the ships. */
+  shipLabels?: boolean;
+  /** Mast and sails on sailing ships, in the 3D view. */
+  shipSails?: boolean;
+  /** A ship clicked (its MMSI), or null when a click hit no ship. */
+  onSelectVessel?: (mmsi: number | null) => void;
   /** Opens a track's context menu (right-click on its aircraft or line). */
   onTrackContextMenu?: TrackMenuOpener;
   /** The selected flight's route from the web (Show Flight Infos), or null. */

@@ -1,0 +1,31 @@
+[package]
+name = "ais-connector"
+version = "0.1.0"
+edition = "2024"
+description = "AIS connector: reads !AIVDM sentences from an AIS decoder (AIS-catcher, rtl-ais) over UDP or TCP and publishes them, raw, to MQTT"
+license = "MIT OR Apache-2.0"
+rust-version = "1.85"
+
+[dependencies]
+# The forwarders, backoff and metrics exporter of the ADS-B feed client, with
+# no Pulsar (so no protoc) and no clap from it: edge-friendly like the feed.
+adsb-pulsar-client = { path = "../adsb-pulsar-client", default-features = false, features = ["mqtt", "metrics"] }
+tokio = { workspace = true }
+serde = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+thiserror = { workspace = true }
+bytes = "1.7"
+clap = { version = "4.5", features = ["derive", "env"] }
+toml = "0.8"
+
+[dev-dependencies]
+async-trait = "0.1"
+
+[lib]
+name = "ais_connector"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ais-connector"
+path = "src/main.rs"

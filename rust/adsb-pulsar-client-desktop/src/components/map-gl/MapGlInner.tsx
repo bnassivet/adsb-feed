@@ -22,6 +22,11 @@ import { trackPathLayer, trackPaths, type TrackPath } from "@/lib/map-gl/layers/
 import { aircraftData, aircraftLayers, drawAircraftAtlas, type AircraftDatum } from "@/lib/map-gl/layers/aircraft";
 import { isClick, isSecondaryPress, tooltipOfPick, trackKeyOfPick } from "@/lib/map-gl/pointer";
 import { drawReceiverAtlas, receiverData, receiverLayer } from "@/lib/map-gl/layers/receivers";
+import { drawShipAtlas, shipData, shipLayers, shipMmsiOfPick } from "@/lib/map-gl/layers/ships";
+import { shipTrackLayers } from "@/lib/map-gl/layers/ship-tracks";
+import { metresPerPixelAtEquator } from "@/lib/map-gl/layers/ship-models";
+import type { Vessel } from "@/lib/ais";
+import type { AisTrack } from "@/lib/ais-analysis";
 import { rangeLineData, rangeLineLayers } from "@/lib/map-gl/layers/range-lines";
 import { flightPathLayers } from "@/lib/map-gl/layers/flight-path";
 import { simRouteLayer, simRoutePaths } from "@/lib/map-gl/layers/sim-routes";
@@ -102,6 +107,8 @@ const NO_TRACKS: AircraftTrack[] = [];
 /** Screen speed of a particle, px/s per knot, as on Leaflet. */
 const PARTICLE_PX_PER_KT_S = 0.6;
 const NO_REJECTED: RejectedPosition[] = [];
+const NO_SHIPS: readonly Vessel[] = [];
+const NO_SHIP_TRACKS: readonly AisTrack[] = [];
 /** How close the cursor must be to a station dot to describe it (as on Leaflet). */
 const METAR_PICK_PX = 10;
 const sameStack = (a: Airspace[], b: Airspace[]) => a.length === b.length && a.every((x, i) => x.id === b[i].id);
@@ -159,6 +166,13 @@ export function MapGlInner(props: MapProps) {
     openSky: openSkyData = null,
     openSkyNowMs = 0,
     openSkyMode = "gaps" as OpenSkyMode,
+    ships = NO_SHIPS,
+    shipTracks = NO_SHIP_TRACKS,
+    selectedMmsi = null,
+    shipsNowMs = 0,
+    shipLabels = false,
+    shipSails = true,
+    onSelectVessel,
     mapPickingMode = null,
     onMapPickComplete,
     onMapPickCancel,
@@ -298,6 +312,18 @@ export function MapGlInner(props: MapProps) {
   const [receiverAtlas] = useState(drawReceiverAtlas);
   const [badgeAtlas] = useState(drawBadgeAtlas);
   const receivers = useMemo(() => receiverData(receiverLocation, otherReceivers), [receiverLocation, otherReceivers]);
+  const [shipAtlas] = useState(drawShipAtlas);
+  // Measured against the page's clock: a Date.now() here would be invisible to the compiler.
+  // Sizes ships (icons and 3D models), following the zoom as it happens: sized
+  // only at a move's end, they grew with the map mid-gesture and then snapped
+  // back. Quarter steps, set only when the step changes, so panning rebuilds
+  // nothing and a zoom level costs four layer rebuilds.
+  const [shipZoom, setShipZoom] = useState<number | null>(null);
+  const shipMpp = shipZoom != null ? metresPerPixelAtEquator(shipZoom) : null;
+  const shipDots = useMemo(
+    () => shipData(ships, selectedMmsi, shipsNowMs, mapTheme),
+    [ships, selectedMmsi, shipsNowMs, mapTheme],
+  );
   const simRoutes = useMemo(() => (simulatedRoutes ? simRoutePaths(simulatedRoutes) : []), [simulatedRoutes]);
   const rangeLines = useMemo(
     () => (showRangeLines && rangeLineOrigin ? rangeLineData(rangeLineOrigin, rangeLineTargets) : []),
@@ -377,6 +403,15 @@ export function MapGlInner(props: MapProps) {
       ...(simRoutes.length > 0 ? [simRouteLayer(simRoutes, opts)] : []),
       ...flightPathOverlay,
       ...(receivers.length > 0 ? [receiverLayer(receivers, receiverAtlas)] : []),
+      // Ships sit on the sea, under every aircraft.
+      ...shipTrackLayers(shipTracks, selectedMmsi, mapTheme),
+      ...shipLayers(
+        shipDots,
+        shipAtlas,
+        { bearing, pitch },
+        shipZoom != null && shipMpp != null ? { mppEquator: shipMpp, zoom: shipZoom } : null,
+        { labels: shipLabels, theme: mapTheme, sails: shipSails },
+      ),
       ...dots.build(dotSetList, selectedHexIdents, mapTheme, { modelMatrix }),
       ...events,
       ...rejected,
@@ -389,16 +424,16 @@ export function MapGlInner(props: MapProps) {
     ];
     if (band) layers.push(pickerLayer(band));
     return { layers, particleSlot: ground.length };
-  }, [band, openSky, openSkyNowMs, badgeAtlas, barbs, dots, dotSetList, legLayers, selectedHexIdents, mapTheme, modelMatrix, historyPaths, dbHistoryPaths, importedPaths, livePaths, aircraft, atlas, bearing, pitch, labels, labelAtlas, simRoutes, flightPathOverlay, receivers, receiverAtlas, rangeLines, density, airspaceShapes, metarDots, events, rejected, fieldRaster, weatherLevel]);
+  }, [band, openSky, openSkyNowMs, badgeAtlas, barbs, dots, dotSetList, legLayers, selectedHexIdents, mapTheme, modelMatrix, historyPaths, dbHistoryPaths, importedPaths, livePaths, aircraft, atlas, bearing, pitch, labels, labelAtlas, simRoutes, flightPathOverlay, receivers, receiverAtlas, shipTracks, selectedMmsi, shipDots, shipAtlas, shipMpp, shipZoom, shipLabels, shipSails, rangeLines, density, airspaceShapes, metarDots, events, rejected, fieldRaster, weatherLevel]);
 
   // Hover: one deck.gl pick per animation frame, shown in one DOM tooltip.
   const [hover, setHover] = useState<{ html: string; point: { x: number; y: number }; width: number } | null>(null);
 
   // Callbacks the map's listeners call, kept current without re-binding them.
-  const handlers = useRef({ onSelectTrack, onContextMenu, onTrackContextMenu, onMapPickComplete });
+  const handlers = useRef({ onSelectTrack, onContextMenu, onTrackContextMenu, onMapPickComplete, onSelectVessel });
   useEffect(() => {
-    handlers.current = { onSelectTrack, onContextMenu, onTrackContextMenu, onMapPickComplete };
-  }, [onSelectTrack, onContextMenu, onTrackContextMenu, onMapPickComplete]);
+    handlers.current = { onSelectTrack, onContextMenu, onTrackContextMenu, onMapPickComplete, onSelectVessel };
+  }, [onSelectTrack, onContextMenu, onTrackContextMenu, onMapPickComplete, onSelectVessel]);
   // The hover panels: every airspace above the cursor, and the nearest station.
   const [airspaceStack, setAirspaceStack] = useState<Airspace[]>(NO_AIRSPACES);
   const [metarPick, setMetarPick] = useState<Metar | null>(null);
@@ -467,6 +502,9 @@ export function MapGlInner(props: MapProps) {
     map.on("moveend", snapshot);
     map.on("resize", snapshot);
     map.on("pitch", () => setPitch(map.getPitch()));
+    const quarterZoom = () => setShipZoom(Math.round(map.getZoom() * 4) / 4);
+    map.on("load", quarterZoom);
+    map.on("zoom", quarterZoom);
     map.on("rotate", () => setBearing(map.getBearing()));
 
     // The topmost thing under a point: deck.gl picks in draw order.
@@ -537,6 +575,10 @@ export function MapGlInner(props: MapProps) {
         return;
       }
       const info = pickAt(e.point);
+      // A ship takes the click; anywhere else deselects the ship too.
+      const mmsi = shipMmsiOfPick(info?.layer?.id, info?.object);
+      handlers.current.onSelectVessel?.(mmsi);
+      if (mmsi != null) return;
       handlers.current.onSelectTrack(trackKeyOfPick(info?.layer?.id, info?.object));
     });
 

@@ -131,6 +131,9 @@ impl Recorder {
     ///
     /// The plain [`run`](Self::run) path is untouched: a source that cannot
     /// attribute lines still records everything under this recorder's id.
+    // One optional stream per bus service (weather, OpenSky, AIS), each wired by
+    // main.rs; a bundle struct would only move the same list elsewhere.
+    #[allow(clippy::too_many_arguments)]
     pub async fn run_attributed(
         &self,
         source: impl MessageSource + 'static,
@@ -139,6 +142,7 @@ impl Recorder {
         weather: Option<tokio::sync::watch::Receiver<Option<Vec<u8>>>>,
         weather_grids: Option<tokio::sync::watch::Receiver<KeyedPayloads>>,
         opensky: Option<crate::opensky::OpenSkyStreams>,
+        ais: Option<crate::ais::AisStreams>,
     ) -> anyhow::Result<()> {
         let mut tasks = vec![tokio::spawn(crate::receivers::demux(
             self.storage(),
@@ -162,6 +166,10 @@ impl Recorder {
         // What the OpenSky service publishes, kept beside -- never in -- positions.
         if let Some(streams) = opensky {
             tasks.extend(streams.spawn(self.storage()));
+        }
+        // Ships from the AIS connector, in their own tables.
+        if let Some(streams) = ais {
+            tasks.push(streams.spawn(self.storage()));
         }
         self.drive(source, tasks, weather).await
     }
@@ -442,6 +450,7 @@ mod tests {
             None,
             None,
             None,
+            None,
         )
         .await
         .expect("run");
@@ -492,6 +501,7 @@ mod tests {
             None,
             None,
             Some(OpenSkyStreams { states, tracks }),
+            None,
         )
         .await
         .expect("run");

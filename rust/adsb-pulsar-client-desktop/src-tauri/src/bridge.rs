@@ -70,6 +70,7 @@ pub fn start_feed(
     weather_service: SharedWeatherService,
     receiver_weather: crate::weather::SharedReceiverWeather,
     opensky: crate::opensky::OpenSkyShared,
+    ais_book: crate::ais::SharedVesselBook,
     storage_mode: crate::storage_mode::StorageMode,
 ) -> Result<FeedHandle, String> {
     let test_mode = config.test_mode;
@@ -90,6 +91,8 @@ pub fn start_feed(
     let mut receiver_weather_rx = None;
     let mut opensky_rx = None;
     let mut opensky_streams = None;
+    let mut ais_rx = None;
+    let mut ais_streams = None;
     let (mut source, metrics): (Box<dyn MessageSource>, Metrics) = match source_kind {
         SourceKind::Socket => {
             let s = SocketSource::with_forwarders(config, vec![Box::new(NoopForwarder)])
@@ -129,6 +132,24 @@ pub fn start_feed(
                 states: s.with_aux_topic(os.states),
                 status: s.with_aux_topic(os.status),
                 availability: s.with_aux_topic(os.availability),
+            });
+            // Ships from ais-connector: raw AIS lines on the base topic and per
+            // receiver one level below. Shown always; recorded like OpenSky.
+            let ais_topic = config.ais_topic();
+            if crate::ais::records_ais(
+                &storage_mode,
+                std::env::var("ADSB_AIS_RECORD").ok().as_deref(),
+            ) {
+                ais_streams = Some(adsb_data_server::ais::AisStreams {
+                    base: s.with_aux_stream(ais_topic.clone(), 1024),
+                    keyed: s.with_keyed_aux_stream(ais_topic.clone(), 1024),
+                    own_receiver: source_id.clone(),
+                });
+            }
+            ais_rx = Some(crate::ais::AisReceivers {
+                base: s.with_aux_stream(ais_topic.clone(), 1024),
+                keyed: s.with_keyed_aux_stream(ais_topic, 1024),
+                own_receiver: source_id.clone(),
             });
             (Box::new(s), Metrics::new())
         }
@@ -178,6 +199,8 @@ pub fn start_feed(
     let alive_rx_service = alive_tx.subscribe();
     let alive_rx_receiver_weather = alive_tx.subscribe();
     let alive_rx_opensky = alive_tx.subscribe();
+    let alive_rx_ais = alive_tx.subscribe();
+    let app_for_ais = app.clone();
     let app_for_opensky = app.clone();
     let app_for_receiver_weather = app.clone();
 
@@ -283,6 +306,7 @@ pub fn start_feed(
     let storage_for_weather = Arc::clone(&storage);
     // And OpenSky's polls and tracks, in their own tables, when recorded.
     let storage_for_opensky = Arc::clone(&storage);
+    let storage_for_ais = Arc::clone(&storage);
 
     // Task 2: Relay messages to frontend (throttled) + persist to DuckDB
     let message_task = tokio::spawn(async move {
@@ -394,6 +418,19 @@ pub fn start_feed(
     if let Some(streams) = opensky_streams {
         info!("Recording OpenSky polls and tracks into this app's database");
         task_handles.extend(streams.spawn(Arc::clone(&storage_for_opensky)));
+    }
+    // Task 9 (MQTT only): ships, shown and, in embedded mode, recorded.
+    if let Some(rx) = ais_rx {
+        task_handles.push(tokio::spawn(crate::ais::relay(
+            app_for_ais,
+            rx,
+            ais_book,
+            alive_rx_ais,
+        )));
+    }
+    if let Some(streams) = ais_streams {
+        info!("Recording AIS ships into this app's database");
+        task_handles.push(streams.spawn(storage_for_ais));
     }
     task_handles.extend(receiver_weather_task);
     task_handles.extend(weather_task);

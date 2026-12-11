@@ -1,0 +1,132 @@
+# Demo AIS scenario: three Class A ships and three Class B craft.
+#
+# Most positions are RELATIVE to the simulator's centre (the receiver), as
+# bearing_deg / distance_nm, so the file works for any receiver. Bearings
+# 200-320 put those ships west of the centre; pick a centre on a coast so that
+# is the sea. One yacht sits at a fixed latitude / longitude instead.
+# MMSIs use the French MID 227 with a 0000 block that no real station is
+# assigned.
+#
+# ---------------------------------------------------------------------------
+# How to define a ship: one [[ship]] table per ship.
+#
+#   Identity
+#     mmsi         required, 1..999999999, unique in the file. The first three
+#                  digits are the country (MID): 227/228 France, 232 UK...
+#     class        required, "A" (SOLAS ships, 300 GT and up) or "B" (small
+#                  craft). Sets the message types and the reporting rate.
+#     name         up to 20 characters, A-Z 0-9 and space (AIS 6-bit text).
+#     callsign     up to 7 characters.
+#     imo          IMO number, Class A only; 0 = none.
+#
+#   Static data (sent every 6 min: type 5 for Class A, 24A/24B for Class B)
+#     ship_type    30 fishing, 31-32 towing, 36 sailing, 37 pleasure craft,
+#                  40-49 high-speed craft, 50-59 service (pilot, SAR, tug...),
+#                  60-69 passenger, 70-79 cargo, 80-89 tanker, 90-99 other.
+#     length_m, beam_m       metres.
+#     draught_m, destination Class A only.
+#
+#   Where it starts: ONE of these two pairs
+#     bearing_deg + distance_nm   relative to the centre, degrees true and
+#                                 nautical miles; no real place in the file.
+#     latitude + longitude        a fixed point, decimal degrees (WGS84).
+#
+#   Motion
+#     sog_kn       speed over ground, knots; 0 = does not move.
+#     cog_deg      course, degrees true; also the heading sent.
+#     rot_deg_min  Class A only, turn rate, + = to starboard.
+#     waypoints    [[bearing_deg, distance_nm], ...] relative to the centre:
+#                  a loop sailed at sog_kn. Omit for a straight line on cog_deg.
+#
+#   Status (Class A only: Class B messages carry no navigational status)
+#     nav_status   0 under way using engine, 1 at anchor, 2 not under command,
+#                  3 restricted manoeuvrability, 5 moored, 7 engaged in
+#                  fishing, 8 under way sailing, 15 not defined.
+#                  1 and 5 keep the ship still and report every 3 min.
+#
+#   Reporting rates follow ITU-R M.1371: Class A every 2-10 s by speed, 3 min
+#   at anchor or moored; Class B every 30 s, or 3 min below 2 kn.
+#
+#   Field reference: ais-sim/src/scenario.rs (ShipSpec).
+# ---------------------------------------------------------------------------
+
+# Cargo ship on a straight course, 14.5 kn -> a position every 6 s.
+[[ship]]
+mmsi = 227000001
+class = "A"
+name = "SIM ATLANTIQUE"
+callsign = "FSIM1"
+imo = 9876543
+ship_type = 70
+length_m = 180
+beam_m = 28
+draught_m = 9.4
+destination = "SIM PORT"
+bearing_deg = 250
+distance_nm = 14
+sog_kn = 14.5
+cog_deg = 335
+nav_status = 0
+
+# Tanker at anchor: no movement, a position every 3 minutes.
+[[ship]]
+mmsi = 227000002
+class = "A"
+name = "SIM ANCRE"
+callsign = "FSIM2"
+imo = 9765432
+ship_type = 80
+length_m = 245
+beam_m = 42
+draught_m = 13.1
+destination = "SIM ANCHORAGE"
+bearing_deg = 275
+distance_nm = 6
+sog_kn = 0
+cog_deg = 210
+nav_status = 1
+
+# Ferry shuttling around a loop at 21 kn (positions every 6 s).
+[[ship]]
+mmsi = 227000003
+class = "A"
+name = "SIM NAVETTE"
+callsign = "FSIM3"
+ship_type = 60
+length_m = 95
+beam_m = 18
+draught_m = 3.8
+destination = "SIM ISLAND"
+bearing_deg = 220
+distance_nm = 4
+sog_kn = 21
+nav_status = 0
+waypoints = [[220, 4], [235, 10], [255, 9], [230, 3]]
+
+# Sailing yacht, Class B, 6 kn -> a position every 30 s.
+[[ship]]
+mmsi = 227000101
+class = "B"
+name = "SIM VOILIER"
+callsign = "FSIM4"
+ship_type = 36
+length_m = 12
+beam_m = 4
+bearing_deg = 290
+distance_nm = 3
+sog_kn = 6
+waypoints = [[290, 3], [300, 7], [315, 5]]
+
+# Small fishing boat drifting at 1.5 kn: Class B below 2 kn reports every 3 min.
+[[ship]]
+mmsi = 227000102
+class = "B"
+name = "SIM PECHEUR"
+callsign = "FSIM5"
+ship_type = 30
+length_m = 9
+beam_m = 3
+bearing_deg = 240
+distance_nm = 8
+sog_kn = 1.5
+cog_deg = 180

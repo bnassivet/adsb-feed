@@ -547,6 +547,20 @@ pub struct Config {
     #[serde(default)]
     pub weather_api_url: String,
 
+    /// MQTT topic carrying raw AIS `!AIVDM` lines from `ais-connector`. Empty
+    /// derives it from `mqtt_topic`; see [`Config::ais_topic`].
+    #[cfg_attr(
+        feature = "cli",
+        arg(
+            long = "mqtt-ais-topic",
+            default_value = "",
+            env = "ADSB_MQTT_AIS_TOPIC",
+            help = "MQTT topic carrying raw AIS NMEA lines (derived from mqtt_topic when empty)"
+        )
+    )]
+    #[serde(default)]
+    pub mqtt_ais_topic: String,
+
     /// MQTT topic carrying OpenSky polls. Empty derives it from `mqtt_topic`;
     /// see [`Config::opensky_topic`].
     #[cfg_attr(
@@ -778,6 +792,7 @@ impl Default for Config {
             mqtt_weather_topic: String::new(),
             weather_api_url: String::new(),
             mqtt_opensky_topic: String::new(),
+            mqtt_ais_topic: String::new(),
             opensky_api_url: String::new(),
             mqtt_client_id: String::new(),
             mqtt_per_receiver_topic: false,
@@ -954,6 +969,7 @@ impl Config {
         overlay!("mqtt_weather_topic", mqtt_weather_topic, as_string);
         overlay!("weather_api_url", weather_api_url, as_string);
         overlay!("mqtt_opensky_topic", mqtt_opensky_topic, as_string);
+        overlay!("mqtt_ais_topic", mqtt_ais_topic, as_string);
         overlay!("opensky_api_url", opensky_api_url, as_string);
         overlay!("mqtt_client_id", mqtt_client_id, as_string);
         overlay!(
@@ -1085,6 +1101,24 @@ impl Config {
         match self.mqtt_topic.strip_suffix("/sbs/raw") {
             Some(prefix) => format!("{prefix}/opensky/states"),
             None => format!("{}/opensky", self.mqtt_topic),
+        }
+    }
+
+    /// The base topic of raw AIS `!AIVDM` lines, published by `ais-connector`
+    /// (per receiver: `<ais_topic>/<source_id>`).
+    ///
+    /// An explicit `mqtt_ais_topic` wins. Otherwise `adsb/<stage>/sbs/raw`
+    /// becomes `adsb/<stage>/ais/raw`, and any other topic gets a `<topic>/ais`
+    /// sibling. `scripts/render-config.py` (`ais_topic`) applies the SAME
+    /// rule: change both or neither.
+    pub fn ais_topic(&self) -> String {
+        let explicit = self.mqtt_ais_topic.trim();
+        if !explicit.is_empty() {
+            return explicit.to_string();
+        }
+        match self.mqtt_topic.strip_suffix("/sbs/raw") {
+            Some(prefix) => format!("{prefix}/ais/raw"),
+            None => format!("{}/ais", self.mqtt_topic),
         }
     }
 
@@ -1668,6 +1702,38 @@ mod tests {
         };
         let err = config.validate().unwrap_err();
         assert!(err.to_string().contains("mqtt_qos"), "got: {}", err);
+    }
+
+    // --- AIS topic ---
+    //
+    // Same cases as `AisContent` in scripts/tests/test_render_config.py.
+
+    #[test]
+    fn test_ais_topic_is_derived_from_a_staged_sbs_topic() {
+        assert_eq!(
+            with_topic("adsb/prod/sbs/raw").ais_topic(),
+            "adsb/prod/ais/raw"
+        );
+        assert_eq!(Config::default().ais_topic(), "adsb/ais/raw");
+    }
+
+    #[test]
+    fn test_ais_topic_without_the_sbs_suffix_is_a_sibling() {
+        assert_eq!(with_topic("legacy/raw").ais_topic(), "legacy/raw/ais");
+    }
+
+    #[test]
+    fn test_explicit_ais_topic_wins_and_blank_derives() {
+        let explicit = Config {
+            mqtt_ais_topic: "lab/ships".into(),
+            ..with_topic("adsb/dev/sbs/raw")
+        };
+        assert_eq!(explicit.ais_topic(), "lab/ships");
+        let blank = Config {
+            mqtt_ais_topic: " ".into(),
+            ..with_topic("adsb/dev/sbs/raw")
+        };
+        assert_eq!(blank.ais_topic(), "adsb/dev/ais/raw");
     }
 
     // --- OpenSky topic ---

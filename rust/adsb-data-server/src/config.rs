@@ -86,6 +86,18 @@ pub struct ServerConfig {
     #[serde(default = "default_true")]
     pub record_opensky: bool,
 
+    /// MQTT base topic of raw AIS lines from `ais-connector`; lines on
+    /// `<topic>/<receiver>` are recorded under that receiver. Empty derives it
+    /// from `mqtt_topic` (`Config::ais_topic`).
+    #[arg(long, env = "ADSB_MQTT_AIS_TOPIC", default_value = "")]
+    #[serde(default)]
+    pub mqtt_ais_topic: String,
+
+    /// Record ships heard by an AIS connector (`ais_positions`, `ais_vessels`).
+    #[arg(long, env = "ADSB_RECORD_AIS", default_value_t = true, action = clap::ArgAction::Set)]
+    #[serde(default = "default_true")]
+    pub record_ais: bool,
+
     /// Timezone of the dump1090 timestamps.
     #[arg(long, env = "ADSB_DUMP1090_TZ", default_value = "Local")]
     #[serde(default = "default_tz")]
@@ -295,6 +307,10 @@ impl ServerConfig {
         );
         overlay!("record_opensky", record_opensky, |v: &toml::Value| v
             .as_bool());
+        overlay!("mqtt_ais_topic", mqtt_ais_topic, |v: &toml::Value| v
+            .as_str()
+            .map(String::from));
+        overlay!("record_ais", record_ais, |v: &toml::Value| v.as_bool());
         overlay!("dump1090_tz", dump1090_tz, |v: &toml::Value| v
             .as_str()
             .map(String::from));
@@ -386,6 +402,7 @@ impl ServerConfig {
             mqtt_topic: self.mqtt_topic.clone(),
             mqtt_weather_topic: self.mqtt_weather_topic.clone(),
             mqtt_opensky_topic: self.mqtt_opensky_topic.clone(),
+            mqtt_ais_topic: self.mqtt_ais_topic.clone(),
             ..Default::default()
         }
     }
@@ -660,6 +677,20 @@ mod tests {
         assert!(cfg.record_opensky);
         cfg.overlay_file(&file("record_opensky = false"), &all_defaulted);
         assert!(!cfg.record_opensky);
+    }
+
+    #[test]
+    fn ais_is_recorded_by_default_on_a_derived_topic() {
+        let mut cfg = defaults();
+        assert!(cfg.record_ais);
+        cfg.overlay_file(&file("mqtt_topic = 'adsb/dev/sbs/raw'"), &all_defaulted);
+        assert_eq!(cfg.feed_config().ais_topic(), "adsb/dev/ais/raw");
+        cfg.overlay_file(
+            &file("record_ais = false\nmqtt_ais_topic = 'lab/ships'"),
+            &all_defaulted,
+        );
+        assert!(!cfg.record_ais);
+        assert_eq!(cfg.feed_config().ais_topic(), "lab/ships");
     }
 
     #[test]
