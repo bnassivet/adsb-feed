@@ -3126,6 +3126,16 @@ require complex batching. `useRef` allows all mutations to complete, then a sing
 live track and any historical appearances. Applying filters uniformly avoids confusion
 where history tracks don't match the active filter state.
 
+**A recorded flight is named after its last *known* callsign.** The receiver writes a
+callsign only on the messages that carry one (MSG,1), so a flight's last stored row
+usually has none. The startup preload (`recordsToFlightTracks`) used to name each
+flight after that row. A callsign search then dropped the receiver's own flight, while
+its OpenSky track passed, because OpenSky puts the callsign on every state. With no
+receiver track on the map, Gaps only had nothing to compare with and drew every
+OpenSky point. `recordsToFlightTracks` now falls back to the flight's last non-empty
+callsign. `recordsToTrack` itself stays last-row (15d4aef): callers holding a
+`FlightSummary` set the callsign from it.
+
 #### 4. History Toggle Persisted to localStorage
 
 **Decision**: The `showHistory` boolean is stored via `useLocalStorage("adsb-show-history")`.
@@ -6127,7 +6137,7 @@ on a command line (`stack.sh` exports it inside a subshell).
 | Bottom bar | `OpenSky: used / limit (24h) · N left`, amber from 70 %, red from 90 % or while rate limited. `limit` is the service's configured allowance (`feeder` → 8,000); `N left` is OpenSky's latest `X-Rate-Limit-Remaining` for `/states` (the whole account), shown once OpenSky has replied, with `/tracks` in its tooltip. Tooltip with the interval |
 | DB History panel | A foldable **OpenSky Credits** section between DB Stats and Time Range, folded by default with the 24 h total in its title; open, it charts credits per hour over the last 24 h, both buckets stacked, with the hourly allowance as a reference line -- always the last 24 h, whatever range the panel shows. Absent when no OpenSky service answers |
 
-**Gaps only / Always** changes two things, and neither starts a track the
+**Gaps only / Always** changes three things, and none of them starts a track the
 receiver never saw (areas do that, in either mode):
 
 - **When a followed aircraft is asked for** (`computeWatch`). Gaps only: once the
@@ -6136,6 +6146,10 @@ receiver never saw (areas do that, in either mode):
 - **What is drawn** (`visibleExternal`, every OpenSky track, areas included). Gaps only
   hides OpenSky's copy of an aircraft while the receiver has a fresh position for it;
   Always draws both.
+- **What recorded OpenSky draws in history** (`recordedOpenSkyItems`, track history
+  and DB History). Gaps only keeps the stretches where the receiver's tracks on the
+  map have no position within the same 20 s, and Always keeps every point. See
+  *OpenSky in track history and the filters*.
 
 The buttons' tooltips (`MODE_TITLES` in `OpenSkyControls.tsx`) say this. They used
 to speak of "selected aircraft", which neither part depends on.

@@ -377,6 +377,9 @@ from OpenSky**.
 - **Gaps only** (default): a selected aircraft is asked of OpenSky once the
   receiver has had no position for it for 20 s, and followed until 5 minutes
   after the loss or 250 NM from the receiver. **Always** shows both side by side.
+  The same switch applies to recorded OpenSky positions in history (**Include
+  OpenSky positions** / **Include OpenSky flights**). Gaps only draws them only
+  where the receiver lost the aircraft.
 - **Draw area**: two clicks on the map. Aircraft show while they are inside it.
   An area up to 25 square degrees costs 1 credit a poll; up to 100, 2.
 - **Fill gaps (OpenSky)** in the details panel draws OpenSky's track of the

@@ -79,3 +79,19 @@ window, so the TTL sweep and the window stay consistent.
   history and in DB History. The backfilled segment shows up after a reload.
   Also check `SELECT count(*) FROM opensky_tracks` against what is drawn.
 - Branch `fix/opensky-tracks-in-history`, commit only (no push).
+
+## Follow-ups (same branch, after the user tried it)
+1. **Drawn as a live gap fill** (f7fff7e). OpenSky history tracks went through the
+   receiver's history layers and looked like the receiver's own. `MapGlInner` now
+   hands them to the OpenSky layer (`OpenSkyMapData.recorded`): violet-ringed
+   points, polled stretches dashed, `/tracks` backfills dotted violet
+   (`opensky_backfilled` per position).
+2. **Follow the Gaps only / Always switch** (d49e6fe). Area polls record the
+   same moments the receiver heard, and the opaque OpenSky dots covered the
+   receiver's. In Gaps only, only stretches with no receiver position within
+   20 s are drawn, joined to the receiver's track by line-only points.
+3. **Last known callsign** (91d6ce4). The receiver's flight was missing from
+   history under a callsign search. Its last row had no callsign, so it failed
+   the filter, Gaps only saw no receiver track, and everything looked like
+   OpenSky. `recordsToFlightTracks` now takes the last non-empty callsign.
+
