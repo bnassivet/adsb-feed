@@ -637,7 +637,9 @@ export interface RecordedOpenSkyFlight {
   callsign: string | null;
   points: OpenSkyPoint[];
   /** Per point: from a `/tracks` backfill (true) or a polled state (false). */
-  backfilled: boolean[];
+  backfilled: boolean[];  /** Per point: whether it gets a dot. False for a point that only joins a
+   *  gap to the receiver's track. Absent: every point. */
+  dot?: boolean[];
 }
 
 /** How an area is drawn: a pinned one must read as different at a glance. */

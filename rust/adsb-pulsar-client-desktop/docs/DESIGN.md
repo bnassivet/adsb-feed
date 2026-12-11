@@ -6305,7 +6305,22 @@ layer as `OpenSkyMapData.recorded` (`recordedOpenSkyItems`). Every position is a
 violet-ringed dot. Polled stretches are a dashed trail in the altitude colour,
 and backfilled ones (`opensky_backfilled`, set per position when states and
 `/tracks` waypoints are merged) are dotted violet. Runs share their joining
-point, so the line is unbroken. A click selects the history track, as before;
+point, so the line is unbroken.
+
+They follow the OpenSky mode (`adsb-opensky-mode`), as live gap filling does,
+because the recorder stores every poll on the bus, area polls included, and
+OpenSky then has the aircraft at the same moments as the receiver. Drawn on top
+of the receiver's fainter history dots, the two could not be told apart. In
+`gaps` (the default), `recordedOpenSkyItems` keeps only the stretches where
+the receiver tracks on the map have no position of that HEX within
+`GAP_THRESHOLD_MS` (20 s, `receiverTimesByHex` + a binary search). Each
+stretch is one `recorded` item under the flight's key, with the bordering
+covered point at each end kept for the line only (`dot: false`, no curtain),
+so the gap joins the receiver's track. A receiver track that is filtered or
+hidden covers nothing, so OpenSky fills in for it. An aircraft the receiver
+never heard is drawn whole. In `always`, every OpenSky point is drawn.
+
+A click selects the history track, as before;
 a selected one hangs a 3D curtain like the other OpenSky flights. Their table
 rows carry the OSKY badge. Live OpenSky tracks are not moved into history as they age out,
 because the database already holds them.

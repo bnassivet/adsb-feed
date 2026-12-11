@@ -253,4 +253,16 @@ describe("openSkyLegSets with recorded OpenSky flights", () => {
     const [set] = openSkyLegSets(data, new Set(["osky:C_0"]));
     expect(set.curtain.map((t) => t.positions)).toEqual([[[44, -1, 1_000]]]);
   });
+
+  it("hangs no curtain under a line-only point", () => {
+    const data: OpenSkyMapData = {
+      ...EMPTY_OPENSKY_MAP,
+      recorded: [{
+        key: "osky:C_0", hex: "C", callsign: null, backfilled: [false, false], dot: [false, true],
+        points: [{ lat: 44, lng: -1, time: 1, altitude: 1_000 }, { lat: 45, lng: -1, time: 2, altitude: 2_000 }],
+      }],
+    };
+    const [set] = openSkyLegSets(data, new Set(["osky:C_0"]));
+    expect(set.curtain.map((t) => t.positions)).toEqual([[[45, -1, 2_000]]]);
+  });
 });

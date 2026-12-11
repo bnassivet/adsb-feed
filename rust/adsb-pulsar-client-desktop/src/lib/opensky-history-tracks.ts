@@ -11,7 +11,7 @@
  * fetched.
  */
 import { recordsToFlightTracks } from "./history-convert";
-import { OPENSKY_KEY_PREFIX, type OpenSkyWaypoint, type RecordedOpenSkyFlight } from "./opensky";
+import { GAP_THRESHOLD_MS, OPENSKY_KEY_PREFIX, type OpenSkyMode, type OpenSkyWaypoint, type RecordedOpenSkyFlight } from "./opensky";
 import { isColumnar, trackKey, type AircraftTrack, type OpenSkyStateRow, type OpenSkyTrackRow, type PositionRecord } from "./types";
 
 /** Whether a track came from OpenSky, live or history. */
@@ -118,13 +118,83 @@ export function splitOpenSkyTracks(tracks: AircraftTrack[]): { own: AircraftTrac
   return { own, opensky };
 }
 
+/** The receiver's position times (epoch ms) per HEX, sorted, NaN left out. */
+export function receiverTimesByHex(tracks: AircraftTrack[]): Map<string, Float64Array> {
+  const lists = new Map<string, number[]>();
+  for (const t of tracks) {
+    if (!t.position_times) continue;
+    let list = lists.get(t.hex_ident);
+    if (!list) lists.set(t.hex_ident, (list = []));
+    for (const ms of t.position_times) if (!Number.isNaN(ms)) list.push(ms);
+  }
+  const out = new Map<string, Float64Array>();
+  for (const [hex, list] of lists) out.set(hex, Float64Array.from(list).sort());
+  return out;
+}
+
+/** Whether a sorted time list has a time within `toleranceMs` of `ms`. */
+function isCovered(times: Float64Array, ms: number, toleranceMs: number): boolean {
+  let lo = 0;
+  let hi = times.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (times[mid] < ms) lo = mid + 1;
+    else hi = mid;
+  }
+  // times[lo] is the first at or after ms; times[lo - 1] the last before.
+  return (lo < times.length && times[lo] - ms <= toleranceMs) || (lo > 0 && ms - times[lo - 1] <= toleranceMs);
+}
+
+/**
+ * In "gaps" mode, the stretches of a flight the receiver lacks: runs of
+ * points with no receiver position within `GAP_THRESHOLD_MS`, each with its
+ * bordering covered point at either end as a line-only point (`dot: false`),
+ * so the gap joins the receiver's track. A flight the receiver never covers
+ * is returned whole.
+ */
+function gapRuns(item: RecordedOpenSkyFlight, times: Float64Array | undefined): RecordedOpenSkyFlight[] {
+  if (!times || times.length === 0) return [item];
+  const covered = item.points.map((p) => isCovered(times, p.time * 1000, GAP_THRESHOLD_MS));
+  if (!covered.some(Boolean)) return [item];
+  const runs: RecordedOpenSkyFlight[] = [];
+  const n = item.points.length;
+  let i = 0;
+  while (i < n) {
+    if (covered[i]) {
+      i++;
+      continue;
+    }
+    let end = i;
+    while (end < n && !covered[end]) end++;
+    const from = i > 0 ? i - 1 : i;
+    const to = end < n ? end : n - 1;
+    runs.push({
+      ...item,
+      points: item.points.slice(from, to + 1),
+      backfilled: item.backfilled.slice(from, to + 1),
+      dot: covered.slice(from, to + 1).map((c) => !c),
+    });
+    i = end;
+  }
+  return runs;
+}
+
+/** How recorded OpenSky flights meet the receiver's, as live gap filling does. */
+export interface RecordedOpenSkyOptions {
+  /** "gaps": only where the receiver has no position. "always": everything. */
+  mode: OpenSkyMode;
+  /** The receiver's position times per HEX (`receiverTimesByHex`). */
+  receiverTimes: Map<string, Float64Array>;
+}
+
 /**
  * Recorded OpenSky tracks as the OpenSky layer draws them: each position a
  * point (time in epoch s, like waypoints), flagged backfilled or polled. A
- * track without flags reads as all polled.
+ * track without flags reads as all polled. In "gaps" mode only what the
+ * receiver lacks is kept (`gapRuns`), so OpenSky never covers its points.
  */
-export function recordedOpenSkyItems(tracks: AircraftTrack[]): RecordedOpenSkyFlight[] {
-  return tracks.map((t) => {
+export function recordedOpenSkyItems(tracks: AircraftTrack[], options?: RecordedOpenSkyOptions): RecordedOpenSkyFlight[] {
+  const items = tracks.map((t): RecordedOpenSkyFlight => {
     const p = t.positions;
     const times = t.position_times;
     const points = Array.from({ length: p.length }, (_, i) => {
@@ -144,6 +214,8 @@ export function recordedOpenSkyItems(tracks: AircraftTrack[]): RecordedOpenSkyFl
       backfilled: points.map((_, i) => t.opensky_backfilled?.[i] ?? false),
     };
   });
+  if (options?.mode !== "gaps") return items;
+  return items.flatMap((item) => gapRuns(item, options.receiverTimes.get(item.hex)));
 }
 
 /** Adds OpenSky history tracks to the history map, in place. */
