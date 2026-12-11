@@ -4159,7 +4159,7 @@ The flight list in `DBHistoryContent` supports multi-selection:
 The flight list can include flights known only from OpenSky. This is an option, the **Include OpenSky flights** checkbox under the time range. It is off by default and kept under `adsb-dbhist-include-opensky`.
 
 - **Off.** Browse doesn't query OpenSky at all: every flight is a receiver flight from the `flights` table, and Source reads Receiver.
-- **On.** Browse also reads the range's stored OpenSky states (`query_opensky_history_arrow`). This is one table, so it works over Quack. `openSkyRowsToHistoryTracks` splits the states into flights at a 1 h gap, the same `gap_threshold_ms` the receiver's flights use. A failure, such as a server that doesn't record OpenSky, leaves the receiver's list as it was. Changing the checkbox after a browse runs that browse again.
+- **On.** Browse also reads the range's stored OpenSky states (`query_opensky_history_arrow`) and the stored flights fetched from `/tracks` that overlap it (`query_opensky_tracks_history`, the gap filler's backfills). Each is one table, so both work over Quack. `openSkyTrackRowsToRecords` clips the flights' waypoints to the range, and `openSkyRowsToHistoryTracks` merges them with the states (a waypoint on a state's second is dropped) and splits the result into flights at a 1 h gap, the same `gap_threshold_ms` the receiver's flights use. A flight known only from `/tracks` is therefore listed too, including one whose states retention has pruned. Each read fails on its own. A failure, such as a server that doesn't record OpenSky, leaves the receiver's list as it was. Changing the checkbox after a browse runs that browse again.
 - **Source** (`mergeFlightSources`, `lib/db-flight-sources.ts`, run in the browse reducer):
   - **Mixed**: a receiver flight that an OpenSky flight of the same aircraft overlaps in time, touching edges included.
   - **Receiver**: any other receiver flight.
@@ -6288,7 +6288,13 @@ transmission type.
 `adsb-history-include-opensky`, off by default) makes `AircraftTrackingContext`
 load the recorded `opensky_states` over the history window
 (`query_opensky_history_arrow` → `query_opensky_states_range_arrow_sync`, Arrow
-IPC, grouped by icao24, oldest first; there is no JSON variant) into the history map. They become **OpenSky tracks of their own**,
+IPC, grouped by icao24, oldest first; there is no JSON variant) into the history map, together with
+the stored `/tracks` flights that overlap the window (`query_opensky_tracks_history` →
+`query_opensky_tracks_range_sync`, JSON: few rows, each a path). The waypoints are
+clipped to the window and merged with the states before the split, so a
+backfilled flight is one track whichever way it was fetched; on the same second
+the state wins, since it carries speed and vertical rate. Either read may fail
+alone without taking the other down. They become **OpenSky tracks of their own**,
 split into flights like the receiver's (`openSkyRowsToHistoryTracks`), keyed
 `osky:<HEX>_<n>`, `source: "opensky"`, and never merged into the receiver's
 track for the same aircraft. Turning it off removes them; changing the window

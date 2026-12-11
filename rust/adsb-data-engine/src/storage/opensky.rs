@@ -266,6 +266,46 @@ impl StorageHandle {
         Ok(found)
     }
 
+    /// Every stored flight that overlaps `[start_ms, end_ms]` (epoch ms),
+    /// grouped by icao24 and oldest first, at most `limit`: what track history
+    /// and DB History add to the states. Settled or not: history draws what
+    /// was fetched.
+    pub fn query_opensky_tracks_range_sync(
+        &self,
+        start_ms: i64,
+        end_ms: i64,
+        limit: u32,
+    ) -> Result<Vec<OpenSkyTrackRecord>, StorageError> {
+        let storage = self.opensky_lock()?;
+        let mut stmt = storage.conn.prepare(&format!(
+            "SELECT {TRACK_COLUMNS} FROM opensky_tracks \
+             WHERE start_time_s * 1000 <= ? AND end_time_s * 1000 >= ? \
+             ORDER BY icao24, start_time_s LIMIT ?"
+        ))?;
+        let rows = stmt
+            .query_map(
+                duckdb::params![end_ms, start_ms, limit as i64],
+                track_from_row,
+            )?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Lists stored flights overlapping a range (async via spawn_blocking).
+    pub async fn query_opensky_tracks_range(
+        &self,
+        start_ms: i64,
+        end_ms: i64,
+        limit: u32,
+    ) -> Result<Vec<OpenSkyTrackRecord>, StorageError> {
+        let handle = self.clone();
+        tokio::task::spawn_blocking(move || {
+            handle.query_opensky_tracks_range_sync(start_ms, end_ms, limit)
+        })
+        .await
+        .map_err(|e| StorageError::Query(format!("Task join error: {e}")))?
+    }
+
     /// Counts stored states whose position time falls in `[start_ms, end_ms]`
     /// (epoch ms, either bound optional), like `get_raw_message_count_sync`.
     pub fn get_opensky_state_count_sync(
@@ -631,6 +671,54 @@ mod tests {
             s.find_opensky_track_sync("3c6444", 8_000).unwrap(),
             Some(track(1_000, 9_000, 20_000))
         );
+    }
+
+    fn track_of(icao: &str, start: i64, end: i64) -> OpenSkyTrackRecord {
+        OpenSkyTrackRecord {
+            icao24: icao.into(),
+            ..track(start, end, end + OPENSKY_TRACK_SETTLED_S)
+        }
+    }
+
+    #[test]
+    fn lists_every_stored_flight_overlapping_a_range() {
+        let s = storage();
+        for t in [
+            track_of("3c6444", 100, 200),     // before the range
+            track_of("3c6444", 300, 600),     // straddles its start
+            track_of("39de4f", 700, 800),     // inside
+            track_of("4ca7b2", 900, 1_500),   // straddles its end
+            track_of("3c6444", 2_000, 2_100), // after
+        ] {
+            s.upsert_opensky_track_sync(&t).unwrap();
+        }
+        let got: Vec<(String, i64)> = s
+            .query_opensky_tracks_range_sync(400_000, 1_000_000, 10)
+            .unwrap()
+            .into_iter()
+            .map(|t| (t.icao24, t.start_time_s))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("39de4f".to_string(), 700),
+                ("3c6444".to_string(), 300),
+                ("4ca7b2".to_string(), 900),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn the_track_range_query_honours_its_limit_asynchronously() {
+        let s = storage();
+        s.upsert_opensky_track_sync(&track_of("3c6444", 100, 200))
+            .unwrap();
+        s.upsert_opensky_track_sync(&track_of("39de4f", 100, 200))
+            .unwrap();
+        let rows = s.query_opensky_tracks_range(0, 1_000_000, 1).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        // The stored path comes back verbatim, for the frontend to parse.
+        assert_eq!(rows[0].path_json, track_of("39de4f", 100, 200).path_json);
     }
 
     #[test]

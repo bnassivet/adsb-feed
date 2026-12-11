@@ -1218,6 +1218,8 @@ describe("DBHistoryContent flight sources", () => {
   let trajectoryQueries: unknown[];
 
   let openSkyQueries: number;
+  /** What `query_opensky_tracks_history` answers: the stored /tracks flights. */
+  let fetchedFlights: unknown;
 
   beforeEach(() => {
     localStorage.clear();
@@ -1225,6 +1227,7 @@ describe("DBHistoryContent flight sources", () => {
     clearMockResponses();
     trajectoryQueries = [];
     openSkyQueries = 0;
+    fetchedFlights = [];
   });
 
   async function renderList(props: Record<string, unknown> = {}, openSky: ArrayBuffer | null = openSkyStatesIPC(states)) {
@@ -1236,6 +1239,7 @@ describe("DBHistoryContent flight sources", () => {
         return openSky;
       });
     }
+    mockInvokeResponse("query_opensky_tracks_history", fetchedFlights);
     mockInvokeResponse("get_trajectories_batch_arrow", (args: { queries: unknown }) => {
       trajectoryQueries.push(args.queries);
       return buildMockArrowIPC([
@@ -1260,6 +1264,19 @@ describe("DBHistoryContent flight sources", () => {
     expect(sourceOf("D4E5F6_0")).toBe("Receiver");
     expect(sourceOf("osky:3C6444_0")).toBe("OpenSky");
     expect(within(screen.getByTestId("dbhist-load-osky:3C6444_0")).getByText("DLH9LF")).toBeInTheDocument();
+  });
+
+  it("lists a flight known only from /tracks as an OpenSky flight", async () => {
+    // Inside the 24 h window the browse asks for.
+    const t0 = Math.floor(Date.now() / 1000) - 3600;
+    fetchedFlights = [{
+      icao24: "4ca7b2", callsign: "RYR1AB", start_time_s: t0, end_time_s: t0 + 600, fetched_ms: 0, waypoint_count: 2,
+      path_json: JSON.stringify([t0, t0 + 600].map((time) => ({ time, latitude: 48, longitude: -1, altitude_ft: 30000, track_deg: 90, on_ground: false }))),
+    }];
+    await renderList();
+    await waitFor(() => expect(screen.getByTestId("dbhist-load-osky:4CA7B2_0")).toBeInTheDocument());
+    expect(sourceOf("osky:4CA7B2_0")).toBe("OpenSky");
+    expect(within(screen.getByTestId("dbhist-load-osky:4CA7B2_0")).getByText("RYR1AB")).toBeInTheDocument();
   });
 
   it("filters the list by source", async () => {
