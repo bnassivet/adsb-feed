@@ -100,7 +100,7 @@
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src-tauri/tauri.conf.json": {
-    "mtime": 1796935392.576146,
+    "mtime": 1796944836.171779,
     "ast_hash": "3dbcb0a767ef8b5339642a351aa60bb4",
     "semantic_hash": ""
   },
@@ -135,23 +135,23 @@
     "semantic_hash": "da0a2e649e05e21d5a061a3b035c6076"
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src-tauri/src/bridge.rs": {
-    "mtime": 1796411440.0287988,
-    "ast_hash": "fe1744edf6e340295e0e305bf405b7ac",
+    "mtime": 1796945623.436612,
+    "ast_hash": "e48dfd965ceb7062c14ee7966ce0ebe0",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src-tauri/src/lib.rs": {
-    "mtime": 1796598865.261327,
-    "ast_hash": "e79f872773d012d0edcd0de2aa573a43",
+    "mtime": 1796976655.22714,
+    "ast_hash": "389103ef9647992398c42f9dd23f52e2",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src-tauri/src/commands.rs": {
-    "mtime": 1796598865.2611837,
-    "ast_hash": "b2671f5b6e3aa08b7d7088e100f8373e",
+    "mtime": 1796976655.2267213,
+    "ast_hash": "260f98d64d0b270e7fe6d6b70f1902c5",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src-tauri/src/state.rs": {
-    "mtime": 1796598865.2615435,
-    "ast_hash": "754b6337a8824aaddac1d3f6c7f5d901",
+    "mtime": 1796945618.2191684,
+    "ast_hash": "4685f8b1c914c8a697a36728b7540b1b",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src-tauri/src/main.rs": {
@@ -190,8 +190,8 @@
     "semantic_hash": "7be5aa3cf0104bf1d223624473c2fff8"
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/app/page.tsx": {
-    "mtime": 1796940491.0992486,
-    "ast_hash": "e131c6af8a75dfb966cdd5c1d0d5e674",
+    "mtime": 1796946004.1299548,
+    "ast_hash": "c26dc76798f22ead20052abd02524706",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/app/settings/page.tsx": {
@@ -220,8 +220,8 @@
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/components/AircraftTable.tsx": {
-    "mtime": 1796841624.2108052,
-    "ast_hash": "a0987322e81b8d8cb8f26bad28d07f66",
+    "mtime": 1796978813.0991244,
+    "ast_hash": "dbb21e299ed65a74e21f30d15de51d7b",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/components/MapTileToggle.tsx": {
@@ -230,7 +230,7 @@
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/components/Filters.tsx": {
-    "mtime": 1796935351.2460775,
+    "mtime": 1796944836.1725705,
     "ast_hash": "aca21785c660cc785e6ac822da755876",
     "semantic_hash": ""
   },
@@ -245,8 +245,8 @@
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/components/AircraftDetailsPanel.tsx": {
-    "mtime": 1795731975.3570378,
-    "ast_hash": "859e6458a49b79c15d943e4005307025",
+    "mtime": 1796949729.0596519,
+    "ast_hash": "f3f34e858ec666ad46083b9069d09d68",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/components/EventsOfInterestPanel.tsx": {
@@ -255,7 +255,7 @@
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/components/Map.tsx": {
-    "mtime": 1796935351.2461984,
+    "mtime": 1796944836.1729312,
     "ast_hash": "8c092f841a99219487ce5abac098f2d0",
     "semantic_hash": ""
   },
@@ -270,7 +270,7 @@
     "semantic_hash": "3584eb1e3e180449b9c13a67165c7aca"
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/components/LeftPanel.tsx": {
-    "mtime": 1796935351.2457662,
+    "mtime": 1796944836.172758,
     "ast_hash": "f2d0c0c76c26ed6ff1206357f43e15e5",
     "semantic_hash": ""
   },
@@ -285,8 +285,8 @@
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/components/DBHistoryContent.tsx": {
-    "mtime": 1796418883.841628,
-    "ast_hash": "18436316ef39757fc6db5d646316f075",
+    "mtime": 1796975659.8887892,
+    "ast_hash": "32583855e549154d9e5d39266c727e34",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/components/ConnectionStatus.tsx": {
@@ -320,8 +320,8 @@
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/components/__tests__/DBHistoryContent.test.tsx": {
-    "mtime": 1796418883.842395,
-    "ast_hash": "c393179c4b0efbdc3119e520d8c403ac",
+    "mtime": 1796975659.8890307,
+    "ast_hash": "09f04b47695356436ef35554390768ad",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/components/__tests__/MapContextMenu.test.tsx": {
@@ -500,8 +500,8 @@
     "semantic_hash": "6304db3375c75a0808ce01f590fad34c"
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/commands.ts": {
-    "mtime": 1796418883.8440757,
-    "ast_hash": "e4bc204276c9f4fcaefa59d6328a9e31",
+    "mtime": 1796976655.2277997,
+    "ast_hash": "05f2513bffc0185e9650eccef8810b5c",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/geojson.ts": {
@@ -550,8 +550,8 @@
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/browse-reducer.ts": {
-    "mtime": 1796285199.048275,
-    "ast_hash": "ee887859385a596d9f8c7a08a9242bda",
+    "mtime": 1796975467.3208802,
+    "ast_hash": "d3fb5b4540ed034898ed9a70ba34c047",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/db-history-analytics.ts": {
@@ -585,8 +585,8 @@
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/__tests__/commands.test.ts": {
-    "mtime": 1796418883.843768,
-    "ast_hash": "ed7bff9daf079adf6f82f8fa07671bad",
+    "mtime": 1796976655.228272,
+    "ast_hash": "bbfee0bb9f98e187ee37a220f42b7d28",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/__tests__/geo.test.ts": {
@@ -640,8 +640,8 @@
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/__tests__/browse-reducer.test.ts": {
-    "mtime": 1796285199.048013,
-    "ast_hash": "87705b2d2397a37d0d688839a99b2e7c",
+    "mtime": 1796975467.3207705,
+    "ast_hash": "5539c32e43f6e933aa4adbcc11847e47",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/__tests__/subsample.test.ts": {
@@ -680,8 +680,8 @@
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-data-engine/src/lib.rs": {
-    "mtime": 1796598865.254904,
-    "ast_hash": "2f70a8269f67e8f3319a1317a8a9e53e",
+    "mtime": 1796945623.5508955,
+    "ast_hash": "c527103e45dd0ba7e02a6020ce00afc0",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-data-engine/src/geo.rs": {
@@ -710,8 +710,8 @@
     "semantic_hash": "b46f39906549868f60ff2d43348715fb"
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/README.md": {
-    "mtime": 1796775831.6023128,
-    "ast_hash": "1324da9f7ac494935ce5ae13e93ed33e",
+    "mtime": 1796944836.1702714,
+    "ast_hash": "503a64075b8e88f6d9a18aea87d31e28",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/CLAUDE.md": {
@@ -755,13 +755,13 @@
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/README.md": {
-    "mtime": 1796940576.3385327,
+    "mtime": 1796944836.1704664,
     "ast_hash": "4c6d28c70dba924d22cd6a8d2850f437",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/CLAUDE.md": {
-    "mtime": 1796775831.6027155,
-    "ast_hash": "a7fb382b5ca5f007ac16c82238c2b604",
+    "mtime": 1796978867.7028883,
+    "ast_hash": "9d9de5d6e9727821afe8c503574a30a1",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/docs/architecture-ipc-animated.html": {
@@ -775,8 +775,8 @@
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/docs/DESIGN.md": {
-    "mtime": 1796940576.3383203,
-    "ast_hash": "cb5bcdac28562bad5fa0cdded2ef9141",
+    "mtime": 1796978867.7021723,
+    "ast_hash": "820af40ffe10f6a08d7dfd96f6af968a",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/docs/plans/2026-02-22-imported-tracks-selection-design.md": {
@@ -1655,8 +1655,8 @@
     "semantic_hash": "8a9ec4ec30a7df15e340c23d0de69cce"
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/README.md": {
-    "mtime": 1796813086.5952916,
-    "ast_hash": "080199d0e3c7a4ab8ee428edebcf9280",
+    "mtime": 1796944836.1518285,
+    "ast_hash": "bd33c5abc2a191587ea5c665b5732872",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/CLAUDE.md": {
@@ -2380,8 +2380,8 @@
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-data-engine/src/ingest.rs": {
-    "mtime": 1796411440.0246189,
-    "ast_hash": "e1a87f0b29c740f09cbbf011dd46c64e",
+    "mtime": 1796945623.5505843,
+    "ast_hash": "fe0cf70e67c085a4abcd6d896f312563",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/scripts/install-skills.sh": {
@@ -2480,7 +2480,7 @@
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/scripts/tauri-dev-config.py": {
-    "mtime": 1796935392.5764165,
+    "mtime": 1796944836.175575,
     "ast_hash": "0e8ffae3bc7512c1179b4d0c0c21372b",
     "semantic_hash": ""
   },
@@ -7580,8 +7580,8 @@
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/.run/weather-cache.json": {
-    "mtime": 1796940449.6931427,
-    "ast_hash": "fa7e906c05cbd6fc11386c4f72ba10f7",
+    "mtime": 1796975945.2807574,
+    "ast_hash": "38c1e390878d122478cbd79eade45d64",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/docs/plans/2026-09-14-weather-layer-design.md": {
@@ -7975,7 +7975,7 @@
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/__tests__/csp.test.ts": {
-    "mtime": 1796935382.0902817,
+    "mtime": 1796944836.1740942,
     "ast_hash": "3dcc53df4f12ef03dbc1f40b6945f638",
     "semantic_hash": ""
   },
@@ -10815,8 +10815,8 @@
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/docs/map-layers-external-endpoints.svg": {
-    "mtime": 1796813086.5954585,
-    "ast_hash": "063d98922faaf69bc04624e344e925d7",
+    "mtime": 1796944836.1520317,
+    "ast_hash": "c2d2b6e93049bc194fe14037ba5d4b81",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-data-server/src/flight_info.rs": {
@@ -10830,8 +10830,8 @@
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/components/FlightInfoSection.tsx": {
-    "mtime": 1795559108.732963,
-    "ast_hash": "4b5d756060dd14ded868cfe3349b6a2b",
+    "mtime": 1796946004.1311483,
+    "ast_hash": "4dc562f21f9fc6a3dd205cd66d3d2bb7",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/components/__tests__/AircraftDetailsPanel.flightInfo.test.tsx": {
@@ -11170,8 +11170,8 @@
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/components/OpenSkyControls.tsx": {
-    "mtime": 1796313010.3415375,
-    "ast_hash": "4b51104f3b934207b79eb83307b94ebb",
+    "mtime": 1796974818.1319857,
+    "ast_hash": "11507b170b61380ddd85ed7aaf8986e9",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/components/__tests__/OpenSkyCreditsChart.test.tsx": {
@@ -11185,8 +11185,8 @@
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/components/__tests__/OpenSkyControls.test.tsx": {
-    "mtime": 1796313010.3419018,
-    "ast_hash": "e1a7ece1242710e97345df10267a7b99",
+    "mtime": 1796974810.7333944,
+    "ast_hash": "5566f40df31d62ebba2a01542f4d4129",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/hooks/useOpenSkyWatch.ts": {
@@ -11255,8 +11255,8 @@
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/.run/opensky-state.json": {
-    "mtime": 1796935336.4167595,
-    "ast_hash": "8e456207015377ae87df0de187cc8472",
+    "mtime": 1796978693.8666463,
+    "ast_hash": "5f2756b8f1152ed72ef789c84158802a",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-data-server/src/opensky.rs": {
@@ -11265,8 +11265,8 @@
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-data-engine/src/storage/opensky.rs": {
-    "mtime": 1796411440.0256307,
-    "ast_hash": "03c55a6b17fe1e830ec9d209cfa695f8",
+    "mtime": 1796976655.2274113,
+    "ast_hash": "9c0704ecb0fb9c704859ef55e39055ea",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/components/TrackContextMenu.tsx": {
@@ -11325,8 +11325,8 @@
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/contexts/__tests__/openSkyHistory.test.tsx": {
-    "mtime": 1796411440.0315459,
-    "ast_hash": "3d62a42bb54149885532ea6852983fec",
+    "mtime": 1796976655.2285726,
+    "ast_hash": "460b13f7b2ccbb6766121fb60df7019b",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/opensky-history-tracks.ts": {
@@ -11395,23 +11395,23 @@
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/components/data-grid/ColumnFilter.tsx": {
-    "mtime": 1796285199.0472815,
-    "ast_hash": "1991a436b823348d788268a102ea0558",
+    "mtime": 1796947282.5347097,
+    "ast_hash": "30d8c138e7e621296911133b81b7a8b3",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/components/data-grid/DataGrid.tsx": {
-    "mtime": 1796598865.2624369,
-    "ast_hash": "a05dda01ecdc4dea67afc2d38cd3f49e",
+    "mtime": 1796978813.0937529,
+    "ast_hash": "96732174fdd120435830e5686a98b089",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/components/data-grid/DataGridToolbar.tsx": {
-    "mtime": 1796285199.0474627,
-    "ast_hash": "8ba66e5031ddfa07f1f7677087eed404",
+    "mtime": 1796978813.09646,
+    "ast_hash": "1f47be5d98621ec9cf47e4928abe4c8f",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/components/data-grid/__tests__/DataGrid.test.tsx": {
-    "mtime": 1796598865.2626083,
-    "ast_hash": "1c16554048f11f1294b36fbd3b0562a4",
+    "mtime": 1796978623.3356342,
+    "ast_hash": "06a12c20ec21573a72b53b91de1b3f1b",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/data-grid/flatten-groups.ts": {
@@ -11420,23 +11420,23 @@
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/data-grid/pipeline.ts": {
-    "mtime": 1796285199.0488296,
-    "ast_hash": "ec476faa4da6826faab9ddc773b6af21",
+    "mtime": 1796946640.477496,
+    "ast_hash": "3116a1fb543260ce66731d953b887c9b",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/data-grid/filter-fns.ts": {
-    "mtime": 1796285199.0486789,
-    "ast_hash": "8f2c690599d1c67492c6e03950bd8311",
+    "mtime": 1796947282.53442,
+    "ast_hash": "ceb8c1e2e3020b2bea5f8f224b88e8b9",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/data-grid/__tests__/pipeline.test.ts": {
-    "mtime": 1796285199.0486047,
-    "ast_hash": "940555f2c8904df67decfcb763af858c",
+    "mtime": 1796946621.162063,
+    "ast_hash": "939ec146db2dbe7b926ae1487b0de71d",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/data-grid/__tests__/filter-fns.test.ts": {
-    "mtime": 1796285199.0484266,
-    "ast_hash": "0221979047011468efb7e1bb5b07f988",
+    "mtime": 1796947262.6792607,
+    "ast_hash": "f47ae93da3fdb0742bd251478e2579dd",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/data-grid/__tests__/flatten-groups.test.ts": {
@@ -11455,8 +11455,8 @@
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/components/db-history/flightColumns.tsx": {
-    "mtime": 1796285199.047723,
-    "ast_hash": "5c63c3d41eb4997100a9603e0682f320",
+    "mtime": 1796975639.7698941,
+    "ast_hash": "0697f3aa8e97178af56e8af2c1c21ff4",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/docs/plans/2026-12-03-db-history-flight-list-data-grid.md": {
@@ -12020,7 +12020,7 @@
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/components/map-gl/MapGlInner.tsx": {
-    "mtime": 1796940491.0989332,
+    "mtime": 1796944836.1732996,
     "ast_hash": "d9850a3e7e27c2345208b6c3aa0f3efd",
     "semantic_hash": ""
   },
@@ -12090,7 +12090,7 @@
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/map-gl/style.ts": {
-    "mtime": 1796940478.2607524,
+    "mtime": 1796944836.1750748,
     "ast_hash": "5fde7a21b8a569b553eff4fa0e7d32a3",
     "semantic_hash": ""
   },
@@ -12280,7 +12280,7 @@
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/map-gl/__tests__/style.test.ts": {
-    "mtime": 1796940478.2596748,
+    "mtime": 1796944836.174901,
     "ast_hash": "71f2401df3c8942168d75050e63495db",
     "semantic_hash": ""
   },
@@ -12495,63 +12495,163 @@
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/components/CloudControls.tsx": {
-    "mtime": 1796940463.3156185,
+    "mtime": 1796944836.1723235,
     "ast_hash": "9983076e0e593b00673fde4f6f59646c",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/components/__tests__/CloudControls.test.tsx": {
-    "mtime": 1796940448.3348176,
+    "mtime": 1796944836.1730533,
     "ast_hash": "3dd4d3fc9e9efc4e7a91a3869a972161",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/hooks/useCloudLayer.ts": {
-    "mtime": 1796940436.8373897,
+    "mtime": 1796944836.173547,
     "ast_hash": "9dbd2f77bb58f8f4fc99e00ac027419a",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/hooks/__tests__/useCloudLayer.test.ts": {
-    "mtime": 1796940430.370768,
+    "mtime": 1796944836.1734447,
     "ast_hash": "38ea0b270c09c7c9c53c2e99c1e6d510",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/clouds.ts": {
-    "mtime": 1796940311.517585,
+    "mtime": 1796944836.1746533,
     "ast_hash": "0319ecb42fcd26fc053270dcb2403a34",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/wms.ts": {
-    "mtime": 1796940491.085427,
+    "mtime": 1796944836.1752586,
     "ast_hash": "42f5f042633eac24c9b1b8a5876cb097",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/__tests__/clouds.test.ts": {
-    "mtime": 1796940311.424777,
+    "mtime": 1796944836.1738977,
     "ast_hash": "e3e581776a919dbb7cc1ad9ac69fc929",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/docs/plans/2026-12-10-cloud-layer-eumetsat.md": {
-    "mtime": 1796940576.3386836,
-    "ast_hash": "37ca5a36653e94ac5cbb48c0ade05890",
+    "mtime": 1796944836.1716423,
+    "ast_hash": "314c28aab413c3e4aa24d3f3fba8d13b",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/cloud-protocol.ts": {
-    "mtime": 1796940373.1397595,
+    "mtime": 1796944836.1742697,
     "ast_hash": "a441ff11122f106f5ed58113683bb20c",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/cloud-raster.ts": {
-    "mtime": 1796940463.2927322,
+    "mtime": 1796944836.174522,
     "ast_hash": "386be197742c516c448362f7105ba3db",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/__tests__/cloud-protocol.test.ts": {
-    "mtime": 1796940384.3105967,
+    "mtime": 1796944836.1736615,
     "ast_hash": "ec94eb2d3593e1da3d5ada8a1a7525d1",
     "semantic_hash": ""
   },
   "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/__tests__/cloud-raster.test.ts": {
-    "mtime": 1796940326.9099681,
+    "mtime": 1796944836.17379,
     "ast_hash": "8c8b6d000ceb4587461036abf06daf32",
+    "semantic_hash": ""
+  },
+  "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/components/AircraftMessagesTable.tsx": {
+    "mtime": 1796978708.4660044,
+    "ast_hash": "8a2d18d8698bf0f0d1cac0b1cdba5070",
+    "semantic_hash": ""
+  },
+  "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/components/DetailsSection.tsx": {
+    "mtime": 1796945813.3925292,
+    "ast_hash": "0512900453e94f93e9167b27f39027db",
+    "semantic_hash": ""
+  },
+  "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/components/aircraft-messages/columns.tsx": {
+    "mtime": 1796971677.172093,
+    "ast_hash": "2010c887bd99ac29f07b8ec08b256319",
+    "semantic_hash": ""
+  },
+  "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/components/__tests__/DetailsSection.test.tsx": {
+    "mtime": 1796945813.2345831,
+    "ast_hash": "59b4b9c00cd62e2d16bed7b18aafcbca",
+    "semantic_hash": ""
+  },
+  "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/components/__tests__/AircraftDetailsPanel.sections.test.tsx": {
+    "mtime": 1796949709.0807936,
+    "ast_hash": "d17fe16c30647cf6fc356d6e88251218",
+    "semantic_hash": ""
+  },
+  "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/components/__tests__/AircraftMessagesTable.test.tsx": {
+    "mtime": 1796971686.8455422,
+    "ast_hash": "5de508b1e92160d313dd955701dce3b1",
+    "semantic_hash": ""
+  },
+  "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/hooks/useDetailsSections.ts": {
+    "mtime": 1796945813.3211246,
+    "ast_hash": "c104038ab6537dd249cbe846f3020ce8",
+    "semantic_hash": ""
+  },
+  "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/hooks/useAircraftMessages.ts": {
+    "mtime": 1796974445.0833867,
+    "ast_hash": "fcf517935f3be2c2ab1927d8a798248a",
+    "semantic_hash": ""
+  },
+  "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/hooks/__tests__/useAircraftMessages.test.tsx": {
+    "mtime": 1796974435.215402,
+    "ast_hash": "5b7515ba8017c674b56819386ccac939",
+    "semantic_hash": ""
+  },
+  "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/aircraft-messages.ts": {
+    "mtime": 1796974445.0835276,
+    "ast_hash": "47c433cc583a8b00ad6192b1ac6c5b8f",
+    "semantic_hash": ""
+  },
+  "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/__tests__/aircraft-messages.test.ts": {
+    "mtime": 1796974445.0838635,
+    "ast_hash": "d54134aa05f4815bb6d8314d5f9628c4",
+    "semantic_hash": ""
+  },
+  "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/docs/plans/2026-12-11-aircraft-details-sections.md": {
+    "mtime": 1796945545.5509775,
+    "ast_hash": "cdf53659bc4187e32bcbdcbedf601719",
+    "semantic_hash": ""
+  },
+  "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/db-flight-sources.ts": {
+    "mtime": 1796975639.769769,
+    "ast_hash": "460c4278fb9d4d1b212df93cf4599724",
+    "semantic_hash": ""
+  },
+  "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/__tests__/db-flight-sources.test.ts": {
+    "mtime": 1796975625.4848385,
+    "ast_hash": "4b70887894c90c96cf834fdc188f8add",
+    "semantic_hash": ""
+  },
+  "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/docs/plans/2026-12-11-db-history-flight-source.md": {
+    "mtime": 1796975493.3666422,
+    "ast_hash": "ab094f2c774fa4cacfbaad441e09e1fe",
+    "semantic_hash": ""
+  },
+  "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/data-grid/scroll-follow.ts": {
+    "mtime": 1796978581.1052473,
+    "ast_hash": "4376e96bb8a69578fbafd77a6a040b7f",
+    "semantic_hash": ""
+  },
+  "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/data-grid/grid-nav.ts": {
+    "mtime": 1796978581.190695,
+    "ast_hash": "27f61eab6ef599d2060ea9f6d92f0e10",
+    "semantic_hash": ""
+  },
+  "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/data-grid/__tests__/scroll-follow.test.ts": {
+    "mtime": 1796978563.1834476,
+    "ast_hash": "ca92953a0122491ab5a8eb58d8c6aa50",
+    "semantic_hash": ""
+  },
+  "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/src/lib/data-grid/__tests__/grid-nav.test.ts": {
+    "mtime": 1796978563.273759,
+    "ast_hash": "ac4fae16b1077ee356cc84a6a1b33592",
+    "semantic_hash": ""
+  },
+  "/Users/brunonassivet/Dvpt/projects/ads-b-project/adsb-feed/rust/adsb-pulsar-client-desktop/docs/plans/2026-12-11-datagrid-follow-and-keyboard.md": {
+    "mtime": 1796978528.0294418,
+    "ast_hash": "3d7dbeec898e3bbfc42b53e97f02363e",
     "semantic_hash": ""
   }
 }

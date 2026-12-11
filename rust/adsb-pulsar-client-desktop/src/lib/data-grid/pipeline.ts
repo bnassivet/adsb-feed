@@ -7,12 +7,26 @@
  * 21 ms at 5k tracks, 87 ms at 20k, twice a second. This does the same job over the
  * plain rows in about a millisecond at 5k (see AircraftTable.perf.test.tsx).
  */
-import { compareValues, inRange, matchesSearch, textContains, type CellValue, type RangeValue } from "./filter-fns";
+import { compareValues, inRange, inSelection, matchesSearch, textContains, type CellValue, type RangeValue, type SelectValue } from "./filter-fns";
+
+export type FilterKind = "text" | "range" | "select";
+
+/** Whether `value` passes a column filter of `kind` set to `arg`. */
+function passes(kind: FilterKind, value: CellValue, arg: unknown): boolean {
+  switch (kind) {
+    case "range":
+      return inRange(value, arg as RangeValue);
+    case "select":
+      return inSelection(value, arg as SelectValue);
+    default:
+      return textContains(value, String(arg ?? ""));
+  }
+}
 
 export interface PipelineColumn<T> {
   id: string;
   value?: (row: T) => CellValue;
-  filter?: "text" | "range";
+  filter?: FilterKind;
   searchable?: boolean;
 }
 
@@ -43,7 +57,7 @@ export function applyPipeline<T>(rows: readonly T[], columns: readonly PipelineC
           if (searchCols.length > 0 && !matchesSearch(searchCols.map(c => c.value!(row)), state.globalFilter)) return false;
           for (const f of filters) {
             const v = f.value(row);
-            if (f.kind === "range" ? !inRange(v, f.arg as RangeValue) : !textContains(v, String(f.arg ?? ""))) return false;
+            if (!passes(f.kind, v, f.arg)) return false;
           }
           return true;
         });

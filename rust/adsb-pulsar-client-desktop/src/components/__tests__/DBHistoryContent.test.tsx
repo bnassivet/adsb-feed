@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { mockInvokeResponse, clearMockResponses } from "@/test/mocks/tauri";
-import { DBHistoryContent } from "../DBHistoryContent";
+import { DBHistoryContent, INCLUDE_OPENSKY_FLIGHTS_KEY } from "../DBHistoryContent";
 import type { StorageStats, AircraftSummary, FlightSummary } from "@/lib/types";
 import { tableToIPC, makeTable, vectorFromArray, Float64, Int32, Utf8, Bool, Int64 } from "apache-arrow";
 
@@ -1180,3 +1180,183 @@ describe("DBHistoryContent flight list grid", () => {
   });
 });
 
+
+/** Stored OpenSky states, as `query_opensky_history_arrow` sends them. */
+function openSkyStatesIPC(states: { icao24: string; timeS: number; callsign: string | null; alt: number | null }[]): ArrayBuffer {
+  const table = makeTable({
+    icao24: vectorFromArray(states.map(s => s.icao24), new Utf8()),
+    time_position_s: vectorFromArray(states.map(s => BigInt(s.timeS)), new Int64()),
+    fetched_ms: vectorFromArray(states.map(() => BigInt(0)), new Int64()),
+    data_time_s: vectorFromArray(states.map(() => BigInt(0)), new Int64()),
+    callsign: vectorFromArray(states.map(s => s.callsign), new Utf8()),
+    latitude: vectorFromArray(states.map(() => 47), new Float64()),
+    longitude: vectorFromArray(states.map(() => -2), new Float64()),
+    altitude_ft: vectorFromArray(states.map(s => s.alt), new Float64()),
+    ground_speed_kt: vectorFromArray(states.map(() => 450), new Float64()),
+    track_deg: vectorFromArray(states.map(() => 270), new Float64()),
+    vertical_rate_fpm: vectorFromArray(states.map(() => null), new Float64()),
+    on_ground: vectorFromArray(states.map(() => false), new Bool()),
+    matched: vectorFromArray(states.map(() => "icao24"), new Utf8()),
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- makeTable generics don't match Vector types
+  } as any);
+  const u8 = tableToIPC(table, "stream");
+  return u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength) as ArrayBuffer;
+}
+
+describe("DBHistoryContent flight sources", () => {
+  // A1B2C3_0 (1705315800–1705316100 s) is overlapped by an OpenSky state: Mixed.
+  // D4E5F6_0 has none: Receiver. 3c6444 was only ever fetched: an OpenSky row.
+  const flights: FlightSummary[] = [
+    sampleFlight,
+    { ...sampleFlight, hex_ident: "D4E5F6", flight_id: "D4E5F6_0", callsign: "OTHER99" },
+  ];
+  const states = [
+    { icao24: "a1b2c3", timeS: 1705315900, callsign: "TEST123 ", alt: 34000 },
+    { icao24: "3c6444", timeS: 1705300000, callsign: "DLH9LF  ", alt: 35000 },
+    { icao24: "3c6444", timeS: 1705300060, callsign: "DLH9LF  ", alt: 36000 },
+  ];
+  let trajectoryQueries: unknown[];
+
+  let openSkyQueries: number;
+
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem(INCLUDE_OPENSKY_FLIGHTS_KEY, "true");
+    clearMockResponses();
+    trajectoryQueries = [];
+    openSkyQueries = 0;
+  });
+
+  async function renderList(props: Record<string, unknown> = {}, openSky: ArrayBuffer | null = openSkyStatesIPC(states)) {
+    mockInvokeResponse("get_storage_stats", sampleStats);
+    mockBrowseResponses([sampleSummary], flights);
+    if (openSky) {
+      mockInvokeResponse("query_opensky_history_arrow", () => {
+        openSkyQueries++;
+        return openSky;
+      });
+    }
+    mockInvokeResponse("get_trajectories_batch_arrow", (args: { queries: unknown }) => {
+      trajectoryQueries.push(args.queries);
+      return buildMockArrowIPC([
+        { hex_ident: "A1B2C3", callsign: "TEST123", latitude: 45.5, longitude: -73.5, altitude: 35000, ground_speed: 450,
+          track: 90, vertical_rate: 0, squawk: null, is_on_ground: false, timestamp_ms: BigInt(1705315800000), flight_id: "A1B2C3_0" },
+      ]);
+    });
+    const user = userEvent.setup();
+    render(<DBHistoryContent {...baseProps} {...props} />);
+    await waitFor(() => expect(screen.getByTestId("dbhist-preset-24h")).toBeInTheDocument());
+    await user.click(screen.getByTestId("dbhist-preset-24h"));
+    await waitFor(() => expect(screen.getByTestId("dbhist-load-A1B2C3_0")).toBeInTheDocument());
+    return user;
+  }
+
+  const sourceOf = (flightId: string) => within(screen.getByTestId(`dbhist-load-${flightId}`)).getByTestId("dbhist-source").textContent;
+
+  it("lists OpenSky-only flights beside the receiver's, each with its source", async () => {
+    await renderList();
+    await waitFor(() => expect(screen.getByTestId("dbhist-load-osky:3C6444_0")).toBeInTheDocument());
+    expect(sourceOf("A1B2C3_0")).toBe("Mixed");
+    expect(sourceOf("D4E5F6_0")).toBe("Receiver");
+    expect(sourceOf("osky:3C6444_0")).toBe("OpenSky");
+    expect(within(screen.getByTestId("dbhist-load-osky:3C6444_0")).getByText("DLH9LF")).toBeInTheDocument();
+  });
+
+  it("filters the list by source", async () => {
+    const user = await renderList();
+    await waitFor(() => expect(screen.getByTestId("dbhist-load-osky:3C6444_0")).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: /Filters/ }));
+    await user.click(screen.getByRole("button", { name: "Source filter: all" }));
+    const choices = within(screen.getByRole("group", { name: "Source values" })).getAllByRole("checkbox");
+    expect(choices.map(c => c.closest("label")!.textContent)).toEqual(["Receiver", "OpenSky", "Mixed"]);
+    await user.click(screen.getByRole("checkbox", { name: "Receiver" }));
+    await user.click(screen.getByRole("checkbox", { name: "Mixed" }));
+    expect(screen.queryByTestId("dbhist-load-A1B2C3_0")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("dbhist-load-D4E5F6_0")).not.toBeInTheDocument();
+    expect(screen.getByTestId("dbhist-load-osky:3C6444_0")).toBeInTheDocument();
+  });
+
+  it("loads an OpenSky flight from what the browse fetched, with no trajectory query", async () => {
+    const onLoadTracks = vi.fn();
+    const user = await renderList({ onLoadTracks });
+    await waitFor(() => expect(screen.getByTestId("dbhist-load-osky:3C6444_0")).toBeInTheDocument());
+    await user.click(screen.getByTestId("dbhist-load-osky:3C6444_0"));
+    await waitFor(() => expect(onLoadTracks).toHaveBeenCalled());
+    expect(trajectoryQueries).toHaveLength(0);
+    const [tracks] = onLoadTracks.mock.calls[0];
+    expect(tracks).toEqual([expect.objectContaining({ track_id: "osky:3C6444_0", source: "opensky" })]);
+    expect(tracks[0].positions).toHaveLength(2);
+  });
+
+  it("loads a Mixed flight as the receiver's track and OpenSky's, kept apart", async () => {
+    const onLoadTracks = vi.fn();
+    const user = await renderList({ onLoadTracks });
+    await waitFor(() => expect(sourceOf("A1B2C3_0")).toBe("Mixed"));
+    await user.click(screen.getByTestId("dbhist-load-A1B2C3_0"));
+    await waitFor(() => expect(onLoadTracks).toHaveBeenCalled());
+    const ids = onLoadTracks.mock.calls[0][0].map((t: { track_id: string }) => t.track_id);
+    expect(ids).toEqual(["A1B2C3_0", "osky:A1B2C3_0"]);
+  });
+
+  it("→ Live loads the OpenSky flights selected and queries only the receiver's", async () => {
+    const onLoadTracks = vi.fn();
+    const user = await renderList({ onLoadTracks });
+    await waitFor(() => expect(screen.getByTestId("dbhist-load-osky:3C6444_0")).toBeInTheDocument());
+    await user.click(screen.getByTestId("dbhist-check-osky:3C6444_0"));
+    await user.click(screen.getByTestId("dbhist-check-A1B2C3_0"));
+    await user.click(screen.getByTestId("dbhist-load-to-live"));
+    await waitFor(() => expect(onLoadTracks).toHaveBeenCalled());
+    expect(trajectoryQueries).toEqual([[[expect.objectContaining({ hex_ident: "A1B2C3" }), "A1B2C3_0"]]]);
+    const ids = onLoadTracks.mock.calls[0][0].map((t: { track_id: string }) => t.track_id).sort();
+    expect(ids).toEqual(["A1B2C3_0", "osky:3C6444_0", "osky:A1B2C3_0"]);
+  });
+
+  it("counts the flights listed per source, beside the total", async () => {
+    await renderList();
+    await waitFor(() => expect(screen.getByTestId("dbhist-load-osky:3C6444_0")).toBeInTheDocument());
+    expect(screen.getByTestId("dbhist-flights-loaded")).toHaveTextContent("Flights (3)");
+    expect(screen.getByTestId("dbhist-flights-loaded-receiver")).toHaveTextContent("1 Receiver");
+    expect(screen.getByTestId("dbhist-flights-loaded-mixed")).toHaveTextContent("1 Mixed");
+    expect(screen.getByTestId("dbhist-flights-loaded-opensky")).toHaveTextContent("1 OpenSky");
+  });
+
+  it("leaves out the sources no flight has", async () => {
+    localStorage.removeItem(INCLUDE_OPENSKY_FLIGHTS_KEY);
+    await renderList();
+    expect(screen.getByTestId("dbhist-flights-loaded")).toHaveTextContent("Flights (2)");
+    expect(screen.getByTestId("dbhist-flights-loaded-receiver")).toHaveTextContent("2 Receiver");
+    expect(screen.queryByTestId("dbhist-flights-loaded-mixed")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("dbhist-flights-loaded-opensky")).not.toBeInTheDocument();
+  });
+
+  it("is off by default: no OpenSky query, every flight Receiver", async () => {
+    localStorage.removeItem(INCLUDE_OPENSKY_FLIGHTS_KEY);
+    await renderList();
+    expect(screen.getByTestId("dbhist-include-opensky")).not.toBeChecked();
+    expect(openSkyQueries).toBe(0);
+    expect(sourceOf("A1B2C3_0")).toBe("Receiver");
+    expect(screen.queryByTestId(/^dbhist-load-osky:/)).not.toBeInTheDocument();
+  });
+
+  it("browses again when turned on, adds the OpenSky flights and remembers the choice", async () => {
+    localStorage.removeItem(INCLUDE_OPENSKY_FLIGHTS_KEY);
+    const user = await renderList();
+    await user.click(screen.getByTestId("dbhist-include-opensky"));
+    await waitFor(() => expect(screen.getByTestId("dbhist-load-osky:3C6444_0")).toBeInTheDocument());
+    expect(openSkyQueries).toBe(1);
+    expect(sourceOf("A1B2C3_0")).toBe("Mixed");
+    expect(localStorage.getItem(INCLUDE_OPENSKY_FLIGHTS_KEY)).toBe("true");
+
+    await user.click(screen.getByTestId("dbhist-include-opensky"));
+    await waitFor(() => expect(screen.queryByTestId("dbhist-load-osky:3C6444_0")).not.toBeInTheDocument());
+    expect(sourceOf("A1B2C3_0")).toBe("Receiver");
+    expect(openSkyQueries).toBe(1);
+  });
+
+  it("lists the receiver's flights alone when OpenSky history can't be read", async () => {
+    await renderList({}, null);
+    expect(sourceOf("A1B2C3_0")).toBe("Receiver");
+    expect(sourceOf("D4E5F6_0")).toBe("Receiver");
+    expect(screen.queryByTestId(/^dbhist-load-osky:/)).not.toBeInTheDocument();
+  });
+});

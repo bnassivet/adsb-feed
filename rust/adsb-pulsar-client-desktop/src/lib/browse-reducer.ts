@@ -1,5 +1,7 @@
+import { mergeFlightSources, type DbFlightRow } from "./db-flight-sources";
 import type {
   AircraftSummary,
+  AircraftTrack,
   DetectionRangeSector,
   FlightSummary,
   HourlyHeatmapCell,
@@ -12,7 +14,12 @@ export interface BrowseState {
   loading: boolean;
   batchLoading: boolean;
   summaries: AircraftSummary[];
+  /** The receiver's recorded flights (the `flights` table): what the analytics count. */
   flightSummaries: FlightSummary[];
+  /** The flight list: receiver flights, tagged Receiver or Mixed, then OpenSky-only flights. */
+  flightRows: DbFlightRow[];
+  /** OpenSky tracks to load with a flight row, by `flight_id` (see `mergeFlightSources`). */
+  openSkyByFlight: Map<string, AircraftTrack[]>;
   timeBuckets: TimeDistributionBucket[];
   detectionSectors: DetectionRangeSector[];
   heatmapCells: HourlyHeatmapCell[];
@@ -29,6 +36,8 @@ export type BrowseAction =
       type: "BROWSE_RESULTS";
       summaries: AircraftSummary[];
       flightSummaries: FlightSummary[];
+      /** Flights built from stored OpenSky states; absent → none. */
+      openSkyFlights?: AircraftTrack[];
       timeBuckets: TimeDistributionBucket[];
       detectionSectors: DetectionRangeSector[];
       heatmapCells: HourlyHeatmapCell[];
@@ -51,6 +60,8 @@ export const initialBrowseState: BrowseState = {
   batchLoading: false,
   summaries: [],
   flightSummaries: [],
+  flightRows: [],
+  openSkyByFlight: new Map(),
   timeBuckets: [],
   detectionSectors: [],
   heatmapCells: [],
@@ -68,13 +79,16 @@ export function browseReducer(
     case "START_BROWSE":
       return { ...state, browsing: true, loading: true };
 
-    case "BROWSE_RESULTS":
+    case "BROWSE_RESULTS": {
+      const merged = mergeFlightSources(action.flightSummaries, action.openSkyFlights ?? []);
       return {
         ...state,
         loading: false,
         browsing: true,
         summaries: action.summaries,
         flightSummaries: action.flightSummaries,
+        flightRows: merged.rows,
+        openSkyByFlight: merged.openSkyByFlight,
         timeBuckets: action.timeBuckets,
         detectionSectors: action.detectionSectors,
         heatmapCells: action.heatmapCells,
@@ -83,6 +97,7 @@ export function browseReducer(
         messageTypeBuckets: action.messageTypeBuckets ?? [],
         selectedFlights: new Set(),
       };
+    }
 
     case "TOGGLE_FLIGHT": {
       const next = new Set(state.selectedFlights);
@@ -92,13 +107,13 @@ export function browseReducer(
     }
 
     case "TOGGLE_ALL": {
-      if (state.selectedFlights.size === state.flightSummaries.length) {
+      if (state.selectedFlights.size === state.flightRows.length) {
         return { ...state, selectedFlights: new Set() };
       }
       return {
         ...state,
         selectedFlights: new Set(
-          state.flightSummaries.map((f) => f.flight_id),
+          state.flightRows.map((f) => f.flight_id),
         ),
       };
     }

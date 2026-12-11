@@ -45,7 +45,7 @@ describe("OpenSky in track history", () => {
     clearMockResponses();
     windows = [];
     mockInvokeResponse("query_bbox_arrow", new ArrayBuffer(0));
-    // Arrow only: no JSON `query_opensky_history` mock, so using it loads nothing.
+    // Arrow is the only bulk read of OpenSky states.
     mockInvokeResponse("query_opensky_history_arrow", (args: unknown) => {
       windows.push(args as { startMs: number; endMs: number });
       return oneStateIPC(nowS() - 600);

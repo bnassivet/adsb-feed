@@ -11,7 +11,7 @@ use crate::state::{
 use crate::weather::{SharedWeather, SharedWeatherService, relay_weather, relay_weather_service};
 use adsb_data_engine::{
     AircraftPosition, BatchSink, IngestConfig, IngestPipeline, IngestStats, IngestStatsSnapshot,
-    StatusEvent, StatusEventStatus, StatusEventType,
+    RawSbsRecord, RawWatch, StatusEvent, StatusEventStatus, StatusEventType,
 };
 use adsb_opensky_server::status::OpenSkyTopics;
 use adsb_pulsar_client::forwarder::NoopForwarder;
@@ -63,6 +63,7 @@ pub fn start_feed(
     storage: SharedStorage,
     record_positions: Arc<AtomicBool>,
     record_raw: Arc<AtomicBool>,
+    raw_watch: RawWatch,
     recorder: StatusEventRecorder,
     connection_status: SharedConnectionStatus,
     weather_state: SharedWeather,
@@ -297,6 +298,7 @@ pub fn start_feed(
             positions_parsed_for_relay,
             record_positions,
             record_raw,
+            raw_watch,
             ingest_stats_for_relay,
             emit_stats_for_relay,
         )
@@ -427,6 +429,11 @@ impl BatchSink for EmitSink {
             Err(e) => warn!("adsb:message not encoded: {e}"),
         }
     }
+
+    /// The watched aircraft's raw lines, for the details panel's Messages table.
+    fn on_raw(&self, batch: &[RawSbsRecord]) {
+        let _ = self.app.emit("adsb:raw-messages", batch);
+    }
 }
 
 /// Relays parsed SBS messages to the frontend, throttled to ~2 updates/sec.
@@ -447,6 +454,7 @@ async fn relay_messages(
     positions_parsed: Arc<AtomicU64>,
     record_positions: Arc<AtomicBool>,
     record_raw: Arc<AtomicBool>,
+    raw_watch: RawWatch,
     ingest_stats: Arc<IngestStats>,
     emit_stats: Arc<EmitStats>,
 ) {
@@ -465,6 +473,7 @@ async fn relay_messages(
     .with_positions_parsed(positions_parsed)
     .with_record_positions(record_positions)
     .with_record_raw(record_raw)
+    .with_raw_watch(raw_watch)
     .with_stats(ingest_stats);
 
     pipeline

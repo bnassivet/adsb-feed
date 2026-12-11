@@ -5,6 +5,7 @@ import {
   areaCost,
   areaSqDeg,
   canActivateArea,
+  GAP_THRESHOLD_MS,
   MAX_AREA_SQ_DEG,
   MAX_AREAS,
   type OpenSkyArea,
@@ -81,6 +82,20 @@ export function describeOpenSkyService(view: OpenSkyServiceView, nowMs: number):
 }
 
 const TONE_CLASS = { ok: "text-slate-500", warn: "text-amber-400", error: "text-red-400" };
+
+/**
+ * What each mode changes: when a followed aircraft is asked for (computeWatch), and
+ * whether OpenSky's copy of an aircraft the receiver is tracking is drawn
+ * (visibleExternal, every OpenSky track, areas included). Selecting asks for nothing.
+ */
+const MODE_TITLES: Record<OpenSkyMode, string> = {
+  gaps:
+    `Ask OpenSky for a followed aircraft once the receiver has lost it for ${GAP_THRESHOLD_MS / 1000} s. ` +
+    "Hide OpenSky's copy of any aircraft the receiver is tracking.",
+  always:
+    "Ask OpenSky for followed aircraft all the time, and show OpenSky's position beside the receiver's. " +
+    "Areas are polled in either mode.",
+};
 
 export function OpenSkyControls(props: OpenSkyControlsProps) {
   const {
@@ -165,11 +180,7 @@ export function OpenSkyControls(props: OpenSkyControlsProps) {
                     ? "bg-violet-600/30 border-violet-500 text-violet-200"
                     : "border-slate-600 text-slate-400 hover:text-slate-200"
                 }`}
-                title={
-                  m === "gaps"
-                    ? "Selected aircraft only while the receiver has lost them"
-                    : "Selected aircraft from OpenSky beside the receiver's own"
-                }
+                title={MODE_TITLES[m]}
               >
                 {m === "gaps" ? "Gaps only" : "Always"}
               </button>

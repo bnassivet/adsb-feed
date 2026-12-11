@@ -110,6 +110,9 @@ pub struct AppState {
     pub record_positions: Arc<AtomicBool>,
     /// Whether to record raw SBS-1 messages to DuckDB (toggled at runtime)
     pub record_raw: Arc<AtomicBool>,
+    /// The aircraft whose raw lines the feed streams to the details panel
+    /// (`adsb:raw-messages`). None until the panel's Messages section opens.
+    pub raw_watch: adsb_data_engine::RawWatch,
     /// Last good weather snapshot from the MQTT aux topic. Lives here rather
     /// than in the `FeedHandle` so it survives a feed restart: a stopped feed
     /// still shows the last grid, which the UI marks stale by its age.
@@ -159,6 +162,7 @@ impl AppState {
             storage_mode: Mutex::new(storage_mode),
             record_positions: Arc::new(AtomicBool::new(true)),
             record_raw: Arc::new(AtomicBool::new(true)),
+            raw_watch: Arc::new(std::sync::RwLock::new(None)),
             weather: Arc::new(std::sync::RwLock::new(None)),
             weather_service: Arc::new(std::sync::RwLock::new(Default::default())),
             receiver_weather: Arc::new(std::sync::RwLock::new(Default::default())),
@@ -204,6 +208,12 @@ mod tests {
         let json = serde_json::to_value(&error).unwrap();
         assert_eq!(json["status"], "Error");
         assert_eq!(json["message"], "test error");
+    }
+
+    #[test]
+    fn test_raw_watch_defaults_to_none() {
+        let state = AppState::new(None);
+        assert!(state.raw_watch.read().unwrap().is_none());
     }
 
     #[test]

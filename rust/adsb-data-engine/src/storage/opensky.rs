@@ -185,19 +185,18 @@ impl StorageHandle {
         .map_err(|e| StorageError::Query(format!("Task join error: {e}")))?
     }
 
-    /// Lists states in a range (async via spawn_blocking).
-    pub async fn query_opensky_states_range(
+    /// `icao24`'s stored states in `[from_s, to_s]` (epoch seconds), oldest
+    /// first (async via spawn_blocking). What the details panel lists.
+    pub async fn query_opensky_states(
         &self,
-        start_ms: i64,
-        end_ms: i64,
-        limit: u32,
+        icao24: String,
+        from_s: i64,
+        to_s: i64,
     ) -> Result<Vec<OpenSkyStateRow>, StorageError> {
         let handle = self.clone();
-        tokio::task::spawn_blocking(move || {
-            handle.query_opensky_states_range_sync(start_ms, end_ms, limit)
-        })
-        .await
-        .map_err(|e| StorageError::Query(format!("Task join error: {e}")))?
+        tokio::task::spawn_blocking(move || handle.query_opensky_states_sync(&icao24, from_s, to_s))
+            .await
+            .map_err(|e| StorageError::Query(format!("Task join error: {e}")))?
     }
 
     /// Stores a fetched flight, replacing the stored one with the same start
@@ -588,6 +587,26 @@ mod tests {
             vec![100, 110]
         );
         assert_eq!(rows[0], state("3c6444", 100));
+    }
+
+    #[tokio::test]
+    async fn one_aircraft_s_states_are_read_asynchronously_in_a_window() {
+        let s = storage();
+        s.insert_opensky_states_sync(&[
+            state("3c6444", 100),
+            state("3c6444", 200),
+            state("4ca7b2", 150),
+        ])
+        .unwrap();
+        // Upper case as the receiver writes hex; OpenSky stores lower case.
+        let rows = s
+            .query_opensky_states("3C6444".into(), 0, 150)
+            .await
+            .unwrap();
+        assert_eq!(
+            rows.iter().map(|r| r.time_position_s).collect::<Vec<_>>(),
+            vec![100]
+        );
     }
 
     #[test]

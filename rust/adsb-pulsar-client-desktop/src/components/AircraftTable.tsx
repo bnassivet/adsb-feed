@@ -5,7 +5,7 @@
  * tracks and sections onto it and keeps the table's selection and visibility controls.
  * Search and filters narrow this list only, never the map (the Filters panel does that).
  */
-import { useMemo, type MouseEvent } from "react";
+import { useMemo, type KeyboardEvent, type MouseEvent } from "react";
 import { trackKey, type AircraftTrack, type TrackSection } from "@/lib/types";
 import { DataGrid, type GridGroup, type RowContext } from "./data-grid/DataGrid";
 import { buildTrackColumns, MapThemeContext, SectionKeysContext } from "./aircraft-table/columns";
@@ -129,7 +129,7 @@ export function AircraftTable({
     return `${base}${onSelectTrack ? " cursor-pointer" : ""}`;
   };
 
-  const handleRowClick = (key: string, e: MouseEvent, order: readonly string[]) =>
+  const handleRowClick = (key: string, e: MouseEvent | KeyboardEvent, order: readonly string[]) =>
     onSelectTrack?.(key, { shiftKey: e.shiftKey, metaKey: e.metaKey, ctrlKey: e.ctrlKey, order });
 
   const handleContextMenu = onTrackContextMenu

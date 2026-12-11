@@ -62,6 +62,7 @@ pub async fn start_feed(app: tauri::AppHandle, state: State<'_, AppState>) -> Re
         Arc::clone(&state.storage),
         state.record_positions.clone(),
         state.record_raw.clone(),
+        Arc::clone(&state.raw_watch),
         recorder,
         Arc::clone(&state.connection_status),
         Arc::clone(&state.weather),
@@ -810,27 +811,34 @@ pub async fn get_opensky_state_count(
         .map_err(|e| e.to_string())
 }
 
-/// Every aircraft's stored OpenSky states in a time range (epoch ms): what
-/// track history loads when it includes OpenSky.
+/// One aircraft's stored OpenSky states whose position time is in
+/// `[start_ms, end_ms]`, oldest first: the details panel's Messages table.
 #[tauri::command]
-pub async fn query_opensky_history(
+pub async fn get_opensky_aircraft_states(
+    icao24: String,
     start_ms: i64,
     end_ms: i64,
-    limit: Option<u32>,
     state: State<'_, AppState>,
 ) -> Result<Vec<adsb_data_engine::OpenSkyStateRow>, String> {
     let guard = state.storage.read().await;
     let storage = guard
         .as_ref()
         .ok_or_else(|| "Storage not available".to_string())?;
+    // Stored by position time in seconds: widen to whole seconds.
     storage
-        .query_opensky_states_range(start_ms, end_ms, limit.unwrap_or(500_000))
+        .query_opensky_states(
+            icao24,
+            start_ms.div_euclid(1000),
+            end_ms.div_euclid(1000) + 1,
+        )
         .await
         .map_err(|e| e.to_string())
 }
 
-/// [`query_opensky_history`] as Arrow IPC bytes: up to 500,000 rows by default,
-/// so the frontend receives an `ArrayBuffer` rather than JSON.
+/// Every aircraft's stored OpenSky states in a time range (epoch ms), grouped
+/// by icao24 and oldest first, as Arrow IPC bytes: up to 500,000 rows by
+/// default, so the frontend receives an `ArrayBuffer` rather than JSON. What
+/// track history and DB History load when they include OpenSky.
 #[tauri::command]
 pub async fn query_opensky_history_arrow(
     start_ms: i64,
@@ -909,6 +917,17 @@ pub fn set_recording_state(
         .record_raw
         .store(recording.record_raw, Ordering::Relaxed);
     let _ = app.emit("adsb:recording-state", &recording);
+    Ok(())
+}
+
+/// Chooses the aircraft whose raw SBS-1 lines are streamed to the webview as
+/// `adsb:raw-messages` (the details panel's Messages table); `None` stops it.
+/// Takes effect on the next flush of a running feed, and is kept for the next
+/// start.
+#[tauri::command]
+pub fn set_raw_watch(hex_ident: Option<String>, state: State<'_, AppState>) -> Result<(), String> {
+    let mut watch = state.raw_watch.write().map_err(|e| e.to_string())?;
+    *watch = hex_ident.filter(|h| !h.is_empty());
     Ok(())
 }
 
