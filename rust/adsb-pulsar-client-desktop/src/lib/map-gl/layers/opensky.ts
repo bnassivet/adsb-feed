@@ -90,6 +90,29 @@ export function openSkyLines(data: OpenSkyMapData, selected: ReadonlySet<string>
       dash: dash(5, 5, width),
     });
   }
+  // Recorded OpenSky flights, as a live gap fill is drawn: polled stretches
+  // as a trail, backfilled ones dotted violet. A segment touching a
+  // backfilled point is backfill; runs share their joining point.
+  for (const r of data.recorded ?? []) {
+    const n = r.points.length;
+    if (n < 2) continue;
+    const sel = selected.has(r.key);
+    const trailColor = byAltitude(r.points[n - 1].altitude, theme, 0.75);
+    let start = 0;
+    const isFill = (i: number) => r.backfilled[i] || r.backfilled[i + 1];
+    for (let i = 1; i < n; i++) {
+      if (i < n - 1 && isFill(i) === isFill(start)) continue;
+      const path = lifted(r.points.slice(start, i + 1));
+      if (isFill(start)) {
+        const width = sel ? 3 : 2;
+        out.push({ kind: "backfill", key: r.key, path, color: violet(0.7), width, dash: dash(2, 6, width) });
+      } else {
+        const width = sel ? 3 : 1.5;
+        out.push({ kind: "trail", key: r.key, path, color: trailColor, width, dash: dash(5, 5, width) });
+      }
+      start = i;
+    }
+  }
   // From where the receiver lost the aircraft to where OpenSky has it: drawn
   // at the height OpenSky picks it up at (the receiver's end is not in the data).
   for (const c of data.connectors) {
@@ -168,6 +191,7 @@ export function openSkyPoints(data: OpenSkyMapData, selected: ReadonlySet<string
   };
   for (const b of data.backfills) add(b.selectKey, selected.has(b.selectKey), b, b.points);
   for (const h of data.history) add(h.selectKey, selected.has(h.selectKey), h, h.waypoints);
+  for (const r of data.recorded ?? []) add(r.key, selected.has(r.key), r, r.points);
   for (const t of data.tracks) {
     const key = trackKey(t);
     add(key, selected.has(key) || selected.has(t.hex_ident), { hex: t.hex_ident, callsign: t.callsign }, externalTrackPoints(t));

@@ -32,6 +32,8 @@ import { airspaceData, airspaceLayer } from "@/lib/map-gl/layers/airspaces";
 import { metarData, metarLayer } from "@/lib/map-gl/layers/metars";
 import { eventLayers } from "@/lib/map-gl/layers/events";
 import { drawBadgeAtlas, openSkyLayers } from "@/lib/map-gl/layers/opensky";
+import { EMPTY_OPENSKY_MAP } from "@/lib/opensky";
+import { recordedOpenSkyItems, splitOpenSkyTracks } from "@/lib/opensky-history-tracks";
 import { MapPicker, pickerLayer, type Ring } from "@/lib/map-gl/picker";
 import { levelAltitudeM, screenSpawner, windBarbData, windBarbLayer, windFieldLayer, windParticleLayer, WindTrails } from "@/lib/map-gl/layers/weather";
 import { rasterizeWindField } from "@/lib/wind-field-raster";
@@ -49,7 +51,7 @@ import {
   type Spawn,
 } from "@/lib/wind-particles";
 import { rejectedLayers } from "@/lib/map-gl/layers/rejected";
-import type { EventOfInterest, RejectedPosition } from "@/lib/types";
+import type { AircraftTrack, EventOfInterest, RejectedPosition } from "@/lib/types";
 import { AIRSPACE_ATTRIBUTION, airspacesAt, DEFAULT_AIRSPACE_OPACITY, type Airspace } from "@/lib/airspace";
 import { DEFAULT_METAR_OPACITY, METAR_ATTRIBUTION, nearestMetar, type Metar } from "@/lib/metar";
 import { MetarInfo } from "../MetarInfo";
@@ -96,6 +98,7 @@ const NO_OTHER_RECEIVERS: { id: string; lat: number; lng: number }[] = [];
 const NO_AIRSPACES: Airspace[] = [];
 const NO_METARS: Metar[] = [];
 const NO_EVENTS: EventOfInterest[] = [];
+const NO_TRACKS: AircraftTrack[] = [];
 /** Screen speed of a particle, px/s per knot, as on Leaflet. */
 const PARTICLE_PX_PER_KT_S = 0.6;
 const NO_REJECTED: RejectedPosition[] = [];
@@ -129,8 +132,8 @@ export function MapGlInner(props: MapProps) {
     radarOpacity = DEFAULT_RADAR_OPACITY,
     clouds = null,
     tracks,
-    historyTracks,
-    dbHistoryTracks = [],
+    historyTracks: allHistoryTracks,
+    dbHistoryTracks: allDbHistoryTracks = NO_TRACKS,
     importedTracks = [],
     trajectoryStyle,
     showPositions = true,
@@ -153,7 +156,7 @@ export function MapGlInner(props: MapProps) {
     onZoomEnd,
     eventsOfInterest = NO_EVENTS,
     rejectedPositions = NO_REJECTED,
-    openSky = null,
+    openSky: openSkyData = null,
     openSkyNowMs = 0,
     mapPickingMode = null,
     onMapPickComplete,
@@ -175,6 +178,19 @@ export function MapGlInner(props: MapProps) {
     weatherParticles = false,
     weatherField = false,
   } = props;
+
+  // OpenSky's recorded flights (history, DB History) leave the history layers
+  // for the OpenSky layer, which draws them as it draws a live gap fill:
+  // violet-ringed points, polled stretches dashed, backfills dotted violet.
+  const { historyTracks, dbHistoryTracks, recordedOpenSky } = useMemo(() => {
+    const h = splitOpenSkyTracks(allHistoryTracks);
+    const db = splitOpenSkyTracks(allDbHistoryTracks);
+    return { historyTracks: h.own, dbHistoryTracks: db.own, recordedOpenSky: recordedOpenSkyItems([...h.opensky, ...db.opensky]) };
+  }, [allHistoryTracks, allDbHistoryTracks]);
+  const openSky = useMemo(
+    () => (recordedOpenSky.length > 0 ? { ...(openSkyData ?? EMPTY_OPENSKY_MAP), recorded: recordedOpenSky } : openSkyData),
+    [openSkyData, recordedOpenSky],
+  );
 
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MlMap | null>(null);

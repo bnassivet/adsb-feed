@@ -98,6 +98,10 @@ export interface AircraftTrack {
    *  tracks and OpenSky history. Absent means the receiver (or a file, a
    *  simulation): the source filter treats it as "receiver". */
   source?: "opensky";
+  /** OpenSky history only: per position (index-aligned with `positions`),
+   *  whether it came from a `/tracks` backfill rather than a polled state, so
+   *  the map draws it as it draws a live gap fill. */
+  opensky_backfilled?: boolean[];
 }
 
 /** Canonical key for an AircraftTrack — track_id when set (DB history flights), hex_ident otherwise. */

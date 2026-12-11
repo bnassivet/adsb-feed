@@ -161,3 +161,47 @@ describe("openSkyLayers", () => {
     expect(openSkyLayers(EMPTY_OPENSKY_MAP, new Set(), "dark", 0, { atlas: null, badgeAtlas: null, camera: { bearing: 0, pitch: 0 } })).toEqual([]);
   });
 });
+
+describe("recorded OpenSky flights (track history, DB History)", () => {
+  // Polled, polled, backfilled, backfilled, polled.
+  const recorded: OpenSkyMapData = {
+    ...EMPTY_OPENSKY_MAP,
+    recorded: [{
+      key: "osky:CCCCCC_0",
+      hex: "CCCCCC",
+      callsign: "RYR1",
+      points: [point(44, 20_000, 1), point(44.1, 21_000, 2), point(44.2, 22_000, 3), point(44.3, 23_000, 4), point(44.4, 24_000, 5)],
+      backfilled: [false, false, true, true, false],
+    }],
+  };
+
+  it("draws polled stretches as a live trail and backfilled ones as a backfill, joined", () => {
+    const lines = openSkyLines(recorded, new Set(), "dark");
+    expect(lines.map((l) => [l.kind, l.key, l.path.map((p) => p[1])])).toEqual([
+      ["trail", "osky:CCCCCC_0", [44, 44.1]],
+      ["backfill", "osky:CCCCCC_0", [44.1, 44.2, 44.3, 44.4]],
+    ]);
+    const [trail, backfill] = lines;
+    expect(trail.color).toEqual([...cssToRgb(cachedAltitudeToColor(24_000, "dark")), Math.round(0.75 * 255)]);
+    expect(trail.dash).toEqual([5 / 1.5, 5 / 1.5]);
+    expect(backfill.color).toEqual([...VIOLET, Math.round(0.7 * 255)]);
+    expect(backfill.dash).toEqual([1, 3]);
+  });
+
+  it("is wider when selected", () => {
+    const lines = openSkyLines(recorded, new Set(["osky:CCCCCC_0"]), "dark");
+    expect(lines.map((l) => l.width)).toEqual([3, 3]);
+  });
+
+  it("draws every position as a violet-ringed OpenSky dot selecting the flight", () => {
+    const pts = openSkyPoints(recorded, new Set(), "dark");
+    expect(pts.map((p) => p.key)).toEqual(Array(5).fill("osky:CCCCCC_0"));
+    expect(pts[0].tooltip).toBe(openSkyWaypointTooltipHtml({ hex: "CCCCCC", callsign: "RYR1" }, 20_000, 1));
+  });
+
+  it("a flight of one position is a dot and no line", () => {
+    const one: OpenSkyMapData = { ...EMPTY_OPENSKY_MAP, recorded: [{ key: "k", hex: "C", callsign: null, points: [point(44, 1)], backfilled: [false] }] };
+    expect(openSkyLines(one, new Set(), "dark")).toEqual([]);
+    expect(openSkyPoints(one, new Set(), "dark")).toHaveLength(1);
+  });
+});

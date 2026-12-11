@@ -11,8 +11,8 @@
  * fetched.
  */
 import { recordsToFlightTracks } from "./history-convert";
-import { OPENSKY_KEY_PREFIX, type OpenSkyWaypoint } from "./opensky";
-import { trackKey, type AircraftTrack, type OpenSkyStateRow, type OpenSkyTrackRow, type PositionRecord } from "./types";
+import { OPENSKY_KEY_PREFIX, type OpenSkyWaypoint, type RecordedOpenSkyFlight } from "./opensky";
+import { isColumnar, trackKey, type AircraftTrack, type OpenSkyStateRow, type OpenSkyTrackRow, type PositionRecord } from "./types";
 
 /** Whether a track came from OpenSky, live or history. */
 export function isOpenSkyTrack(t: AircraftTrack): boolean {
@@ -84,12 +84,16 @@ export function openSkyRowsToHistoryTracks(
   fetched: PositionRecord[] = [],
 ): AircraftTrack[] {
   const records = rows.map(toRecord);
+  const at = (r: PositionRecord) => `${r.hex_ident}|${r.timestamp_ms}`;
+  // The positions that came from a backfill, to flag them once split.
+  const backfilled = new Set<string>();
   if (fetched.length > 0) {
-    const seen = new Set(records.map((r) => `${r.hex_ident}|${r.timestamp_ms}`));
+    const seen = new Set(records.map(at));
     for (const r of fetched) {
-      const key = `${r.hex_ident}|${r.timestamp_ms}`;
+      const key = at(r);
       if (seen.has(key)) continue;
       seen.add(key);
+      backfilled.add(key);
       records.push(r);
     }
   }
@@ -97,7 +101,49 @@ export function openSkyRowsToHistoryTracks(
     ...t,
     track_id: `${OPENSKY_KEY_PREFIX}${t.track_id ?? t.hex_ident}`,
     source: "opensky" as const,
+    opensky_backfilled: Array.from(t.position_times ?? [], (ms) => backfilled.has(`${t.hex_ident}|${ms}`)),
   }));
+}
+
+/**
+ * Tracks split by source, for the map: the receiver's go to the history
+ * layers, OpenSky's to the OpenSky layer. `own` is the input array itself
+ * when there is no OpenSky track, so memos keyed on it hold.
+ */
+export function splitOpenSkyTracks(tracks: AircraftTrack[]): { own: AircraftTrack[]; opensky: AircraftTrack[] } {
+  if (!tracks.some(isOpenSkyTrack)) return { own: tracks, opensky: [] };
+  const own: AircraftTrack[] = [];
+  const opensky: AircraftTrack[] = [];
+  for (const t of tracks) (isOpenSkyTrack(t) ? opensky : own).push(t);
+  return { own, opensky };
+}
+
+/**
+ * Recorded OpenSky tracks as the OpenSky layer draws them: each position a
+ * point (time in epoch s, like waypoints), flagged backfilled or polled. A
+ * track without flags reads as all polled.
+ */
+export function recordedOpenSkyItems(tracks: AircraftTrack[]): RecordedOpenSkyFlight[] {
+  return tracks.map((t) => {
+    const p = t.positions;
+    const times = t.position_times;
+    const points = Array.from({ length: p.length }, (_, i) => {
+      const [lat, lng, alt] = isColumnar(p) ? [p.lat[i], p.lng[i], p.alt[i]] : p[i];
+      return {
+        lat,
+        lng,
+        time: times ? times[i] / 1000 : NaN,
+        altitude: alt == null || Number.isNaN(alt) ? null : alt,
+      };
+    });
+    return {
+      key: trackKey(t),
+      hex: t.hex_ident,
+      callsign: t.callsign,
+      points,
+      backfilled: points.map((_, i) => t.opensky_backfilled?.[i] ?? false),
+    };
+  });
 }
 
 /** Adds OpenSky history tracks to the history map, in place. */
