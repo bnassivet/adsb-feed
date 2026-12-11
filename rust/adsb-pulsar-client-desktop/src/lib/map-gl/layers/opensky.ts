@@ -191,7 +191,9 @@ export function openSkyPoints(data: OpenSkyMapData, selected: ReadonlySet<string
   };
   for (const b of data.backfills) add(b.selectKey, selected.has(b.selectKey), b, b.points);
   for (const h of data.history) add(h.selectKey, selected.has(h.selectKey), h, h.waypoints);
-  for (const r of data.recorded ?? []) add(r.key, selected.has(r.key), r, r.points);
+  for (const r of data.recorded ?? []) {
+    add(r.key, selected.has(r.key), r, r.dot ? r.points.filter((_, i) => r.dot![i]) : r.points);
+  }
   for (const t of data.tracks) {
     const key = trackKey(t);
     add(key, selected.has(key) || selected.has(t.hex_ident), { hex: t.hex_ident, callsign: t.callsign }, externalTrackPoints(t));

@@ -76,8 +76,11 @@ export function openSkyLegSets(data: OpenSkyMapData | null, selected: ReadonlySe
   for (const h of data.history) {
     if (selected.has(h.selectKey)) curtain.push(waypointTrack(`${OPENSKY_KEY_PREFIX}history:${h.key}`, h.hex, h.waypoints));
   }
-  for (const r of data.recorded ?? []) {
-    if (selected.has(r.key)) curtain.push(waypointTrack(`${OPENSKY_KEY_PREFIX}recorded:${r.key}`, r.hex, r.points));
+  // A flight may come as several gap runs under one key: one id per run.
+  for (const [i, r] of (data.recorded ?? []).entries()) {
+    if (!selected.has(r.key)) continue;
+    const points = r.dot ? r.points.filter((_, j) => r.dot![j]) : r.points;
+    if (points.length > 0) curtain.push(waypointTrack(`${OPENSKY_KEY_PREFIX}recorded:${r.key}:${i}`, r.hex, points));
   }
   return heads.length > 0 || curtain.length > 0 ? [{ type: "opensky", colorMode: "plot", curtain, heads }] : [];
 }

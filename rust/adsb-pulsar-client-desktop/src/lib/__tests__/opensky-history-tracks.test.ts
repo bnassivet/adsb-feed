@@ -3,6 +3,7 @@ import {
   isOpenSkyTrack,
   openSkyRowsToHistoryTracks,
   openSkyTrackRowsToRecords,
+  receiverTimesByHex,
   recordedOpenSkyItems,
   splitOpenSkyTracks,
   withOpenSkyHistory,
@@ -196,3 +197,62 @@ describe("withOpenSkyHistory / withoutOpenSkyHistory", () => {
     expect(withoutOpenSkyHistory(map)).toBe(false);
   });
 });
+
+describe("recorded OpenSky points follow the OpenSky mode", () => {
+  /** A receiver history track of `hex` with positions at `secs` (epoch s). */
+  const heard = (hex: string, secs: number[]): AircraftTrack => ({
+    ...receiverTrack(hex),
+    positions: secs.map(() => [46, -1, 10_000] as [number, number, number]),
+    position_times: secs.map((s) => s * 1000),
+  });
+  // OpenSky states at 0, 30, 60, ..., 300 s.
+  const osky = () => openSkyRowsToHistoryTracks(Array.from({ length: 11 }, (_, i) => row("3c6444", i * 30)), 3_600_000);
+  const times = (items: ReturnType<typeof recordedOpenSkyItems>) => items.map((r) => r.points.map((p) => p.time));
+  const dots = (items: ReturnType<typeof recordedOpenSkyItems>) => items.map((r) => r.dot);
+
+  it("collects the receiver's position times by HEX, sorted", () => {
+    const m = receiverTimesByHex([heard("3C6444", [20, 10]), heard("A1B2C3", [5]), heard("3C6444", [15])]);
+    expect(Array.from(m.get("3C6444")!)).toEqual([10_000, 15_000, 20_000]);
+    expect(Array.from(m.get("A1B2C3")!)).toEqual([5_000]);
+  });
+
+  it("in 'always', keeps every point", () => {
+    const items = recordedOpenSkyItems(osky(), { mode: "always", receiverTimes: receiverTimesByHex([heard("3C6444", [0, 300])]) });
+    expect(items).toHaveLength(1);
+    expect(items[0].points).toHaveLength(11);
+  });
+
+  it("in 'gaps', keeps only the stretches the receiver lacks, joined to it by a line-only point", () => {
+    // The receiver has 0-60 s and 240-300 s. 90 s is 30 s from its nearest
+    // position, so 90-210 s is the gap; 60 and 240 join it to the receiver.
+    const receiverTimes = receiverTimesByHex([heard("3C6444", [0, 30, 60, 240, 270, 300])]);
+    const items = recordedOpenSkyItems(osky(), { mode: "gaps", receiverTimes });
+    expect(times(items)).toEqual([[60, 90, 120, 150, 180, 210, 240]]);
+    expect(dots(items)).toEqual([[false, true, true, true, true, true, false]]);
+    expect(items[0].key).toBe("osky:3C6444_0");
+  });
+
+  it("a point within 20 s of a receiver position is covered; 21 s is not", () => {
+    const covered = recordedOpenSkyItems(osky(), { mode: "gaps", receiverTimes: receiverTimesByHex([heard("3C6444", Array.from({ length: 11 }, (_, i) => i * 30 + 20))]) });
+    expect(covered).toEqual([]);
+    const open = recordedOpenSkyItems(osky(), { mode: "gaps", receiverTimes: receiverTimesByHex([heard("3C6444", [21])]) });
+    // 0 s is 21 s away: uncovered. 30 s is 9 s away: covered.
+    expect(times(open)[0].slice(0, 2)).toEqual([0, 30]);
+    expect(dots(open)[0]?.slice(0, 2)).toEqual([true, false]);
+  });
+
+  it("two gaps make two runs under the same key", () => {
+    const receiverTimes = receiverTimesByHex([heard("3C6444", [0, 150, 300])]);
+    const items = recordedOpenSkyItems(osky(), { mode: "gaps", receiverTimes });
+    expect(times(items)).toEqual([[0, 30, 60, 90, 120, 150], [150, 180, 210, 240, 270, 300]]);
+    expect(items.map((r) => r.key)).toEqual(["osky:3C6444_0", "osky:3C6444_0"]);
+    expect(items[0].backfilled).toHaveLength(6);
+  });
+
+  it("keeps an aircraft the receiver never heard whole", () => {
+    const items = recordedOpenSkyItems(osky(), { mode: "gaps", receiverTimes: receiverTimesByHex([heard("A1B2C3", [0])]) });
+    expect(items[0].points).toHaveLength(11);
+    expect(items[0].dot).toBeUndefined();
+  });
+});
+

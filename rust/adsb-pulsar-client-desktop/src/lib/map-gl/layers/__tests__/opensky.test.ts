@@ -204,4 +204,13 @@ describe("recorded OpenSky flights (track history, DB History)", () => {
     expect(openSkyLines(one, new Set(), "dark")).toEqual([]);
     expect(openSkyPoints(one, new Set(), "dark")).toHaveLength(1);
   });
+
+  it("a line-only point stays in the line but draws no dot", () => {
+    const joined: OpenSkyMapData = {
+      ...EMPTY_OPENSKY_MAP,
+      recorded: [{ key: "k", hex: "C", callsign: null, points: [point(44, 1), point(44.1, 1), point(44.2, 1)], backfilled: [false, false, false], dot: [false, true, false] }],
+    };
+    expect(openSkyLines(joined, new Set(), "dark")[0].path).toHaveLength(3);
+    expect(openSkyPoints(joined, new Set(), "dark").map((p) => p.position[1])).toEqual([44.1]);
+  });
 });

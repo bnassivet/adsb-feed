@@ -1,6 +1,6 @@
 "use client";
 import dynamic from "next/dynamic";
-import type { OpenSkyMapData } from "@/lib/opensky";
+import type { OpenSkyMapData, OpenSkyMode } from "@/lib/opensky";
 import type { AircraftTrack, DensityMetric, DensityTooltipMode, AltitudeColorMode, EventOfInterest, MapPickResult, RejectedPosition } from "@/lib/types";
 import type { AgentTrajectory } from "@/lib/simulation-data";
 import type { WeatherLevel, WeatherSnapshot } from "@/lib/weather";
@@ -92,6 +92,9 @@ export interface MapProps {
   simulatedRoutes?: AgentTrajectory[];
   openSky?: OpenSkyMapData | null;
   openSkyNowMs?: number;
+  /** OpenSky's gaps/always mode: in "gaps", recorded OpenSky flights in
+   *  history draw only where the receiver's tracks lack the aircraft. */
+  openSkyMode?: OpenSkyMode;
   /** Opens a track's context menu (right-click on its aircraft or line). */
   onTrackContextMenu?: TrackMenuOpener;
   /** The selected flight's route from the web (Show Flight Infos), or null. */

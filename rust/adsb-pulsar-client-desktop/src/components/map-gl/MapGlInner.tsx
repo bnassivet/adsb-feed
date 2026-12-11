@@ -32,8 +32,8 @@ import { airspaceData, airspaceLayer } from "@/lib/map-gl/layers/airspaces";
 import { metarData, metarLayer } from "@/lib/map-gl/layers/metars";
 import { eventLayers } from "@/lib/map-gl/layers/events";
 import { drawBadgeAtlas, openSkyLayers } from "@/lib/map-gl/layers/opensky";
-import { EMPTY_OPENSKY_MAP } from "@/lib/opensky";
-import { recordedOpenSkyItems, splitOpenSkyTracks } from "@/lib/opensky-history-tracks";
+import { EMPTY_OPENSKY_MAP, type OpenSkyMode } from "@/lib/opensky";
+import { receiverTimesByHex, recordedOpenSkyItems, splitOpenSkyTracks } from "@/lib/opensky-history-tracks";
 import { MapPicker, pickerLayer, type Ring } from "@/lib/map-gl/picker";
 import { levelAltitudeM, screenSpawner, windBarbData, windBarbLayer, windFieldLayer, windParticleLayer, WindTrails } from "@/lib/map-gl/layers/weather";
 import { rasterizeWindField } from "@/lib/wind-field-raster";
@@ -158,6 +158,7 @@ export function MapGlInner(props: MapProps) {
     rejectedPositions = NO_REJECTED,
     openSky: openSkyData = null,
     openSkyNowMs = 0,
+    openSkyMode = "gaps" as OpenSkyMode,
     mapPickingMode = null,
     onMapPickComplete,
     onMapPickCancel,
@@ -185,8 +186,14 @@ export function MapGlInner(props: MapProps) {
   const { historyTracks, dbHistoryTracks, recordedOpenSky } = useMemo(() => {
     const h = splitOpenSkyTracks(allHistoryTracks);
     const db = splitOpenSkyTracks(allDbHistoryTracks);
-    return { historyTracks: h.own, dbHistoryTracks: db.own, recordedOpenSky: recordedOpenSkyItems([...h.opensky, ...db.opensky]) };
-  }, [allHistoryTracks, allDbHistoryTracks]);
+    const opensky = [...h.opensky, ...db.opensky];
+    // In "gaps" mode, as live: only what the receiver tracks on the map lack.
+    const recorded =
+      opensky.length === 0
+        ? []
+        : recordedOpenSkyItems(opensky, { mode: openSkyMode, receiverTimes: receiverTimesByHex([...h.own, ...db.own]) });
+    return { historyTracks: h.own, dbHistoryTracks: db.own, recordedOpenSky: recorded };
+  }, [allHistoryTracks, allDbHistoryTracks, openSkyMode]);
   const openSky = useMemo(
     () => (recordedOpenSky.length > 0 ? { ...(openSkyData ?? EMPTY_OPENSKY_MAP), recorded: recordedOpenSky } : openSkyData),
     [openSkyData, recordedOpenSky],
