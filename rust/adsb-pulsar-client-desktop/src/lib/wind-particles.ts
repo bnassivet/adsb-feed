@@ -90,32 +90,34 @@ export const SPEED_BUCKETS_KT = [20, 40, 60, 80, 100] as const;
  * particle layer and its legend, so the two cannot drift apart. Faster air is
  * also more opaque.
  */
+const SPEED_COLORS: readonly string[] = [
+  "rgba(186, 230, 253, 0.45)",
+  "rgba(125, 211, 252, 0.6)",
+  "rgba(56, 189, 248, 0.75)",
+  "rgba(250, 204, 21, 0.8)",
+  "rgba(251, 146, 60, 0.85)",
+  "rgba(244, 63, 94, 0.9)",
+];
+
+/**
+ * The same light colours on both maps. A dark scheme for the light map read
+ * as black smudges over the speed field's saturated colours, which do not
+ * change with the theme; the light map's own strength is its opacity slider.
+ */
 export const PARTICLE_COLORS: Record<MapTheme, readonly string[]> = {
-  dark: [
-    "rgba(186, 230, 253, 0.45)",
-    "rgba(125, 211, 252, 0.6)",
-    "rgba(56, 189, 248, 0.75)",
-    "rgba(250, 204, 21, 0.8)",
-    "rgba(251, 146, 60, 0.85)",
-    "rgba(244, 63, 94, 0.9)",
-  ],
-  light: [
-    "rgba(71, 85, 105, 0.45)",
-    "rgba(2, 132, 199, 0.6)",
-    "rgba(3, 105, 161, 0.75)",
-    "rgba(202, 138, 4, 0.8)",
-    "rgba(234, 88, 12, 0.85)",
-    "rgba(190, 18, 60, 0.9)",
-  ],
+  dark: SPEED_COLORS,
+  light: SPEED_COLORS,
 };
 
 /**
- * One trail colour per theme for when the speed field is drawn under the
- * particles: the field carries the speed, the particles only the flow.
+ * One trail colour for when the speed field is drawn under the particles: the
+ * field carries the speed, the particles only the flow. White on both maps,
+ * since what is under them is the field, not the base map.
  */
+const NEUTRAL = "rgba(255, 255, 255, 0.8)";
 export const PARTICLE_NEUTRAL: Record<MapTheme, string> = {
-  dark: "rgba(255, 255, 255, 0.8)",
-  light: "rgba(15, 23, 42, 0.7)",
+  dark: NEUTRAL,
+  light: NEUTRAL,
 };
 
 const DEG = Math.PI / 180;

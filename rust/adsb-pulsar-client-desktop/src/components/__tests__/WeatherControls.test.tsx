@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { WeatherControls, type WeatherControlsProps } from "../WeatherControls";
 import type { WeatherServiceStatus, WeatherServiceView } from "@/lib/weather";
@@ -38,6 +38,10 @@ function props(overrides: Partial<WeatherControlsProps> = {}): WeatherControlsPr
     onToggleParticles: vi.fn(),
     showField: false,
     onToggleField: vi.fn(),
+    particlesOpacity: 1,
+    onParticlesOpacityChange: vi.fn(),
+    fieldOpacity: 0.55,
+    onFieldOpacityChange: vi.fn(),
     levels: [850, 700, 500, 300, 250, 200],
     availability: "available",
     validTimeMs: 0,
@@ -426,6 +430,55 @@ describe("WeatherControls", () => {
       );
 
       expect(screen.queryByRole("checkbox", { name: /fetch weather/i })).not.toBeInTheDocument();
+    });
+  });
+
+  describe("intensity sliders", () => {
+    it("shows none while only the barbs are drawn", () => {
+      render(<WeatherControls {...props({ showBarbs: true, showParticles: false, showField: false })} />);
+
+      expect(screen.queryByRole("slider")).not.toBeInTheDocument();
+    });
+
+    it("shows the particles' slider only while particles are drawn", () => {
+      render(<WeatherControls {...props({ showParticles: true, particlesOpacity: 0.8 })} />);
+
+      const slider = screen.getByRole("slider", { name: /particles opacity/i });
+      expect(slider).toHaveValue("80");
+      expect(screen.getByText("80%")).toBeInTheDocument();
+      expect(screen.queryByRole("slider", { name: /speed field opacity/i })).not.toBeInTheDocument();
+    });
+
+    it("shows the speed field's slider only while the field is drawn", () => {
+      render(<WeatherControls {...props({ showField: true, fieldOpacity: 0.55 })} />);
+
+      expect(screen.getByRole("slider", { name: /speed field opacity/i })).toBeInTheDocument();
+      expect(screen.getByText("55%")).toBeInTheDocument();
+      expect(screen.queryByRole("slider", { name: /particles opacity/i })).not.toBeInTheDocument();
+    });
+
+    it("says which map the sliders apply to", () => {
+      const { rerender } = render(<WeatherControls {...props({ showParticles: true, theme: "light" })} />);
+      expect(screen.getByText(/for the light map/i)).toBeInTheDocument();
+
+      rerender(<WeatherControls {...props({ showParticles: true, theme: "dark" })} />);
+      expect(screen.getByText(/for the dark map/i)).toBeInTheDocument();
+    });
+
+    it("reports each slider's value as a fraction to its own handler", () => {
+      const onParticlesOpacityChange = vi.fn();
+      const onFieldOpacityChange = vi.fn();
+      render(
+        <WeatherControls
+          {...props({ showParticles: true, showField: true, onParticlesOpacityChange, onFieldOpacityChange })}
+        />,
+      );
+
+      fireEvent.change(screen.getByRole("slider", { name: /particles opacity/i }), { target: { value: "40" } });
+      fireEvent.change(screen.getByRole("slider", { name: /speed field opacity/i }), { target: { value: "25" } });
+
+      expect(onParticlesOpacityChange).toHaveBeenCalledWith(0.4);
+      expect(onFieldOpacityChange).toHaveBeenCalledWith(0.25);
     });
   });
 });

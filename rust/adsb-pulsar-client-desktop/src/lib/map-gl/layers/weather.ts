@@ -320,7 +320,17 @@ export class WindTrails {
   }
 }
 
-export function windParticleLayer(trails: TrailBuffers, opts: { modelMatrix?: ModelMatrix } = {}): Layer {
+/** Particles at full strength: each segment's own alpha already carries the fade. */
+export const DEFAULT_WIND_PARTICLE_OPACITY = 1;
+
+/**
+ * The trails as a line layer. `opacity` scales the whole layer on top of each
+ * segment's alpha, so the fade along a trail keeps its shape when dimmed.
+ */
+export function windParticleLayer(
+  trails: TrailBuffers,
+  opts: { modelMatrix?: ModelMatrix; opacity?: number } = {},
+): Layer {
   return new LineLayer({
     id: "wind-particles",
     data: {
@@ -333,6 +343,7 @@ export function windParticleLayer(trails: TrailBuffers, opts: { modelMatrix?: Mo
     },
     getWidth: 1.25,
     widthUnits: "pixels",
+    opacity: opts.opacity ?? DEFAULT_WIND_PARTICLE_OPACITY,
     pickable: false,
     ...(opts.modelMatrix && { modelMatrix: opts.modelMatrix }),
   });

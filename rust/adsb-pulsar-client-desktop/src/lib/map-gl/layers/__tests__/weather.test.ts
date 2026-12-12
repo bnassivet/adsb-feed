@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { BitmapLayer, IconLayer, LineLayer } from "@deck.gl/layers";
-import { BARB_SIZE, levelAltitudeM, screenSpawner, windBarbData, windBarbLayer, WindTrails, windParticleLayer, TRAIL_KEEP, windFieldLayer, WIND_FIELD_OPACITY, PARTICLE_NEUTRAL_RGBA } from "../weather";
+import { BARB_SIZE, levelAltitudeM, screenSpawner, windBarbData, windBarbLayer, WindTrails, windParticleLayer, TRAIL_KEEP, windFieldLayer, WIND_FIELD_OPACITY, PARTICLE_NEUTRAL_RGBA, DEFAULT_WIND_PARTICLE_OPACITY } from "../weather";
 import { hpaToPressureAltitudeFt, pressureAltitudeToHpa, type WeatherSnapshot, type WindFields } from "@/lib/weather";
 import { windBarbSvg } from "@/lib/wind-barb";
 import { createParticles, PARTICLE_COLORS, PARTICLE_FADE_S, speedBucket } from "@/lib/wind-particles";
@@ -181,6 +181,19 @@ describe("windParticleLayer", () => {
     expect(layer.props.pickable).toBe(false);
     expect(layer.props.widthUnits).toBe("pixels");
     expect((layer.props.data as { attributes: object }).attributes).toHaveProperty("getSourcePosition");
+  });
+
+  it("is drawn at full strength by default, as before the slider existed", () => {
+    const p = createParticles(1, { south: 46, west: -3, north: 47, east: -2 }, () => 0.5);
+    const layer = windParticleLayer(new WindTrails(2).record(p, 0, "dark")) as LineLayer;
+    expect(DEFAULT_WIND_PARTICLE_OPACITY).toBe(1);
+    expect(layer.props.opacity).toBe(1);
+  });
+
+  it("takes the opacity it is given, over the trails' own fade", () => {
+    const p = createParticles(1, { south: 46, west: -3, north: 47, east: -2 }, () => 0.5);
+    const layer = windParticleLayer(new WindTrails(2).record(p, 0, "dark"), { opacity: 0.3 }) as LineLayer;
+    expect(layer.props.opacity).toBe(0.3);
   });
 });
 
