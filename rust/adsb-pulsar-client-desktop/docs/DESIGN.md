@@ -571,7 +571,7 @@ src/
 │   ├── AltitudeLegend.tsx   # Floating altitude-to-color gradient bar on map
 │   ├── ConnectionStatus.tsx # Connection indicator badges
 │   ├── DBHistoryAnalytics.tsx # recharts-based analytics (time distribution, altitude histogram)
-│   ├── DBHistoryContent.tsx # DB History panel inner content (stats, browse, load, analytics)
+│   ├── DBHistoryContent.tsx # DB History panel inner content (stats, browse preview, load, analytics)
 │   ├── DBHistoryPanel.tsx   # Dockable/floating DB History panel shell
 │   ├── Filters.tsx          # Filter controls (callsign, altitude, speed, toggles)
 │   ├── LeftPanel.tsx        # Collapsible resizable left panel wrapping Filters
@@ -1927,6 +1927,7 @@ graph TD
     commands::get_hourly_heatmap,
     commands::get_raw_messages,
     commands::get_raw_messages_arrow,
+    commands::get_range_preview,
     commands::get_raw_message_count,
     // Recording state commands:
     commands::get_recording_state,
@@ -2047,7 +2048,7 @@ All query commands below:
 
 ##### `get_flight_summary_arrow(query: FlightSummaryQuery) -> Result<Vec<u8>, String>`
 - Same as `get_flight_summary` but returns Arrow IPC bytes (9-column schema)
-- Used by DB History panel's `doBrowse()` for efficient flight list loading
+- Used by DB History panel's `doLoad()` for efficient flight list loading
 
 ##### `get_storage_stats() -> Result<StorageStats, String>`
 - Returns database health metrics: `row_count`, `db_size_bytes`, `oldest_timestamp_ms`, `newest_timestamp_ms`, `raw_message_count`, `raw_db_size_bytes`, `flight_count`, `flight_size_bytes`
@@ -2862,7 +2863,7 @@ const { tracks, history } = useAircraftTracks(filters);
 9. **Memoized Context Value**: Provider value is wrapped in `useMemo([updateCounter])` to prevent unnecessary consumer re-renders
 10. **Version Counter in useMemo Deps**: Consumer hooks use `version` (not Map ref) in `useMemo` deps to correctly detect data changes
 11. **Deferred TTL Cleanup**: TTL expiry scans run on a 15s interval instead of every 500ms batch
-12. **useReducer State Batching**: DB History panel uses `useReducer` to batch 7 state updates into a single dispatch, reducing re-renders from 7 to 1 per browse operation
+12. **useReducer State Batching**: DB History panel uses `useReducer` to batch every result of a Load into a single dispatch, so a load re-renders once, not once per query
 13. **Virtual Flight List**: the DB History flight list is a `DataGrid` (see [Track Table (DataGrid)](#track-table-datagrid)) — only visible rows are rendered, and every column sorts, with search and column filters
 14. **Arrow IPC Query Pipeline**: DuckDB queries use Arrow IPC (`query_arrow()` → `StreamWriter` → `tableFromIPC`) instead of JSON serialization — ~4x smaller wire size, ~5x faster browser parsing. See [Arrow IPC Query Pipeline](#arrow-ipc-query-pipeline)
 15. **Memoization**: (Future) Use `React.memo()` for expensive components
@@ -3336,7 +3337,7 @@ DuckDB query commands are available in `src/lib/commands.ts`. High-throughput qu
 ```typescript
 import {
   getFlightSummaryArrow, getTrajectoryBatchArrow, queryBboxArrow,
-  getRawMessagesArrow, getAircraftSummary, getStorageStats
+  getRawMessagesArrow, getAircraftSummary, getStorageStats, getRangePreview
 } from "@/lib/commands";
 import {
   arrowToFlightSummaries, arrowToTracks, arrowToPositionRecords, arrowToRawSbsRecords
@@ -3345,7 +3346,10 @@ import {
 // Check storage health:
 const stats = await getStorageStats();
 
-// Browse flights in a time range (Arrow IPC):
+// Count what a time range holds (the Browse preview):
+const preview = await getRangePreview(start, end);
+
+// Load the flights in a time range (Arrow IPC):
 const bytes = await getFlightSummaryArrow({ start_ms: start, end_ms: end });
 const flights = arrowToFlightSummaries(bytes);
 
@@ -3370,7 +3374,7 @@ const positions = arrowToPositionRecords(bboxBytes);
 Historical queries are surfaced through the **DB History Panel** — a first-class dockable/floating panel (see [DB History Panel](#db-history-panel)). The panel provides:
 - **Stats strip**: Row count, flight count, flight size, raw message count, raw size, total DB size, oldest/newest timestamps (via `getStorageStats`)
 - **Time range picker**: Uncontrolled `datetime-local` inputs (WKWebView-safe pattern)
-- **Flight list**: Browse results from `getFlightSummaryArrow` → `arrowToFlightSummaries()`, load trajectories via `getTrajectoryBatchArrow` → `arrowToTracks()`. The list is a `DataGrid` (`components/db-history/flightColumns.tsx`): Callsign, Hex, Source, First/Last seen, Dur, Pts, Min/Max alt, newest last-seen first by default. See [Flight sources](#db-history-flight-sources) for the Source column.
+- **Flight list**: Load results from `getFlightSummaryArrow` (after the Browse preview, see [Browse, then Load](#browse-then-load)) → `arrowToFlightSummaries()`, load trajectories via `getTrajectoryBatchArrow` → `arrowToTracks()`. The list is a `DataGrid` (`components/db-history/flightColumns.tsx`): Callsign, Hex, Source, First/Last seen, Dur, Pts, Min/Max alt, newest last-seen first by default. See [Flight sources](#db-history-flight-sources) for the Source column.
 - **Analytics**: recharts-based time distribution bar chart + altitude histogram (via `getTimeDistribution`)
 - **Track management**: Loaded tracks go into the `dbHistory` category (cyan, independent from `imported`)
 
@@ -3539,7 +3543,7 @@ The panel consists of three components:
 | Component | Purpose |
 |-----------|---------|
 | `DBHistoryPanel` | Panel shell — docked (right-side flex sibling) or floating (fixed overlay), with resize/drag/pin/unpin |
-| `DBHistoryContent` | Inner content — stats strip, time range picker, aircraft list, load/clear buttons |
+| `DBHistoryContent` | Inner content — stats strip, time range picker, Browse preview (`db-history/RangePreview`), flight list, load/clear buttons |
 | `DBHistoryAnalytics` | recharts-based analytics — time distribution bar chart (cyan), altitude histogram (indigo), summary stats |
 
 ### Panel Modes
@@ -3563,13 +3567,76 @@ Loaded trajectories go into the `dbHistory` track category (4th category in `Air
 - **Table section**: Dedicated "DB History" collapsible section (cyan-900/20 background)
 - **Selection**: `isDbHistorySelection` drives a cyan "DB HISTORY" badge in `AircraftDetailsPanel`
 
+### Browse, then Load
+
+Browse counts and Load computes. On a 10 GB database a 3-month range used to
+start eight to ten queries on one click: the aircraft summary (a `GROUP BY`
+over `positions`), the flight list, the histogram, radar, heatmap and message
+types. Choosing a range now only previews it.
+
+| Step | Started by | Queries | Shows |
+|------|-----------|---------|-------|
+| **Browse** (`doPreview`) | a preset, *Browse* (Custom), Refresh before a load | `get_range_preview` alone | `RangePreview` (`components/db-history/RangePreview.tsx`): Aircraft, Flights, Positions, Raw msgs, OpenSky states and tracks (when any), first and last position, and a **Load** button |
+| **Load** (`doLoad`) | *Load*, Refresh once loaded, chart zoom, the *Include OpenSky flights* toggle once loaded | the full set (below), plus `get_range_preview` again | flight list and Analytics; the preview tiles get the load-time counts |
+| **Sections** (`useDbRateStats`, `RejectedPositions`) | opening Message Rates or Rejected Positions, once loaded | `get_rate_stats` ×3, `get_rejected_positions` | the loaded range; before Load an open section says "Load the range…" and queries nothing |
+| **Histogram** (`doTimeBuckets`) | granularity or metric change, once loaded | `get_time_distribution` + `get_message_type_distribution` | only the histogram and the message-type stack |
+
+- **`get_range_preview`** (`adsb-data-engine/src/storage/range_preview.rs`, via
+  `tool_service::get_range_preview`). Plain `COUNT`/`MIN`/`MAX` statements on
+  `flights`, `positions`, `raw_messages`, `opensky_states` and `opensky_tracks`.
+  Flights use the flight list's overlap rule, so *Flights* in the preview is the
+  length of the list Load returns. The OpenSky counts give 0 when a server has no
+  such tables.
+- **One table per statement.** In remote mode each table is a view over the
+  Quack-attached catalog. One SELECT with a subquery per table would make several
+  remote scans and fail with *"Multiple streaming scans"*.
+  `a_remote_client_previews_a_range_over_quack` pins this.
+- **Load loads the previewed range** (`BrowseState.range`), not whatever the
+  Start/End inputs say now. Analytics and the select-all fast path read the same
+  range.
+- **Stale answers are dropped** (`browse-reducer.ts`). Each request carries a
+  sequence number: `seq` for previews, `loadSeq` for loads (reset by a new
+  preview), `bucketsSeq` for histogram-only requests. A slow 3-month load cannot
+  land over a 24 h preview chosen meanwhile. A refresh or zoom runs a preview and
+  a load of the same range together, and a preview answering mid-load leaves the
+  phase at `loading`.
+- **A new preview clears the loaded results**, so the counts and the charts on
+  screen always describe the same range.
+- `onBrowse` (the weather-in-history clock) and `onSummariesLoaded` fire on Load,
+  not on Browse.
+- **Load re-reads the counts.** The recorder keeps writing between Browse and
+  Load, so the two used to disagree by a few rows (Positions 1 333 927 against
+  1 333 929). Load runs `get_range_preview` again, in place of the
+  `get_raw_message_count` and `get_opensky_state_count` it used to run, and
+  its `preview` part replaces the preview with it (or keeps the old one if it
+  failed). Every count on screen is then from the same moment.
+- **Each answer shows as it arrives.** Load's queries run together, and each
+  one dispatches its own `LOAD_PART` (flights, summaries, timeBuckets,
+  messageTypes, detection, heatmap, preview) when it answers, so the flight
+  list does not wait for the slowest chart. A failed query is an empty part.
+  `LOAD_DONE`, once every query has answered, sets the phase to `loaded`, which
+  is what Message Rates, Rejected Positions, histogram re-queries and the
+  *Reload* label wait for. Parts and the end carry the load's `seq`, so a
+  superseded load's late answers are dropped. The flights part waits for the
+  OpenSky reads when *Include OpenSky flights* is on, since it merges both.
+- **Concurrency, measured** (30 days of the real recorder, remote mode,
+  `examples/load_timing_probe.rs`). The engine runs one statement at a time
+  per connection, so the queries execute in turn: about 310 ms in all, the
+  slowest the message types and the counts (~100 ms each). Separate
+  connections per query brought it to ~245 ms, not worth more Quack
+  connections; DuckDB already uses every core inside each query. The desktop
+  side was the cost: `mergeFlightSources` took 346 ms (see Flight sources).
+- **No figure appears twice.** The preview *counts* (Aircraft, Flights,
+  Positions, Raw msgs, OpenSky states · tracks). Analytics shows only what has
+  to be computed from loaded data (below).
+
 ### Analytics (recharts + custom SVG)
 
-When "Browse" runs, `getAircraftSummary`, `getTimeDistribution`, and `getDetectionRange` (if receiver location is configured) are fetched in parallel. The analytics are displayed in a collapsible `<details>` section:
+When **Load** runs, `getAircraftSummary`, `getTimeDistribution`, `getMessageTypeDistribution`, `getHourlyHeatmap` and `getDetectionRange` (if a receiver is configured) are fetched together, and each chart fills in as its query answers (above). The analytics are displayed in a collapsible `<details>` section:
 
-1. **Summary stats**: Total tracks, total positions, average duration (plain flex, no charting library)
+1. **Summary tiles**: figures the preview cannot give (plain flex, no charting library). **Avg duration** and **Max duration**, each as *receiver · OpenSky* (`computeDurationStats`, `lib/db-history-analytics.ts`). The receiver half uses the gap-segmented `flights`; the OpenSky half uses the tracks the load built, which exist only with *Include OpenSky flights* on, otherwise "—" with a tooltip saying so. **OpenSky states · tracks · track positions**, from the load-time `RangePreview` (track positions = the waypoints of the stored `/tracks` flights overlapping the range), shown when any is > 0. The counts (Aircraft, Flights, Positions, Raw msgs) live in the Browse preview only
 2. **Time distribution**: `<BarChart>` with cyan bars, ~120px tall, labels formatted as HH:MM in the user's display timezone. A metric toggle (Positions / Aircraft / Raw Msgs) selects what the bars count — position rows, distinct aircraft, or raw SBS-1 messages. Under **Raw Msgs** a *By type* toggle (on by default, remembered in `localStorage` key `adsb-dbhist-raw-by-type`) stacks each bar by SBS-1 transmission type (MSG,1–8, plus a neutral *Other* for unparsed types), with a legend of the types present and a tooltip listing the hovered bucket's non-zero types and total. Each legend entry is a single-click toggle for its segment (hidden set in `localStorage` key `adsb-dbhist-hidden-types`); the Y axis rescales to what is shown, the tooltip total sums only visible types ("N of M" when some are hidden), and the last visible type cannot be switched off. Double-clicking a label isolates that type when every type is on, and shows all types otherwise (the chart is never empty, so "all off" means "only this one"). The two `click`s that precede a `dblclick` cancel each other out, so no click-delay timer is needed and single clicks stay instant. If a stored preference hides every type present in a new range, all are drawn. The same selection also filters the Message Types section (see the shared MSG-type filter below)
-   - **Message types**: each type's count and share over the whole range, shown whatever the metric, as horizontal direct-labeled **Bars** and/or a **Pie** (donut) with a key beside it (hovering a slice or key row dims the others). Bars and Pie are independent switches, not a choice: both can be on (pie below bars), and the last one on refuses to switch off so the section is never empty. `#` and `%` switch counts and percentages on and off independently, applying to both displays. All four switches persist (`adsb-dbhist-msgtype-show-bars`, `-show-pie`, `-show-count`, `-show-pct`). The pie is hand-rolled SVG from `buildPieSlices` rather than Recharts, so it renders, and is tested, under jsdom; a lone 100% slice is drawn as a `<circle>` because an SVG arc cannot start and end at the same point. Same data as the stack, summed over buckets — one query (`get_message_type_distribution`) feeds both, fetched in `doBrowse` with the histogram's `num_buckets` so the stack lines up with the totals bucket for bucket. A failure degrades to `[]` rather than failing the browse
+   - **Message types**: each type's count and share over the whole range, shown whatever the metric, as horizontal direct-labeled **Bars** and/or a **Pie** (donut) with a key beside it (hovering a slice or key row dims the others). Bars and Pie are independent switches, not a choice: both can be on (pie below bars), and the last one on refuses to switch off so the section is never empty. `#` and `%` switch counts and percentages on and off independently, applying to both displays. All four switches persist (`adsb-dbhist-msgtype-show-bars`, `-show-pie`, `-show-count`, `-show-pct`). The pie is hand-rolled SVG from `buildPieSlices` rather than Recharts, so it renders, and is tested, under jsdom; a lone 100% slice is drawn as a `<circle>` because an SVG arc cannot start and end at the same point. Same data as the stack, summed over buckets — one query (`get_message_type_distribution`) feeds both, fetched in `doLoad` (and `doTimeBuckets`) with the histogram's `num_buckets` so the stack lines up with the totals bucket for bucket. A failure degrades to `[]` rather than failing the browse
    - Colors: the 8-slot categorical palette (dark steps, validated against the slate-900 surface), assigned **by type number, never by rank**, so a type keeps its color whichever others are present
    - Bucketing uses integer `//`. It used `CAST(ts / w AS BIGINT)` until this change: DuckDB's `/` is float division and `CAST` rounds, so every row past a bucket's midpoint was counted in the *next* bucket (`test_time_distribution_floors_into_containing_bucket`)
 3. **Altitude histogram**: `<BarChart>` with indigo bars, ~100px tall, 10 bins of 5000ft each (0–50k ft)
@@ -3637,7 +3704,7 @@ The order matters. A real fix whose only neighbours are a far glitch pair would 
 - **Not yet handled** (step 2): `flights.position_count` and the altitude bounds still include quarantined fixes, and a glitch burst *within* 500 NM that agrees with itself still passes.
 - **Receiver location is point-in-time and per receiver.** The range check measures each fix from its own receiver's location at the fix's time (`receiver_locations`), with the configured point only as a fallback. See [Receivers & Location History](#receivers--location-history).
 
-**DB History → Rejected Positions** is a section between the analytics and Status Timeline, collapsed by default and mounted only when opened, so a closed section costs no query. It lists the rows for the panel's time range, newest first, up to 500 (`get_rejected_positions` → `{ total, rows }`). Times use the panel's display zone.
+**DB History → Rejected Positions** is a section between the analytics and Status Timeline, collapsed by default and mounted only when opened **and a range is loaded**, so a closed section, or a range only previewed, costs no query. It lists the rows for the loaded range (`BrowseState.range`, not the Start/End inputs), newest first, up to 500 (`get_rejected_positions` → `{ total, rows }`). Times use the panel's display zone.
 
 - **Speed kt** (`implied_speed_kt`, speed rejects only) is the *lowest* speed at which any of the four neighbours reaches the fix. That's the number the rule judged: even the most lenient neighbour needs more than 1000 kt. Coincident timestamps count as 1 ms apart, so it stays finite (JSON has no infinity). The column came after the table did, so it is added with `ALTER TABLE … ADD COLUMN IF NOT EXISTS`. Speed rejects recorded without it are moved back to `positions` on open (`REQUEUE_UNSPEEDED_REJECTS_SQL`) and re-judged by the next sweep. That way one code path computes the speed, instead of a second one rebuilding neighbours from what is left.
 - **Show on the map.** Each row has an eye; checkboxes drive *Show/Hide selected*, and there's also *Show/Hide all* (all rows listed). The shown set lives in `page.tsx` (`rejectedOnMap`), not in the section, so it stays on the map when the section or the panel is closed. `rejectedLayers` (`src/lib/map-gl/layers/rejected.ts`) draws, per row, a point coloured by reason and the H3 cell holding the fix at `zoomToH3Resolution(zoom)`, the density layer's resolution, so it outlines the cell the glitch used to inflate. Its info is the **same hover tooltip as every other dot**: `rejectedTooltipHtml` sits beside `dotTooltipHtml` in `lib/dot-tooltip.ts`, with the same layout (callsign, hex, altitude), the reason as the coloured tag, and the speed or distance it was judged on. It shares that file's escaping, since callsigns are whatever was received off the air, and the overlay's tooltip options (`direction: "auto"`, opacity 0.9). Rows are identified by `rejectedKey` (hex, time, lat, lon); `rejected_at_ms` is not part of it, so a re-sweep does not change a row's identity.
@@ -3654,12 +3721,14 @@ The panel can be large (analytics charts, aircraft list) but users also need ful
 React-native SVG charting (~45KB gzipped), composable with existing React patterns, no D3 dependency management. The two charts (time distribution + altitude histogram) use simple `<BarChart>` with minimal configuration.
 
 **Why uncontrolled datetime inputs?**
-Tauri's WKWebView on macOS has a bug where controlled React inputs (`value + onChange`) interfere with the native datetime segment picker. Using `defaultValue + ref` (uncontrolled) avoids this. Values are read imperatively from `ref.current.value` when "Browse" or "Refresh" is clicked.
+Tauri's WKWebView on macOS has a bug where controlled React inputs (`value + onChange`) interfere with the native datetime segment picker, so these inputs were once uncontrolled (`defaultValue + ref`). They are controlled again today: `value` is `toZonedInput(startMs, resolvedTzName)`, so the fields follow the display zone, and `onChange` parses with `fromZonedInput`. *Browse* previews the inputs' range, and *Load* loads the range that was previewed.
 
 ### Files
 
 - `src/components/DBHistoryPanel.tsx` — Panel shell (docked/floating)
-- `src/components/DBHistoryContent.tsx` — Inner content (stats, browse, load, clear, multi-select + batch load to Live/Analysis)
+- `src/components/DBHistoryContent.tsx` — Inner content (stats, Browse preview, Load, clear, multi-select + batch load to Live/Analysis)
+- `src/components/db-history/RangePreview.tsx` — the Browse step's counts and the Load button (pure props)
+- `src/lib/browse-reducer.ts` — panel state: phase (idle → previewing → previewed → loading → loaded), previewed range, request sequence numbers
 - `src/components/DBHistoryAnalytics.tsx` — recharts analytics (time distribution, altitude histogram) + detection radar
 - `src/components/DetectionRadar.tsx` — Custom SVG polar radar chart component
 - `src/lib/db-history-analytics.ts` — Pure analytics utilities
@@ -4161,23 +4230,24 @@ The flight list in `DBHistoryContent` supports multi-selection:
 - **"→ Analysis" button** — batch loads selected trajectories additively to Analysis mode, then switches to Analysis tab
 - Batch loading sends all selected flights in a single `getTrajectoryBatchArrow` call — one IPC roundtrip for N flights
 - Single-click on a flight row loads to Live overlay via the same Arrow batch path (single-element batch); the checkbox only selects (`stopPropagation`)
-- **Select All selects every flight of the browse**, not only the rows the grid's search and filters leave, which keeps the single-query fast path (`getAllTrajectoriesArrow`) for that case
+- **Select All selects every flight of the load**, not only the rows the grid's search and filters leave, which keeps the single-query fast path (`getAllTrajectoriesArrow`) for that case
 - **Select shown (N)** appears while the search or filters hide flights: the selection becomes exactly the N shown flights (`SELECT_ONLY`; clicking again clears it). The grid reports them through `onVisibleKeysChange`
 
 ### DB History Flight Sources
 
 The flight list can include flights known only from OpenSky. This is an option, the **Include OpenSky flights** checkbox under the time range. It is off by default and kept under `adsb-dbhist-include-opensky`.
 
-- **Off.** Browse doesn't query OpenSky at all: every flight is a receiver flight from the `flights` table, and Source reads Receiver.
-- **On.** Browse also reads the range's stored OpenSky states (`query_opensky_history_arrow`) and the stored flights fetched from `/tracks` that overlap it (`query_opensky_tracks_history`, the gap filler's backfills). Each is one table, so both work over Quack. `openSkyTrackRowsToRecords` clips the flights' waypoints to the range, and `openSkyRowsToHistoryTracks` merges them with the states (a waypoint on a state's second is dropped) and splits the result into flights at a 1 h gap, the same `gap_threshold_ms` the receiver's flights use. A flight known only from `/tracks` is therefore listed too, including one whose states retention has pruned. Each read fails on its own. A failure, such as a server that doesn't record OpenSky, leaves the receiver's list as it was. Changing the checkbox after a browse runs that browse again.
+- **Off.** Load doesn't query OpenSky at all (nor does the Browse preview, which only counts OpenSky rows): every flight is a receiver flight from the `flights` table, and Source reads Receiver.
+- **On.** Load also reads the range's stored OpenSky states (`query_opensky_history_arrow`) and the stored flights fetched from `/tracks` that overlap it (`query_opensky_tracks_history`, the gap filler's backfills). Each is one table, so both work over Quack. `openSkyTrackRowsToRecords` clips the flights' waypoints to the range, and `openSkyRowsToHistoryTracks` merges them with the states (a waypoint on a state's second is dropped) and splits the result into flights at a 1 h gap, the same `gap_threshold_ms` the receiver's flights use. A flight known only from `/tracks` is therefore listed too, including one whose states retention has pruned. Each read fails on its own. A failure, such as a server that doesn't record OpenSky, leaves the receiver's list as it was. Changing the checkbox once a range is loaded loads it again; before that, it only applies to the next Load.
 - **Source** (`mergeFlightSources`, `lib/db-flight-sources.ts`, run in the browse reducer):
   - **Mixed**: a receiver flight that an OpenSky flight of the same aircraft overlaps in time, touching edges included.
   - **Receiver**: any other receiver flight.
   - **OpenSky**: an OpenSky flight that overlaps no receiver flight. It is listed on its own: `flight_id` is its `osky:HEX_n` track id, and Pts counts its states.
+  - **Cost.** The OpenSky tracks are grouped by upper-case hex first, so each receiver flight is compared with its own aircraft's tracks only. The first version compared every flight with every track: 346 ms on the main thread for 30 days of the real recorder (17 000 flights, 800 tracks), against 2 ms now. A test pins the result against that version (`src/test/reference/legacyMergeFlightSources.ts`) and asserts a speed ratio, not milliseconds.
 - **Loading.**
   - A Receiver or Mixed row queries the receiver's positions, as before.
   - A Mixed row also loads the OpenSky flights that overlap it, as separate `osky:` tracks; history never merges the two sources.
-  - An OpenSky row loads the track built at browse time, with no query.
+  - An OpenSky row loads the track built at Load time, with no query.
   - The select-all fast path applies when every receiver flight is selected.
 - **Counter**: the list's heading gives the total, *Flights (N)*, then how many of each source, coloured like the column, e.g. "8 Receiver 2 Mixed 3 OpenSky" (`countFlightSources`). A source no flight has is left out, so with the option off the heading reads "Flights (N) N Receiver".
 - **The reducer keeps two lists.** `flightSummaries` holds the receiver's flights; the analytics and the fast path use it, so their figures mean what they did. `flightRows` is the list shown, and Select all acts on it.
@@ -4483,7 +4553,7 @@ All converters use columnar access (`table.getChild("column_name")!.get(i)`) —
 
 | JSON Command | Arrow Command | Active UI Consumer |
 |-------------|---------------|-------------------|
-| `get_flight_summary` | `get_flight_summary_arrow` | DB History `doBrowse()` |
+| `get_flight_summary` | `get_flight_summary_arrow` | DB History `doLoad()` |
 | `get_trajectory` (single) | `get_trajectories_batch_arrow` (batch) | DB History single-flight + batch load |
 | `query_bbox` | `query_bbox_arrow` | Available for future use |
 | `get_raw_messages` | `get_raw_messages_arrow` | Available for future use |
@@ -5568,9 +5638,10 @@ it is the wrong day. `windReport` is unchanged — its other callers are all liv
 snapshot for the *view*, not the one *drawn*: the drawn one goes null when the layer is
 switched off, and the tools must keep answering with it hidden.
 
-**The browse seam.** `DBHistoryContent` already fired `onBrowse` from `doBrowse`, the single
-funnel for every window change (presets, custom, refresh, chart zoom, granularity, metric);
-`page.tsx` simply had never passed it. It must be `useCallback`'d — `doBrowse` lists it in
+**The browse seam.** `DBHistoryContent` fires `onBrowse` from `doLoad`, the funnel for every
+window that gets loaded (Load, refresh once loaded, chart zoom). A Browse preview does not
+move it, and granularity and metric changes no longer reload;
+`page.tsx` had never passed it. It must be `useCallback`'d — `doLoad` lists it in
 its dependency array and six handlers capture it — and passed at **both** call sites, docked
 and floating.
 
@@ -6322,7 +6393,7 @@ poll interval. The recorder applies the same rule when it stores
 | Aircraft table, Msg# | Distinct reports per OpenSky track (`mergeStates`) |
 | Metrics bar, `osky/s` | Distinct reports per second over a sliding window of max(60 s, 2 poll intervals) (`src/lib/opensky-rate.ts`). Polls are 20-60 s apart, so a 1 s rate would read 0 between them. Counted in `useOpenSky` apart from the held tracks, so the layer switch does not reset it; a 5 s timer lets it decay to 0 when polls stop |
 | DB History, DB Stats | `opensky_state_count` / `opensky_track_count` from `StorageStats`, shown only when > 0. Counted tolerantly (0 if the table is missing), like the weather count, because remote mode may face an older daemon |
-| DB History, summary | OpenSky tile: `get_opensky_state_count(start_ms, end_ms)` over the browsed range, by position time |
+| DB History, summary | OpenSky figures: `get_range_preview(start_ms, end_ms)` over the loaded range (states by position time, tracks and their waypoints by overlap), in the Browse preview and the Analytics tile |
 | DB History, histogram | `opensky_states` metric of `get_time_distribution`, bucketed by `time_position_s * 1000` |
 | `/metrics` (data server) | `adsb_recorder_opensky_states_rows`, `adsb_recorder_opensky_tracks_rows` |
 
@@ -7745,9 +7816,11 @@ source never changes because of the selected range.
 
 The same statistics are also in **DB History → Message Rates**, a section
 at the same level as Analytics and directly below it. There they cover the
-range being browsed rather than the popover's 6 h / 24 h / 7 d, and the
+range that was **loaded** rather than the popover's 6 h / 24 h / 7 d, and the
 range is queried once, not refreshed. The section is closed by default and
-sends no query until it is opened (`useDbRateStats(open, { startMs, endMs })`).
+sends no query until it is opened and a range is loaded
+(`useDbRateStats(open && loaded, loadedRange)`): a preset click or an edited
+input only previews, and never re-queries the rates.
 The hook keys its effect on the two numbers, never on the object: an inline
 `{ startMs, endMs }` is a new object on every render, and keying on it
 re-queried in a loop until the test worker ran out of memory.

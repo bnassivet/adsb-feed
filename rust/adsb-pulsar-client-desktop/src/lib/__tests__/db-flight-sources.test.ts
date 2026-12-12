@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { countFlightSources, mergeFlightSources } from "../db-flight-sources";
 import type { AircraftTrack, FlightSummary } from "../types";
+import { legacyMergeFlightSources } from "@/test/reference/legacyMergeFlightSources";
 
 const flight = (over: Partial<FlightSummary> = {}): FlightSummary => ({
   hex_ident: "A1B2C3",
@@ -92,6 +93,65 @@ describe("mergeFlightSources", () => {
     const { rows } = mergeFlightSources([], [osky("D4E5F6", 0, 1, 2, [null])]);
     expect(rows[0]).toMatchObject({ min_altitude: null, max_altitude: null, callsign: "OSK1" });
   });
+});
+
+describe("mergeFlightSources at scale", () => {
+  /**
+   * A month-like load: many aircraft, several flights each, OpenSky tracks
+   * overlapping some of them, hex case mixed between the two sources.
+   * Deterministic (no Math.random), so a failure reproduces.
+   */
+  function fleet(aircraft: number, flightsEach: number, tracksEach: number) {
+    const receiver: FlightSummary[] = [];
+    const openSky: AircraftTrack[] = [];
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
+    for (let a = 0; a < aircraft; a++) {
+      const hex = (0x300000 + a * 37).toString(16).toUpperCase();
+      for (let k = 0; k < flightsEach; k++) {
+        const first = k * 10_000_000 + Math.floor(rnd() * 1_000_000);
+        receiver.push(flight({ hex_ident: hex, flight_num: k, flight_id: `${hex}_${k}`, first_seen_ms: first, last_seen_ms: first + 3_000_000 }));
+      }
+      for (let n = 0; n < tracksEach; n++) {
+        const first = Math.floor(rnd() * flightsEach * 10_000_000);
+        // Every other aircraft's OpenSky hex is lower case.
+        openSky.push(osky(a % 2 ? hex.toLowerCase() : hex, n, first, first + 2_000_000 + Math.floor(rnd() * 8_000_000)));
+      }
+    }
+    return { receiver, openSky };
+  }
+
+  it("gives exactly what the per-pair scan gave", () => {
+    const { receiver, openSky } = fleet(300, 4, 3);
+    const got = mergeFlightSources(receiver, openSky);
+    const want = legacyMergeFlightSources(receiver, openSky);
+    expect(got.rows).toEqual(want.rows);
+    expect([...got.openSkyByFlight.entries()]).toEqual([...want.openSkyByFlight.entries()]);
+    // The fixture exercises all three sources, or the comparison proves little.
+    const counts = countFlightSources(got.rows);
+    expect(counts.receiver).toBeGreaterThan(0);
+    expect(counts.mixed).toBeGreaterThan(0);
+    expect(counts.opensky).toBeGreaterThan(0);
+  });
+
+  it("looks only at an aircraft's own OpenSky tracks: much faster than the per-pair scan", () => {
+    // A third of 30 days on the real recorder (17k flights, 800 OpenSky tracks):
+    // the old scan grows with flights x tracks, so this is already 9M pairs.
+    const { receiver, openSky } = fleet(1500, 4, 1);
+    const timeOf = (f: () => unknown) => {
+      f(); // past the JIT's first tier
+      const t = performance.now();
+      for (let i = 0; i < 3; i++) f();
+      return performance.now() - t;
+    };
+    let old = 0;
+    let neu = 0;
+    for (let round = 0; round < 2; round++) {
+      old += timeOf(() => legacyMergeFlightSources(receiver, openSky));
+      neu += timeOf(() => mergeFlightSources(receiver, openSky));
+    }
+    expect(old / neu).toBeGreaterThan(10);
+  }, 60_000);
 });
 
 describe("countFlightSources", () => {

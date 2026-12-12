@@ -32,6 +32,7 @@ mod flight_cache;
 
 mod ais;
 mod opensky;
+mod range_preview;
 mod rate_stats;
 mod sql_workbook;
 pub use ais::{merge_station_rows, merge_vessel_rows};
@@ -167,6 +168,18 @@ impl Drop for Storage {
 /// Catalog alias for an attached remote daemon.
 const REMOTE_CATALOG: &str = "edge";
 
+/// The prefix that names the observed tables in a statement reading several
+/// of them: `edge.` in remote mode, nothing embedded.
+///
+/// In remote mode the bare names are local views over the attached catalog,
+/// and a statement scanning two of them fails with "Multiple streaming
+/// scans". A statement that names only the attached catalog is sent to the
+/// server whole (DuckDB 2.0, `tests/quack_pushdown.rs`), which also keeps
+/// the scan on the server: only the aggregated rows travel.
+fn observed_tables(is_remote: bool) -> &'static str {
+    if is_remote { "edge." } else { "" }
+}
+
 /// Faster than any airliner's ground speed, jet stream included: a fix that
 /// needs more from both its neighbours is a decode glitch (detection range).
 const PLAUSIBLE_MAX_SPEED_KT: f64 = 1000.0;
@@ -188,13 +201,13 @@ const QUARANTINE_NEIGHBOUR_MARGIN_MS: i64 = 600_000;
 /// At most one period covers any instant, so the LEFT JOIN never multiplies
 /// rows. Fixes with no `source_id` (rows older than multi-receiver support)
 /// match no period and use the fallback.
-fn located_positions_sql(fallback_lat: &str, fallback_lon: &str) -> String {
+fn located_positions_sql(tables: &str, fallback_lat: &str, fallback_lon: &str) -> String {
     format!(
         "SELECT pos.*, \
                 COALESCE(rl.latitude, {fallback_lat}) AS rx_lat, \
                 COALESCE(rl.longitude, {fallback_lon}) AS rx_lon \
-         FROM positions pos \
-         LEFT JOIN receiver_locations rl \
+         FROM {tables}positions pos \
+         LEFT JOIN {tables}receiver_locations rl \
            ON rl.source_id = pos.source_id \
           AND pos.timestamp_ms >= rl.valid_from_ms \
           AND (rl.valid_to_ms IS NULL OR pos.timestamp_ms < rl.valid_to_ms)"
@@ -1927,7 +1940,8 @@ impl StorageHandle {
                 "CAST(NULL AS DOUBLE)".to_string(),
             ),
         };
-        let located = located_positions_sql(&fallback_lat, &fallback_lon);
+        // Embedded only (remote returns above).
+        let located = located_positions_sql("", &fallback_lat, &fallback_lon);
         let distance = haversine_nm_sql("rx_lat", "rx_lon", "latitude", "longitude");
         let rejected_at_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -2230,6 +2244,32 @@ impl StorageHandle {
             }
             None => None,
         };
+        // The values are written into the SQL rather than bound: in remote mode
+        // the statement is sent to the server whole, and its parameters do not
+        // travel with it. Numbers are typed, the fallback checked finite, and
+        // the one text value quoted.
+        let start_ms = query.start_ms.unwrap_or(0);
+        let end_ms = query.end_ms.unwrap_or(i64::MAX);
+        // Half a fallback is no fallback.
+        let (fallback_lat, fallback_lon) = match (query.receiver_lat, query.receiver_lon) {
+            (Some(lat), Some(lon)) if lat.is_finite() && lon.is_finite() => {
+                (format!("({lat:?})"), format!("({lon:?})"))
+            }
+            (Some(lat), Some(lon)) => {
+                return Err(StorageError::Query(format!(
+                    "receiver location must be finite, got ({lat}, {lon})"
+                )));
+            }
+            _ => (
+                "CAST(NULL AS DOUBLE)".to_string(),
+                "CAST(NULL AS DOUBLE)".to_string(),
+            ),
+        };
+        let source_filter = match &query.source_id {
+            Some(id) => format!("source_id = {}", receivers::sql_text(id)),
+            None => "TRUE".to_string(),
+        };
+
         // With bands, one pass yields two kinds of rows: per-sector aggregates
         // (GROUPING(band) = 1, flight_count stays a true DISTINCT) and per
         // (sector, band) counts (GROUPING(band) = 0). The window functions in
@@ -2253,6 +2293,7 @@ impl StorageHandle {
             .inner
             .lock()
             .map_err(|e| StorageError::Query(format!("Lock poisoned: {e}")))?;
+        let tables = observed_tables(storage.is_remote);
 
         let sql = format!(
             r#"
@@ -2282,11 +2323,11 @@ impl StorageHandle {
                 SELECT *, {NEIGHBOURS}
                 FROM ({LOCATED})
                 WHERE latitude IS NOT NULL AND longitude IS NOT NULL
-                  AND timestamp_ms >= ? AND timestamp_ms <= ?
-                  AND (CAST(? AS TEXT) IS NULL OR source_id = ?)
+                  AND timestamp_ms >= {START_MS} AND timestamp_ms <= {END_MS}
+                  AND {SOURCE_FILTER}
                 WINDOW w AS (PARTITION BY hex_ident ORDER BY timestamp_ms)
               ) p
-              LEFT JOIN flights f ON p.hex_ident = f.hex_ident
+              LEFT JOIN {TABLES}flights f ON p.hex_ident = f.hex_ident
                 AND p.timestamp_ms BETWEEN f.first_seen_ms AND f.last_seen_ms
               WHERE {PLAUSIBLE}
               ) pts
@@ -2296,7 +2337,11 @@ impl StorageHandle {
             ) sub GROUP BY {GROUPING} ORDER BY sector
         "#,
             NEIGHBOURS = NEIGHBOUR_COLUMNS_SQL,
-            LOCATED = located_positions_sql("CAST(? AS DOUBLE)", "CAST(? AS DOUBLE)"),
+            TABLES = tables,
+            LOCATED = located_positions_sql(tables, &fallback_lat, &fallback_lon),
+            START_MS = start_ms,
+            END_MS = end_ms,
+            SOURCE_FILTER = source_filter,
             DISTANCE = haversine_nm_sql("p.rx_lat", "p.rx_lon", "p.latitude", "p.longitude"),
             PLAUSIBLE = plausible_fix_sql("p"),
             MAX_RANGE_NM = MAX_RECEPTION_RANGE_NM,
@@ -2306,46 +2351,28 @@ impl StorageHandle {
             BAND_OUT = band_out,
         );
 
-        let start_ms = query.start_ms.unwrap_or(0);
-        let end_ms = query.end_ms.unwrap_or(i64::MAX);
-        // Half a fallback is no fallback.
-        let (fallback_lat, fallback_lon) = match (query.receiver_lat, query.receiver_lon) {
-            (Some(lat), Some(lon)) => (Some(lat), Some(lon)),
-            _ => (None, None),
-        };
-
         let mut stmt = storage.conn.prepare(&sql)?;
         let rows = stmt
-            .query_map(
-                params![
-                    fallback_lat, // located: rx_lat fallback
-                    fallback_lon, // located: rx_lon fallback
-                    start_ms,
-                    end_ms,
-                    query.source_id, // filter: ? IS NULL
-                    query.source_id, // filter: source_id = ?
-                ],
-                |row| {
-                    let sector: i32 = row.get(0)?;
-                    let max_distance_nm: f64 = row.get(1)?;
-                    let position_count: i64 = row.get(2)?;
-                    let min_altitude: Option<f64> = row.get(3)?;
-                    let max_altitude: Option<f64> = row.get(4)?;
-                    let flight_count: i64 = row.get(5)?;
-                    let is_sector_row: i64 = row.get(6)?;
-                    let band: Option<i32> = row.get(7)?;
-                    Ok((
-                        sector,
-                        max_distance_nm,
-                        position_count,
-                        min_altitude,
-                        max_altitude,
-                        flight_count,
-                        is_sector_row == 1,
-                        band,
-                    ))
-                },
-            )?
+            .query_map([], |row| {
+                let sector: i32 = row.get(0)?;
+                let max_distance_nm: f64 = row.get(1)?;
+                let position_count: i64 = row.get(2)?;
+                let min_altitude: Option<f64> = row.get(3)?;
+                let max_altitude: Option<f64> = row.get(4)?;
+                let flight_count: i64 = row.get(5)?;
+                let is_sector_row: i64 = row.get(6)?;
+                let band: Option<i32> = row.get(7)?;
+                Ok((
+                    sector,
+                    max_distance_nm,
+                    position_count,
+                    min_altitude,
+                    max_altitude,
+                    flight_count,
+                    is_sector_row == 1,
+                    band,
+                ))
+            })?
             .collect::<Result<Vec<_>, _>>()?;
 
         // Build full 36-sector result, filling missing sectors with zero.
@@ -2413,15 +2440,19 @@ impl StorageHandle {
             .lock()
             .map_err(|e| StorageError::Query(format!("Lock poisoned: {e}")))?;
 
-        let sql = r#"
+        let tables = observed_tables(storage.is_remote);
+        // Written in, not bound: see `get_detection_range_sync`.
+        let (start, end) = (query.start_ms, query.end_ms);
+        let sql = format!(
+            r#"
             WITH pos AS (
                 SELECT
                     CAST(epoch_ms(CAST(epoch_ms(timestamp_ms) AS DATE)) AS BIGINT) AS day_ms,
                     EXTRACT(HOUR FROM epoch_ms(timestamp_ms)) AS hour,
                     COUNT(DISTINCT hex_ident) AS aircraft_count,
                     COUNT(*) AS message_count
-                FROM positions
-                WHERE timestamp_ms BETWEEN ? AND ?
+                FROM {tables}positions
+                WHERE timestamp_ms BETWEEN {start} AND {end}
                 GROUP BY day_ms, hour
             ),
             raw AS (
@@ -2429,8 +2460,8 @@ impl StorageHandle {
                     CAST(epoch_ms(CAST(epoch_ms(timestamp_ms) AS DATE)) AS BIGINT) AS day_ms,
                     EXTRACT(HOUR FROM epoch_ms(timestamp_ms)) AS hour,
                     COUNT(*) AS raw_message_count
-                FROM raw_messages
-                WHERE timestamp_ms BETWEEN ? AND ?
+                FROM {tables}raw_messages
+                WHERE timestamp_ms BETWEEN {start} AND {end}
                 GROUP BY day_ms, hour
             ),
             fl AS (
@@ -2439,7 +2470,7 @@ impl StorageHandle {
                     SELECT
                         CAST(epoch_ms(CAST(epoch_ms(h.hr_ts) AS DATE)) AS BIGINT) AS day_ms,
                         EXTRACT(HOUR FROM epoch_ms(h.hr_ts)) AS hour
-                    FROM flights f,
+                    FROM {tables}flights f,
                     LATERAL (
                         SELECT UNNEST(generate_series(
                             (f.first_seen_ms // 3600000) * 3600000,
@@ -2447,7 +2478,7 @@ impl StorageHandle {
                             CAST(3600000 AS BIGINT)
                         )) AS hr_ts
                     ) h
-                    WHERE f.last_seen_ms >= ? AND f.first_seen_ms <= ?
+                    WHERE f.last_seen_ms >= {start} AND f.first_seen_ms <= {end}
                 ) expanded
                 GROUP BY day_ms, hour
             ),
@@ -2471,30 +2502,21 @@ impl StorageHandle {
             FROM pos_raw
             FULL OUTER JOIN fl ON pos_raw.day_ms = fl.day_ms AND pos_raw.hour = fl.hour
             ORDER BY day_ms, hour
-        "#;
+        "#
+        );
 
-        let mut stmt = storage.conn.prepare(sql)?;
+        let mut stmt = storage.conn.prepare(&sql)?;
         let rows = stmt
-            .query_map(
-                params![
-                    query.start_ms,
-                    query.end_ms,
-                    query.start_ms,
-                    query.end_ms,
-                    query.start_ms,
-                    query.end_ms
-                ],
-                |row| {
-                    Ok(HourlyHeatmapCell {
-                        day_ms: row.get(0)?,
-                        hour: row.get::<_, i32>(1)? as u8,
-                        aircraft_count: row.get::<_, i64>(2)? as u64,
-                        message_count: row.get::<_, i64>(3)? as u64,
-                        raw_message_count: row.get::<_, i64>(4)? as u64,
-                        flight_count: row.get::<_, i64>(5)? as u64,
-                    })
-                },
-            )?
+            .query_map([], |row| {
+                Ok(HourlyHeatmapCell {
+                    day_ms: row.get(0)?,
+                    hour: row.get::<_, i32>(1)? as u8,
+                    aircraft_count: row.get::<_, i64>(2)? as u64,
+                    message_count: row.get::<_, i64>(3)? as u64,
+                    raw_message_count: row.get::<_, i64>(4)? as u64,
+                    flight_count: row.get::<_, i64>(5)? as u64,
+                })
+            })?
             .collect::<Result<Vec<_>, _>>()?;
 
         Ok(rows)
@@ -10184,6 +10206,186 @@ mod tests {
         // check whether a newer DuckDB has fixed it.
         drop(client);
         std::mem::forget(daemon);
+    }
+
+    #[test]
+    fn a_remote_client_previews_a_range_over_quack() {
+        // The DB History Browse step in remote mode: every table it counts is
+        // a view over the attached catalog, so a statement scanning two of
+        // them would fail with "Multiple streaming scans". Pins the
+        // one-table-per-statement rule in `range_preview.rs`.
+        use crate::types::RemoteConfig;
+
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let daemon = StorageHandle::open(share_config_on(port)).unwrap();
+        daemon
+            .insert_batch_sync(
+                &[
+                    sample_position("A1B2C3", Some(45.5), Some(-73.5), "2024/01/15 10:30:00.000"),
+                    sample_position("D4E5F6", Some(46.0), Some(-74.0), "2024/01/15 10:31:00.000"),
+                ],
+                "UTC",
+            )
+            .unwrap();
+        let Ok(info) = daemon.start_sharing_sync() else {
+            assert!(!quack_available(), "sharing failed with quack available");
+            return;
+        };
+        let client = StorageHandle::open(StorageConfig {
+            remote: Some(RemoteConfig {
+                uri: format!("quack:localhost:{port}"),
+                token: Some(info.token),
+                disable_ssl: None,
+            }),
+            ..test_config()
+        })
+        .expect("attach to the daemon");
+
+        let start = parse_timestamp_to_ms("2024/01/15 10:00:00.000", "UTC");
+        let end = parse_timestamp_to_ms("2024/01/15 11:00:00.000", "UTC");
+        let preview = client.get_range_preview_sync(start, end);
+        let local = daemon.get_range_preview_sync(start, end);
+        // Close the client before the daemon (see the test below).
+        drop(client);
+        let preview = preview.expect("preview over Quack");
+        assert_eq!(preview, local.unwrap());
+        assert_eq!(preview.position_count, 2);
+        assert_eq!(preview.flight_count, 2);
+        assert_eq!(preview.aircraft_count, 2);
+    }
+
+    #[test]
+    fn detection_range_quotes_the_receiver_id_it_writes_into_the_sql() {
+        // The values are written in, not bound (they would not reach a
+        // pushed-down remote query). A quote in an id must stay data.
+        let handle = StorageHandle::open(test_config()).unwrap();
+        handle
+            .insert_batch_sync(
+                &[sample_position(
+                    "A1B2C3",
+                    Some(45.5),
+                    Some(-73.5),
+                    "2024/01/15 10:30:00.000",
+                )],
+                "UTC",
+            )
+            .unwrap();
+        let sectors = handle
+            .get_detection_range_sync(DetectionRangeQuery {
+                source_id: Some("x' OR TRUE OR '".to_string()),
+                receiver_lat: Some(45.0),
+                receiver_lon: Some(-73.0),
+                start_ms: None,
+                end_ms: None,
+                band_width_nm: None,
+            })
+            .expect("a quoted id is just an id no receiver has");
+        assert_eq!(sectors.iter().map(|s| s.position_count).sum::<u64>(), 0);
+    }
+
+    #[test]
+    fn detection_range_refuses_a_non_finite_fallback_position() {
+        let handle = StorageHandle::open(test_config()).unwrap();
+        let err = handle
+            .get_detection_range_sync(DetectionRangeQuery {
+                source_id: None,
+                receiver_lat: Some(f64::NAN),
+                receiver_lon: Some(-73.0),
+                start_ms: None,
+                end_ms: None,
+                band_width_nm: None,
+            })
+            .unwrap_err();
+        assert!(err.to_string().contains("finite"), "{err}");
+    }
+
+    #[test]
+    fn a_remote_client_gets_detection_range_and_heatmap_over_quack() {
+        // Both statements read several observed tables (positions with
+        // receiver_locations and flights; positions with raw_messages and
+        // flights). Through the local views that fails with "Multiple
+        // streaming scans", and the panel showed both charts empty in remote
+        // mode. They must name the attached catalog so the server runs them.
+        use crate::types::RemoteConfig;
+
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let daemon = StorageHandle::open(share_config_on(port)).unwrap();
+        daemon
+            .insert_batch_sync(
+                &[
+                    sample_position("A1B2C3", Some(45.5), Some(-73.5), "2024/01/15 10:30:00.000"),
+                    sample_position(
+                        "A1B2C3",
+                        Some(45.51),
+                        Some(-73.49),
+                        "2024/01/15 10:30:10.000",
+                    ),
+                    sample_position("D4E5F6", Some(46.0), Some(-74.0), "2024/01/15 10:31:00.000"),
+                ],
+                "UTC",
+            )
+            .unwrap();
+        let Ok(info) = daemon.start_sharing_sync() else {
+            assert!(!quack_available(), "sharing failed with quack available");
+            return;
+        };
+        let client = StorageHandle::open(StorageConfig {
+            remote: Some(RemoteConfig {
+                uri: format!("quack:localhost:{port}"),
+                token: Some(info.token),
+                disable_ssl: None,
+            }),
+            ..test_config()
+        })
+        .expect("attach to the daemon");
+
+        let start = parse_timestamp_to_ms("2024/01/15 10:00:00.000", "UTC");
+        let end = parse_timestamp_to_ms("2024/01/15 11:00:00.000", "UTC");
+        let range = |h: &StorageHandle| {
+            h.get_detection_range_sync(DetectionRangeQuery {
+                source_id: Some("test".to_string()),
+                receiver_lat: Some(45.0),
+                receiver_lon: Some(-73.0),
+                start_ms: Some(start),
+                end_ms: Some(end),
+                band_width_nm: Some(10.0),
+            })
+        };
+        let heatmap = |h: &StorageHandle| {
+            h.get_hourly_heatmap_sync(HourlyHeatmapQuery {
+                start_ms: start,
+                end_ms: end,
+            })
+        };
+        let (remote_range, remote_heatmap) = (range(&client), heatmap(&client));
+        // Close the client before the daemon.
+        drop(client);
+        let remote_range = remote_range.expect("detection range over Quack");
+        let remote_heatmap = remote_heatmap.expect("heatmap over Quack");
+        assert_eq!(
+            serde_json::to_value(&remote_range).unwrap(),
+            serde_json::to_value(range(&daemon).unwrap()).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(&remote_heatmap).unwrap(),
+            serde_json::to_value(heatmap(&daemon).unwrap()).unwrap()
+        );
+        assert_eq!(
+            remote_range.iter().map(|s| s.position_count).sum::<u64>(),
+            3
+        );
+        assert_eq!(
+            remote_heatmap.iter().map(|c| c.message_count).sum::<u64>(),
+            3
+        );
     }
 
     #[test]

@@ -11,6 +11,7 @@ import {
   getRateStats,
   getStorageStats,
   getOpenSkyStateCount,
+  getRangePreview,
   getDetectionRange,
   getRejectedPositions,
   getRecordingState,
@@ -303,6 +304,22 @@ describe("Historical query commands", () => {
         { startMs: 1_000, endMs: 2_000, limit: null },
         { startMs: 1_000, endMs: 2_000, limit: 10 },
       ]);
+    });
+  });
+
+  describe("getRangePreview", () => {
+    it("sends the range in epoch ms and returns the counts", async () => {
+      let sent: unknown;
+      const preview = {
+        aircraft_count: 2, flight_count: 3, position_count: 40, raw_message_count: 90,
+        opensky_state_count: 0, opensky_track_count: 0, first_ms: 1_100, last_ms: 1_900,
+      };
+      mockInvokeResponse("get_range_preview", (args: unknown) => {
+        sent = args;
+        return preview;
+      });
+      expect(await getRangePreview(1_000, 2_000)).toEqual(preview);
+      expect(sent).toEqual({ startMs: 1_000, endMs: 2_000 });
     });
   });
 

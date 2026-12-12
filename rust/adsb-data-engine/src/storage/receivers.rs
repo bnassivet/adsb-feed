@@ -52,7 +52,7 @@ fn swap_script(source_id: &str, periods: &[LocationPeriod], seen_ms: i64) -> Str
 }
 
 /// A SQL string literal.
-fn sql_text(text: &str) -> String {
+pub(super) fn sql_text(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
 }
 

@@ -241,6 +241,7 @@ All timestamps are stored as UTC epoch milliseconds (`BIGINT`).
 - `get_trajectory` / `get_trajectories_batch_arrow` - Full flight path reconstruction
 - `get_aircraft_summary` - Unique aircraft with aggregate stats
 - `get_flight_summary` / `get_flight_summary_arrow` - Distinct flights from pre-computed table
+- `get_range_preview` - What a time range holds, counted only (aircraft, flights, positions, raw messages, OpenSky states, tracks and track waypoints, first/last position): the desktop's DB History Browse step, one table per statement so it works over Quack
 
 ### Analytics
 - `get_detection_range` - Signal range by 10-degree azimuth sectors (36 sectors, vectorized in SQL); leaves out decode glitches (speed test, and beyond `MAX_RECEPTION_RANGE_NM` = 500 NM)

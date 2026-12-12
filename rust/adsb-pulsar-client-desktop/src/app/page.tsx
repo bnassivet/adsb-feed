@@ -280,9 +280,9 @@ export default function Dashboard() {
   // The end of the last window browsed in the DB History panel. Weather in
   // history mode is looked up at the time being VIEWED, not at now.
   const [browseEndMs, setBrowseEndMs] = useState<number | null>(null);
-  // useCallback because DBHistoryContent's doBrowse lists onBrowse in its
-  // dependency array and is captured by six handlers -- an inline arrow would
-  // defeat that memoisation on every render.
+  // Fired on Load (not on the Browse preview). useCallback because
+  // DBHistoryContent's doLoad lists onBrowse in its dependency array -- an
+  // inline arrow would defeat that memoisation on every render.
   const handleBrowse = useCallback((_startMs: number, endMs: number) => {
     setBrowseEndMs(endMs);
   }, []);
