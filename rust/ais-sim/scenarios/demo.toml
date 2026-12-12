@@ -1,4 +1,6 @@
-# Demo AIS scenario: three Class A ships and three Class B craft.
+# Demo AIS scenario: three Class A ships and three Class B craft, a base
+# station, three aids to navigation (one virtual, one off position) and a
+# SAR helicopter flying a search loop.
 #
 # Most positions are RELATIVE to the simulator's centre (the receiver), as
 # bearing_deg / distance_nm, so the file works for any receiver. Bearings
@@ -130,3 +132,80 @@ bearing_deg = 240
 distance_nm = 8
 sog_kn = 1.5
 cog_deg = 180
+
+# ---------------------------------------------------------------------------
+# Stations: one [[station]] table each, placed like ships (bearing_deg +
+# distance_nm, or latitude + longitude). They do not move.
+#
+#     kind         required, "base" (AIS base station: type 4 every 10 s) or
+#                  "aton" (aid to navigation: type 21 every 3 min).
+#     name         aids only, up to 34 characters.
+#     aid_type     aids only, 0-31: 20-23 cardinal N/E/S/W, 24 port hand,
+#                  25 starboard hand, 28 isolated danger, 29 safe water,
+#                  30 special mark, 5/6 light.
+#     virtual_aid  aids only: no physical AIS on the mark.
+#     off_position aids only: the buoy reports itself adrift.
+#     length_m, beam_m   aids only.
+#     safety_text  a safety broadcast (type 14) repeated every 10 min.
+#
+# MMSIs: 00MIDxxxx for base stations, 99MIDxxxx for aids (ITU-R M.585).
+# ---------------------------------------------------------------------------
+
+# A coast station on shore, east of the centre.
+[[station]]
+mmsi = 2275000
+kind = "base"
+bearing_deg = 80
+distance_nm = 3
+safety_text = "SECURITE SIM EXERCISE IN PROGRESS KEEP CLEAR"
+
+# North cardinal on a shoal west of the centre.
+[[station]]
+mmsi = 992271001
+kind = "aton"
+name = "SIM CARDINAL N"
+aid_type = 20
+length_m = 4
+beam_m = 2
+bearing_deg = 265
+distance_nm = 8
+
+# A virtual isolated-danger mark over a fresh wreck.
+[[station]]
+mmsi = 992271002
+kind = "aton"
+name = "SIM WRECK VIRTUAL"
+aid_type = 28
+virtual_aid = true
+bearing_deg = 235
+distance_nm = 11
+
+# A port-hand buoy that has dragged off station.
+[[station]]
+mmsi = 992271003
+kind = "aton"
+name = "SIM PORT BUOY 3"
+aid_type = 24
+off_position = true
+length_m = 3
+beam_m = 3
+bearing_deg = 290
+distance_nm = 5
+
+# ---------------------------------------------------------------------------
+# SAR aircraft: one [[sar]] table each (type 9 every 10 s).
+#
+#     mmsi         111MIDxxx for SAR aircraft (ITU-R M.585).
+#     altitude_m   required, metres above sea level.
+#     sog_kn, cog_deg, waypoints   as for ships.
+# ---------------------------------------------------------------------------
+
+# A helicopter flying a search loop at 300 m, 90 kn.
+[[sar]]
+mmsi = 111227001
+altitude_m = 300
+sog_kn = 90
+bearing_deg = 250
+distance_nm = 9
+waypoints = [[250, 9], [240, 12], [260, 14], [270, 10]]
+

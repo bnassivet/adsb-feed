@@ -136,6 +136,8 @@ pub fn start_feed(
             // Ships from ais-connector: raw AIS lines on the base topic and per
             // receiver one level below. Shown always; recorded like OpenSky.
             let ais_topic = config.ais_topic();
+            let ais_ignore =
+                crate::ais::ignore_filter(std::env::var("ADSB_AIS_IGNORE_TYPES").ok().as_deref());
             if crate::ais::records_ais(
                 &storage_mode,
                 std::env::var("ADSB_AIS_RECORD").ok().as_deref(),
@@ -144,12 +146,15 @@ pub fn start_feed(
                     base: s.with_aux_stream(ais_topic.clone(), 1024),
                     keyed: s.with_keyed_aux_stream(ais_topic.clone(), 1024),
                     own_receiver: source_id.clone(),
+                    ignore: ais_ignore,
+                    counters: adsb_data_server::ais::AisCounters::default(),
                 });
             }
             ais_rx = Some(crate::ais::AisReceivers {
                 base: s.with_aux_stream(ais_topic.clone(), 1024),
                 keyed: s.with_keyed_aux_stream(ais_topic, 1024),
                 own_receiver: source_id.clone(),
+                ignore: ais_ignore,
             });
             (Box::new(s), Metrics::new())
         }

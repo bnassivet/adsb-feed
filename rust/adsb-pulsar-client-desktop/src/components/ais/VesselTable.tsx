@@ -50,6 +50,7 @@ export function buildVesselColumns(nowMs: number): GridColumn<Vessel>[] {
       filterOptions: [
         { value: "A", label: "A" },
         { value: "B", label: "B" },
+        { value: "SAR", label: "SAR aircraft" },
       ],
     },
     { id: "type", header: "Type", value: (v) => shipCategoryLabel(v.ship_type), cell: (v) => shipCategoryLabel(v.ship_type), size: 100 },
@@ -65,6 +66,14 @@ export function buildVesselColumns(nowMs: number): GridColumn<Vessel>[] {
         return h == null ? "—" : `${Math.round(h)}°`;
       },
       size: 70,
+    },
+    {
+      id: "altitude",
+      header: "Alt m",
+      title: "SAR aircraft only: altitude above sea level",
+      value: (v) => v.altitude_m ?? -1,
+      cell: (v) => (v.altitude_m == null ? "—" : v.altitude_m),
+      size: 55,
     },
     { id: "destination", header: "Destination", value: (v) => v.destination ?? "", cell: (v) => v.destination ?? "—", size: 110, searchable: true },
     { id: "callsign", header: "Call sign", value: (v) => v.callsign ?? "", cell: (v) => v.callsign ?? "—", size: 80, searchable: true, defaultHidden: true },

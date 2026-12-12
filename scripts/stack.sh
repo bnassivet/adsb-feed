@@ -503,6 +503,10 @@ desktop_live_env() {
   local at; at="$(cfg ais topic "")"
   [ -z "$at" ] || echo "ADSB_MQTT_AIS_TOPIC=$at"
   [ "$(cfg ais record true)" != "false" ] || echo "ADSB_AIS_RECORD=false"
+  # Types neither shown nor recorded, as "4,8" (validated by render-config).
+  local ai; ai="$(cfg ais ignore_types "")"
+  ai="${ai//[][ ]/}"
+  [ -z "$ai" ] || echo "ADSB_AIS_IGNORE_TYPES=$ai"
 }
 
 # The stand-in receiver for [dump1090] mock = true. It must listen where THIS

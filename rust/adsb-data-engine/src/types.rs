@@ -152,8 +152,8 @@ pub struct AisPositionRow {
     /// recorder with no id of its own.
     pub receiver_id: Option<String>,
     pub mmsi: i64,
-    /// `A` or `B`.
-    pub vessel_class: String,
+    /// `A` or `B`; `None` for a long-range report (type 27).
+    pub vessel_class: Option<String>,
     pub msg_type: i32,
     pub latitude: f64,
     pub longitude: f64,
@@ -163,6 +163,8 @@ pub struct AisPositionRow {
     /// Class A only: 0 under way, 1 at anchor, 5 moored...
     pub nav_status: Option<i32>,
     pub rot_deg_min: Option<f64>,
+    /// SAR aircraft only (type 9, class `SAR`): metres above sea level.
+    pub altitude_m: Option<i32>,
 }
 
 impl AisPositionRow {
@@ -176,7 +178,7 @@ impl AisPositionRow {
             timestamp_ms,
             receiver_id: receiver_id.map(str::to_string),
             mmsi: i64::from(p.mmsi),
-            vessel_class: p.class.as_str().to_string(),
+            vessel_class: p.class.map(|c| c.as_str().to_string()),
             msg_type: i32::from(p.msg_type),
             latitude: p.latitude?,
             longitude: p.longitude?,
@@ -185,9 +187,37 @@ impl AisPositionRow {
             heading_deg: p.heading_deg.map(i32::from),
             nav_status: p.nav_status.map(i32::from),
             rot_deg_min: p.rot_deg_min,
+            altitude_m: None,
+        })
+    }
+
+    /// A SAR aircraft's report (type 9), stored beside the ships with class
+    /// `SAR` so the Analysis AIS tab draws its track like any other.
+    pub fn from_sar(
+        s: &crate::ais_parser::AisSarAircraft,
+        timestamp_ms: i64,
+        receiver_id: Option<&str>,
+    ) -> Option<Self> {
+        Some(Self {
+            timestamp_ms,
+            receiver_id: receiver_id.map(str::to_string),
+            mmsi: i64::from(s.mmsi),
+            vessel_class: Some(SAR_CLASS.to_string()),
+            msg_type: 9,
+            latitude: s.latitude?,
+            longitude: s.longitude?,
+            sog_kn: s.sog_kn,
+            cog_deg: s.cog_deg,
+            heading_deg: None,
+            nav_status: None,
+            rot_deg_min: None,
+            altitude_m: s.altitude_m.map(i32::from),
         })
     }
 }
+
+/// `vessel_class` of a search and rescue aircraft (type 9).
+pub const SAR_CLASS: &str = "SAR";
 
 /// What is known about one vessel, `ais_vessels`, keyed by MMSI. Static
 /// fields come from types 5, 19 and 24 and are merged: a type 24 part A
@@ -229,11 +259,22 @@ impl AisVesselRow {
         }
     }
 
-    /// A sighting: class and times only.
+    /// A sighting: class (when the report says it) and times only.
     pub fn from_position(p: &crate::ais_parser::AisPosition, timestamp_ms: i64) -> Self {
         Self {
             mmsi: i64::from(p.mmsi),
-            vessel_class: Some(p.class.as_str().to_string()),
+            vessel_class: p.class.map(|c| c.as_str().to_string()),
+            first_seen_ms: timestamp_ms,
+            last_seen_ms: timestamp_ms,
+            ..Self::default()
+        }
+    }
+
+    /// A SAR aircraft sighting: class `SAR` and times.
+    pub fn from_sar(s: &crate::ais_parser::AisSarAircraft, timestamp_ms: i64) -> Self {
+        Self {
+            mmsi: i64::from(s.mmsi),
+            vessel_class: Some(SAR_CLASS.to_string()),
             first_seen_ms: timestamp_ms,
             last_seen_ms: timestamp_ms,
             ..Self::default()
@@ -265,6 +306,182 @@ impl AisVesselRow {
         self.first_seen_ms = self.first_seen_ms.min(newer.first_seen_ms);
         self.last_seen_ms = self.last_seen_ms.max(newer.last_seen_ms);
     }
+}
+
+/// A fixed AIS station, `ais_stations`, keyed by MMSI: a base station
+/// (types 4/11, `kind = "base"`) or an aid to navigation (type 21, `"aton"`).
+/// Upserted like vessels: a report only fills what it carries.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AisStationRow {
+    pub mmsi: i64,
+    /// `base` or `aton`.
+    pub kind: String,
+    pub name: Option<String>,
+    /// Aid-to-navigation type, 0-31 (`ais_parser::aid_type_name`).
+    pub aid_type: Option<i32>,
+    pub latitude: Option<f64>,
+    pub longitude: Option<f64>,
+    pub virtual_aid: Option<bool>,
+    pub off_position: Option<bool>,
+    /// Position fix device: 1 GPS ... 7 surveyed.
+    pub epfd: Option<i32>,
+    pub length_m: Option<i32>,
+    pub beam_m: Option<i32>,
+    /// The station's own UTC clock at its last report (base stations).
+    pub last_utc_ms: Option<i64>,
+    /// The receiver that heard it last.
+    pub receiver_id: Option<String>,
+    pub first_seen_ms: i64,
+    pub last_seen_ms: i64,
+}
+
+impl AisStationRow {
+    pub fn from_base_station(
+        b: &crate::ais_parser::AisBaseStation,
+        timestamp_ms: i64,
+        receiver_id: Option<&str>,
+    ) -> Self {
+        Self {
+            mmsi: i64::from(b.mmsi),
+            kind: "base".into(),
+            latitude: b.latitude,
+            longitude: b.longitude,
+            epfd: b.epfd.map(i32::from),
+            last_utc_ms: b.utc_ms,
+            receiver_id: receiver_id.map(str::to_string),
+            first_seen_ms: timestamp_ms,
+            last_seen_ms: timestamp_ms,
+            ..Self::default()
+        }
+    }
+
+    pub fn from_aton(
+        a: &crate::ais_parser::AisAidToNavigation,
+        timestamp_ms: i64,
+        receiver_id: Option<&str>,
+    ) -> Self {
+        let sum = |x: Option<u16>, y: Option<u16>| Some(i32::from(x?) + i32::from(y?));
+        Self {
+            mmsi: i64::from(a.mmsi),
+            kind: "aton".into(),
+            name: a.name.clone(),
+            aid_type: Some(i32::from(a.aid_type)),
+            latitude: a.latitude,
+            longitude: a.longitude,
+            virtual_aid: Some(a.virtual_aid),
+            off_position: Some(a.off_position),
+            epfd: a.epfd.map(i32::from),
+            length_m: sum(a.to_bow_m, a.to_stern_m),
+            beam_m: sum(a.to_port_m, a.to_starboard_m),
+            last_utc_ms: None,
+            receiver_id: receiver_id.map(str::to_string),
+            first_seen_ms: timestamp_ms,
+            last_seen_ms: timestamp_ms,
+        }
+    }
+
+    /// Folds a newer report of the same station into this one.
+    pub fn merge(&mut self, newer: &AisStationRow) {
+        macro_rules! keep {
+            ($($f:ident),*) => {$(
+                if newer.$f.is_some() {
+                    self.$f = newer.$f.clone();
+                }
+            )*};
+        }
+        keep!(
+            name,
+            aid_type,
+            latitude,
+            longitude,
+            virtual_aid,
+            off_position,
+            epfd,
+            length_m,
+            beam_m,
+            last_utc_ms,
+            receiver_id
+        );
+        self.kind = newer.kind.clone();
+        self.first_seen_ms = self.first_seen_ms.min(newer.first_seen_ms);
+        self.last_seen_ms = self.last_seen_ms.max(newer.last_seen_ms);
+    }
+}
+
+/// One text, binary or link-management message, `ais_messages`: safety text
+/// (12/14), binary (6/8/25/26) and control (7/10/13/15/16/17/20/22/23).
+/// `details_json` is the whole decoded message; the other columns are what a
+/// list filters on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AisMessageRow {
+    pub timestamp_ms: i64,
+    pub receiver_id: Option<String>,
+    pub msg_type: i32,
+    pub mmsi: i64,
+    pub dest_mmsi: Option<i64>,
+    pub dac: Option<i32>,
+    pub fi: Option<i32>,
+    pub text: Option<String>,
+    pub payload_hex: Option<String>,
+    pub details_json: String,
+}
+
+impl AisMessageRow {
+    /// A row for a message that goes in `ais_messages`; `None` for the
+    /// others (positions, static data, stations), which have their tables.
+    pub fn from_message(
+        m: &crate::ais_parser::AisMessage,
+        timestamp_ms: i64,
+        receiver_id: Option<&str>,
+    ) -> Option<Self> {
+        use crate::ais_parser::{AisMessage, ControlKind};
+        let base = |msg_type: u8, mmsi: u32, details_json: String| Self {
+            timestamp_ms,
+            receiver_id: receiver_id.map(str::to_string),
+            msg_type: i32::from(msg_type),
+            mmsi: i64::from(mmsi),
+            dest_mmsi: None,
+            dac: None,
+            fi: None,
+            text: None,
+            payload_hex: None,
+            details_json,
+        };
+        Some(match m {
+            AisMessage::SafetyText(t) => Self {
+                dest_mmsi: t.dest_mmsi.map(i64::from),
+                text: t.text.clone(),
+                ..base(t.msg_type, t.mmsi, json(t))
+            },
+            AisMessage::Binary(b) => Self {
+                dest_mmsi: b.dest_mmsi.map(i64::from),
+                dac: b.dac.map(i32::from),
+                fi: b.fi.map(i32::from),
+                payload_hex: Some(b.payload_hex.clone()),
+                ..base(b.msg_type, b.mmsi, json(b))
+            },
+            AisMessage::Control(c) => {
+                let dest_mmsi = match &c.kind {
+                    ControlKind::UtcInquiry { dest_mmsi } => Some(i64::from(*dest_mmsi)),
+                    _ => None,
+                };
+                let payload_hex = match &c.kind {
+                    ControlKind::Dgnss { payload_hex, .. } => Some(payload_hex.clone()),
+                    _ => None,
+                };
+                Self {
+                    dest_mmsi,
+                    payload_hex,
+                    ..base(c.msg_type, c.mmsi, json(c))
+                }
+            }
+            _ => return None,
+        })
+    }
+}
+
+fn json<T: Serialize>(v: &T) -> String {
+    serde_json::to_string(v).unwrap_or_else(|_| "{}".into())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

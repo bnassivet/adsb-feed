@@ -6,6 +6,7 @@ import type { AisPositionRow, AisVesselRow } from "./ais";
 
 export interface AisTrack {
   mmsi: number;
+  /** The last class a row gave ("A", "B", "SAR"), else the vessel's, else "?". */
   vesselClass: string;
   name: string | null;
   callsign: string | null;
@@ -38,9 +39,13 @@ export function groupAisTracks(
     const v = info.get(mmsi);
     let maxSog: number | null = null;
     for (const r of list) if (r.sog_kn != null) maxSog = Math.max(maxSog ?? 0, r.sog_kn);
+    // A long-range report (type 27) has no class: the last KNOWN one, not the
+    // last row's, or one such row would wipe it.
+    let cls: string | null = null;
+    for (let i = list.length - 1; i >= 0 && cls == null; i--) cls = list[i].vessel_class;
     tracks.push({
       mmsi,
-      vesselClass: list[list.length - 1].vessel_class,
+      vesselClass: cls ?? v?.vessel_class ?? "?",
       name: v?.name ?? null,
       callsign: v?.callsign ?? null,
       shipType: v?.ship_type ?? null,

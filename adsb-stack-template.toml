@@ -271,9 +271,22 @@ tcp_host = "127.0.0.1"
 tcp_port = 10110
 # /metrics of the connector (ais_feed_* counters); 0 disables it.
 metrics_port = 8792
-# Store ais_positions / ais_vessels in the data server's database (and an
-# embedded desktop's). false = live display only.
+# Store what AIS hears (ais_positions, ais_vessels, ais_stations,
+# ais_messages) in the data server's database (and an embedded desktop's).
+# false = live display only.
 record = true
+# Message types (1-27) to leave out, two separate static lists:
+# - connector_drop_types: not forwarded at all; no subscriber ever sees them.
+# - ignore_types: on the bus, decoded and counted, but neither stored by the
+#   recorder nor shown by the desktop.
+# Types: 1-3 Class A position, 4 base station, 5 static/voyage, 6/8 binary,
+# 7/13 acknowledge, 9 SAR aircraft, 10/11 UTC inquiry/response, 12/14 safety
+# text, 15 interrogation, 16 assigned mode, 17 DGNSS, 18/19 Class B position,
+# 20 data link, 21 aid to navigation, 22 channel mgmt, 23 group assignment,
+# 24 Class B static, 25/26 binary slot, 27 long-range position.
+# e.g. connector_drop_types = [17] to keep DGNSS corrections off the bus.
+connector_drop_types = []
+ignore_types = []
 # No radio yet? ais-sim plays a few Class A and Class B ships, placed around
 # [receiver] by bearing and distance, to the connector's udp_port.
 sim = false

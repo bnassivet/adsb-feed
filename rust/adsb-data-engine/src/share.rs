@@ -42,7 +42,7 @@ fn sql_quote(value: &str) -> String {
 /// The complement -- `events_of_interest`, `scenarios`, `scenario_tracks` --
 /// are *authored* by whoever is using the app, so they stay in the local
 /// database even in remote mode.
-pub const OBSERVED_TABLES: [&str; 12] = [
+pub const OBSERVED_TABLES: [&str; 14] = [
     "positions",
     "raw_messages",
     "flights",
@@ -62,6 +62,8 @@ pub const OBSERVED_TABLES: [&str; 12] = [
     // Ships from the AIS connector, recorded beside the aircraft data.
     "ais_positions",
     "ais_vessels",
+    "ais_stations",
+    "ais_messages",
 ];
 
 /// Whether a Quack URI names a local host.

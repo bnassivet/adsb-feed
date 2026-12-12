@@ -70,6 +70,8 @@ pub struct AisConnector {
     forwarders: Vec<Box<dyn MessageForwarder>>,
     retry: Vec<VecDeque<Vec<u8>>>,
     line_buffer: BytesMut,
+    /// `drop_types`: sentences of these types are not forwarded.
+    gate: nmea::TypeGate,
     tap: Option<broadcast::Sender<String>>,
     shutdown_tx: Arc<watch::Sender<bool>>,
     shutdown_rx: watch::Receiver<bool>,
@@ -80,12 +82,14 @@ impl AisConnector {
         config.validate()?;
         let (tx, rx) = watch::channel(false);
         let retry = forwarders.iter().map(|_| VecDeque::new()).collect();
+        let gate = nmea::TypeGate::new(&config.drop_types).map_err(ConnectorError::Config)?;
         Ok(Self {
             config,
             metrics: AisMetrics::new(),
             forwarders,
             retry,
             line_buffer: BytesMut::with_capacity(4096),
+            gate,
             tap: None,
             shutdown_tx: Arc::new(tx),
             shutdown_rx: rx,
@@ -265,6 +269,10 @@ impl AisConnector {
         match nmea::check(line) {
             Ok(sentence) => {
                 self.metrics.record_sentence();
+                if self.gate.drops(sentence, crate::metrics::now_ms()) {
+                    self.metrics.inc_filtered();
+                    return;
+                }
                 let sentence = sentence.to_string();
                 self.forward(sentence).await;
             }
@@ -393,6 +401,31 @@ mod tests {
             tap.recv().await.unwrap(),
             "!AIVDM,1,1,,B,177KQJ5000G?tO`K>RA1wUbN0TKH,0*5C"
         );
+    }
+
+    #[tokio::test]
+    async fn dropped_types_are_counted_and_never_forwarded() {
+        let mut c = AisConnector::new(
+            Config {
+                test_mode: true,
+                drop_types: vec![4],
+                ..Config::default()
+            },
+            Vec::new(),
+        )
+        .unwrap();
+        let mut tap = c.with_message_tap(8);
+        c.handle_line("!AIVDM,1,1,,A,403OviQuMGCqWrRO9>E6fE700@GO,0*4D")
+            .await;
+        c.handle_line("!AIVDM,1,1,,B,177KQJ5000G?tO`K>RA1wUbN0TKH,0*5C")
+            .await;
+        let m = c.metrics();
+        assert_eq!(
+            (m.sentences_received(), m.filtered(), m.sentences_sent()),
+            (2, 1, 1)
+        );
+        assert!(tap.recv().await.unwrap().starts_with("!AIVDM,1,1,,B,1"));
+        assert!(tap.try_recv().is_err());
     }
 
     #[test]

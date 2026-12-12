@@ -139,6 +139,10 @@ async fn run(cfg: ServerConfig) -> anyhow::Result<()> {
         std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
     });
 
+    // Checked before anything starts: a typo in the list is a config error.
+    let ais_ignore = cfg.ais_ignore_filter().map_err(anyhow::Error::msg)?;
+    let ais_counters = adsb_data_server::ais::AisCounters::default();
+
     #[cfg(all(feature = "http-api", not(feature = "metrics")))]
     if cfg.http_port > 0 {
         adsb_data_server::server::spawn(recorder.storage(), http_bind, cfg.http_port);
@@ -161,6 +165,7 @@ async fn run(cfg: ServerConfig) -> anyhow::Result<()> {
                 version: env!("CARGO_PKG_VERSION").to_string(),
                 source_id: cfg.source_id.clone(),
                 cache,
+                ais: cfg.record_ais.then(|| ais_counters.clone()),
             },
         );
     }
@@ -204,6 +209,8 @@ async fn run(cfg: ServerConfig) -> anyhow::Result<()> {
             base: source.with_aux_stream(&topic, 1024),
             keyed: source.with_keyed_aux_stream(&topic, 1024),
             own_receiver: cfg.source_id.clone(),
+            ignore: ais_ignore,
+            counters: ais_counters.clone(),
         }
     });
 

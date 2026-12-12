@@ -99,8 +99,40 @@ impl StatsCache {
 }
 
 /// Render the exposition for a cached snapshot, or for no snapshot at all.
-pub fn render(version: &str, source_id: &str, cached: Option<&CachedStats>) -> String {
+pub fn render(
+    version: &str,
+    source_id: &str,
+    cached: Option<&CachedStats>,
+    ais: Option<&crate::ais::AisCounts>,
+) -> String {
     let exporter = Exporter::new("recorder", version, source_id);
+
+    // AIS counters come from the recording task, not the stats query, so
+    // they are exported whether storage answers or not.
+    if let Some(ais) = ais {
+        let by_type: Vec<(String, u64)> = ais
+            .by_type
+            .iter()
+            .map(|(t, n)| (t.to_string(), *n))
+            .collect();
+        let by_type: Vec<(&str, u64)> = by_type.iter().map(|(t, n)| (t.as_str(), *n)).collect();
+        exporter.counter_set(
+            "adsb_recorder_ais_messages_total",
+            "AIS messages decoded and stored, by message type (0 = reserved types).",
+            "type",
+            &by_type,
+        );
+        exporter.counter(
+            "adsb_recorder_ais_filtered_total",
+            "AIS messages decoded but not stored (ais_ignore_types).",
+            ais.filtered,
+        );
+        exporter.counter(
+            "adsb_recorder_ais_rejected_total",
+            "AIS lines that did not decode (checksum, malformed, too short).",
+            ais.rejected,
+        );
+    }
 
     exporter.int_gauge(
         "adsb_recorder_storage_up",
@@ -245,7 +277,7 @@ mod tests {
 
     #[test]
     fn before_the_first_query_storage_is_down_and_no_stats_are_exported() {
-        let body = render("0.1.0", "pi-prod", None);
+        let body = render("0.1.0", "pi-prod", None, None);
         assert_eq!(
             value_of(&body, "adsb_recorder_storage_up"),
             Some(0.0),
@@ -256,10 +288,36 @@ mod tests {
     }
 
     #[test]
+    fn ais_counters_are_exported_by_type_even_when_storage_is_down() {
+        let counts = crate::ais::AisCounts {
+            by_type: vec![(1, 40), (21, 2), (0, 1)],
+            filtered: 5,
+            rejected: 3,
+        };
+        let body = render("0.1.0", "pi-prod", None, Some(&counts));
+        assert!(
+            body.contains(r#"adsb_recorder_ais_messages_total{type="1"} 40"#),
+            "{body}"
+        );
+        assert!(body.contains(r#"adsb_recorder_ais_messages_total{type="0"} 1"#));
+        assert_eq!(
+            value_of(&body, "adsb_recorder_ais_filtered_total"),
+            Some(5.0)
+        );
+        assert_eq!(
+            value_of(&body, "adsb_recorder_ais_rejected_total"),
+            Some(3.0)
+        );
+        // A recorder that does not record AIS exports none of them.
+        let none = render("0.1.0", "pi-prod", None, None);
+        assert!(!none.contains("adsb_recorder_ais"), "{none}");
+    }
+
+    #[test]
     fn identity_is_exported_even_when_storage_is_down() {
         // A target that is up but degraded must still be identifiable, or the
         // one series that says so cannot be joined to anything.
-        let body = render("0.1.0", "pi-kitchen-prod", None);
+        let body = render("0.1.0", "pi-kitchen-prod", None, None);
         assert!(body.contains(r#"service="recorder""#), "{body}");
         assert!(body.contains(r#"source_id="pi-kitchen-prod""#), "{body}");
         assert!(body.contains(r#"stage="prod""#), "{body}");
@@ -267,7 +325,7 @@ mod tests {
 
     #[test]
     fn a_cached_snapshot_exports_every_storage_gauge() {
-        let body = render("0.1.0", "pi-prod", Some(&cached(stats())));
+        let body = render("0.1.0", "pi-prod", Some(&cached(stats())), None);
         assert_eq!(value_of(&body, "adsb_recorder_storage_up"), Some(1.0));
         assert_eq!(
             value_of(&body, "adsb_recorder_positions_rows"),
@@ -310,7 +368,7 @@ mod tests {
 
     #[test]
     fn record_timestamps_are_seconds_not_milliseconds() {
-        let body = render("0.1.0", "pi-prod", Some(&cached(stats())));
+        let body = render("0.1.0", "pi-prod", Some(&cached(stats())), None);
         assert_eq!(
             value_of(&body, "adsb_recorder_oldest_record_timestamp_seconds"),
             Some(1_789_412_400.0),
@@ -333,7 +391,7 @@ mod tests {
             newest_timestamp_ms: None,
             ..stats()
         };
-        let body = render("0.1.0", "pi-prod", Some(&cached(empty)));
+        let body = render("0.1.0", "pi-prod", Some(&cached(empty)), None);
 
         assert_eq!(value_of(&body, "adsb_recorder_positions_rows"), Some(0.0));
         assert!(
@@ -350,7 +408,7 @@ mod tests {
     fn the_cache_reports_its_own_age_and_cost() {
         // The honesty half of caching: without these, nobody can tell whether
         // a flat row count means "no traffic" or "the refresher died".
-        let body = render("0.1.0", "pi-prod", Some(&cached(stats())));
+        let body = render("0.1.0", "pi-prod", Some(&cached(stats())), None);
         assert_eq!(
             value_of(&body, "adsb_recorder_stats_age_seconds"),
             Some(1.5)

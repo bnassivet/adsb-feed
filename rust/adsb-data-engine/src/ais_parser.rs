@@ -3,20 +3,24 @@
 //! A decoder such as AIS-catcher turns the VHF signal into NMEA 0183
 //! sentences: `!AIVDM,<count>,<number>,<seq>,<channel>,<payload>,<fill>*<cs>`.
 //! The payload is a bit string armoured six bits per character. This module
-//! checks the sentence, reassembles multi-fragment messages and decodes the
-//! types a vessel picture needs:
+//! checks the sentence, reassembles multi-fragment messages and decodes every
+//! ITU-R M.1371 message type, 1 to 27:
 //!
-//! | Type    | What                                    |
-//! |---------|-----------------------------------------|
-//! | 1, 2, 3 | Class A position report                 |
-//! | 5       | Class A static and voyage data (2 parts)|
-//! | 18      | Class B position report                 |
-//! | 19      | Class B extended position (+ static)    |
-//! | 24      | Class B static data, part A or B        |
+//! | Variant                        | Types                              |
+//! |--------------------------------|------------------------------------|
+//! | [`AisMessage::Position`]       | 1, 2, 3 (Class A), 18, 19 (Class B), 27 (long range) |
+//! | [`AisMessage::Static`]         | 5 (Class A), 19, 24 A/B (Class B)  |
+//! | [`AisMessage::SarAircraft`]    | 9                                  |
+//! | [`AisMessage::BaseStation`]    | 4, 11                              |
+//! | [`AisMessage::AidToNavigation`]| 21                                 |
+//! | [`AisMessage::SafetyText`]     | 12, 14                             |
+//! | [`AisMessage::Binary`]         | 6, 8, 25, 26 (envelope, data as hex)|
+//! | [`AisMessage::Control`]        | 7, 10, 13, 15, 16, 17, 20, 22, 23  |
 //!
-//! Every other type decodes to [`AisMessage::Other`], so a caller can count it.
-//! Pure and std-only, like [`crate::sbs_parser`]: the connector uses
+//! Reserved types (0, 28-63) decode to [`AisMessage::Other`], so a caller can
+//! count them. Pure, like [`crate::sbs_parser`]: the connector uses
 //! [`validate_sentence`], the recorder and the desktop the [`AisAssembler`].
+//! `tests/ais_oracle.rs` cross-checks it against an independent decoder.
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -68,12 +72,14 @@ impl VesselClass {
     }
 }
 
-/// A position report (types 1, 2, 3, 18, 19). `None` = "not available".
+/// A position report (types 1, 2, 3, 18, 19, 27). `None` = "not available".
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AisPosition {
     pub msg_type: u8,
     pub mmsi: u32,
-    pub class: VesselClass,
+    /// `None` for a long-range report (27), which Class A and Class B send
+    /// alike: a receiver keeps the class it already knows.
+    pub class: Option<VesselClass>,
     /// Navigational status (Class A only): 0 under way using engine,
     /// 1 at anchor, 5 moored, 15 undefined...
     pub nav_status: Option<u8>,
@@ -122,12 +128,198 @@ impl AisStatic {
     }
 }
 
+/// Standard search and rescue aircraft position report (type 9).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AisSarAircraft {
+    pub mmsi: u32,
+    /// Altitude above sea level in metres (GNSS). 4094 means "4094 or more".
+    pub altitude_m: Option<u16>,
+    /// Ground speed in whole knots. 1022 means "1022 or more".
+    pub sog_kn: Option<f64>,
+    pub position_accuracy: bool,
+    pub latitude: Option<f64>,
+    pub longitude: Option<f64>,
+    pub cog_deg: Option<f64>,
+    pub utc_second: Option<u8>,
+    pub assigned: bool,
+}
+
+/// Base station report (type 4) or UTC/date response (type 11): a fixed
+/// station, or a mobile answering a type 10 inquiry, with its UTC clock.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AisBaseStation {
+    pub msg_type: u8,
+    pub mmsi: u32,
+    /// The station's UTC time, epoch ms; `None` when any part is unavailable.
+    pub utc_ms: Option<i64>,
+    pub position_accuracy: bool,
+    pub latitude: Option<f64>,
+    pub longitude: Option<f64>,
+    /// Type of position fix device (1 GPS ... 7 surveyed); `None` = undefined.
+    pub epfd: Option<u8>,
+}
+
+/// Aid-to-navigation report (type 21): a buoy, beacon or light, physical or
+/// virtual (broadcast for a position where nothing is moored).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AisAidToNavigation {
+    pub mmsi: u32,
+    /// 0-31, see [`aid_type_name`].
+    pub aid_type: u8,
+    /// Name, with the name extension appended.
+    pub name: Option<String>,
+    pub position_accuracy: bool,
+    pub latitude: Option<f64>,
+    pub longitude: Option<f64>,
+    pub to_bow_m: Option<u16>,
+    pub to_stern_m: Option<u16>,
+    pub to_port_m: Option<u16>,
+    pub to_starboard_m: Option<u16>,
+    pub epfd: Option<u8>,
+    pub utc_second: Option<u8>,
+    /// The aid is off its charted position (meaningful for floating aids,
+    /// and only while `utc_second` is valid).
+    pub off_position: bool,
+    pub virtual_aid: bool,
+    pub assigned: bool,
+}
+
+/// Safety-related text: addressed (type 12) or broadcast (type 14).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AisSafetyText {
+    pub msg_type: u8,
+    pub mmsi: u32,
+    pub sequence: Option<u8>,
+    pub dest_mmsi: Option<u32>,
+    pub retransmit: bool,
+    pub text: Option<String>,
+}
+
+/// Binary message: addressed (6), broadcast (8), single slot (25) or
+/// multiple slot (26). Only the envelope is decoded; the application data,
+/// identified by DAC (area code) and FI (function), stays as hex.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AisBinary {
+    pub msg_type: u8,
+    pub mmsi: u32,
+    pub sequence: Option<u8>,
+    pub dest_mmsi: Option<u32>,
+    pub retransmit: bool,
+    /// Designated area code; `None` for an unstructured 25/26.
+    pub dac: Option<u16>,
+    /// Function identifier; `None` for an unstructured 25/26.
+    pub fi: Option<u8>,
+    /// Application data, most significant bit first, last nibble zero-padded.
+    pub payload_hex: String,
+    pub payload_bits: usize,
+}
+
+/// A rectangle given by its north-east and south-west corners, degrees.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct AisArea {
+    pub ne_lat: Option<f64>,
+    pub ne_lon: Option<f64>,
+    pub sw_lat: Option<f64>,
+    pub sw_lon: Option<f64>,
+}
+
+/// One message type asked of a station by an interrogation (type 15).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AisInterrogationRequest {
+    pub mmsi: u32,
+    pub msg_type: u8,
+    pub slot_offset: u16,
+}
+
+/// One station told to report on assigned slots (type 16).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AisSlotAssignment {
+    pub mmsi: u32,
+    pub offset: u16,
+    pub increment: u16,
+}
+
+/// One block of slots a base station reserves (type 20).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AisSlotReservation {
+    pub offset: u16,
+    pub slots: u8,
+    pub timeout_min: u8,
+    pub increment: u16,
+}
+
+/// What a link-management message (types 7, 10, 13, 15, 16, 17, 20, 22, 23)
+/// says. These keep the radio network running rather than describe a ship.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ControlKind {
+    /// Binary (7) or safety (13) acknowledgement: (destination, sequence).
+    Ack {
+        acks: Vec<(u32, u8)>,
+    },
+    /// UTC/date inquiry (10), answered by a type 11.
+    UtcInquiry {
+        dest_mmsi: u32,
+    },
+    Interrogation {
+        requests: Vec<AisInterrogationRequest>,
+    },
+    AssignedMode {
+        assignments: Vec<AisSlotAssignment>,
+    },
+    /// DGNSS corrections (17); the correction data stays as hex.
+    Dgnss {
+        latitude: Option<f64>,
+        longitude: Option<f64>,
+        payload_hex: String,
+    },
+    DataLinkManagement {
+        reservations: Vec<AisSlotReservation>,
+    },
+    /// Channel management (22), for an area or for up to two stations.
+    ChannelManagement {
+        channel_a: u16,
+        channel_b: u16,
+        txrx_mode: u8,
+        low_power: bool,
+        area: Option<AisArea>,
+        dest_mmsis: Vec<u32>,
+        zone_size_nm: u8,
+    },
+    /// Group assignment (23): how the stations of an area must report.
+    GroupAssignment {
+        area: AisArea,
+        station_type: u8,
+        ship_type: Option<u8>,
+        txrx_mode: u8,
+        interval: u8,
+        quiet_min: Option<u8>,
+    },
+}
+
+/// A link-management message, see [`ControlKind`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AisControl {
+    pub msg_type: u8,
+    pub mmsi: u32,
+    #[serde(flatten)]
+    pub kind: ControlKind,
+}
+
 /// A decoded AIS message.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum AisMessage {
+    /// Types 1, 2, 3, 18, 19 and 27.
     Position(AisPosition),
+    /// Types 5, 19 and 24.
     Static(AisStatic),
-    /// A type this module does not decode (base stations, safety text...).
+    SarAircraft(AisSarAircraft),
+    BaseStation(AisBaseStation),
+    AidToNavigation(AisAidToNavigation),
+    SafetyText(AisSafetyText),
+    Binary(AisBinary),
+    Control(AisControl),
+    /// A reserved type (0, 28-63) or an invalid part number.
     Other {
         msg_type: u8,
         mmsi: u32,
@@ -139,6 +331,12 @@ impl AisMessage {
         match self {
             AisMessage::Position(p) => p.mmsi,
             AisMessage::Static(s) => s.mmsi,
+            AisMessage::SarAircraft(s) => s.mmsi,
+            AisMessage::BaseStation(b) => b.mmsi,
+            AisMessage::AidToNavigation(a) => a.mmsi,
+            AisMessage::SafetyText(t) => t.mmsi,
+            AisMessage::Binary(b) => b.mmsi,
+            AisMessage::Control(c) => c.mmsi,
             AisMessage::Other { mmsi, .. } => *mmsi,
         }
     }
@@ -147,8 +345,132 @@ impl AisMessage {
         match self {
             AisMessage::Position(p) => p.msg_type,
             AisMessage::Static(s) => s.msg_type,
+            AisMessage::SarAircraft(_) => 9,
+            AisMessage::BaseStation(b) => b.msg_type,
+            AisMessage::AidToNavigation(_) => 21,
+            AisMessage::SafetyText(t) => t.msg_type,
+            AisMessage::Binary(b) => b.msg_type,
+            AisMessage::Control(c) => c.msg_type,
             AisMessage::Other { msg_type, .. } => *msg_type,
         }
+    }
+}
+
+/// Short English name of a message type, for counters and logs.
+pub fn msg_type_name(msg_type: u8) -> &'static str {
+    match msg_type {
+        1..=3 => "Position report (Class A)",
+        4 => "Base station report",
+        5 => "Static and voyage data",
+        6 => "Binary addressed",
+        7 => "Binary acknowledge",
+        8 => "Binary broadcast",
+        9 => "SAR aircraft position",
+        10 => "UTC/date inquiry",
+        11 => "UTC/date response",
+        12 => "Safety text addressed",
+        13 => "Safety acknowledge",
+        14 => "Safety text broadcast",
+        15 => "Interrogation",
+        16 => "Assigned mode command",
+        17 => "DGNSS corrections",
+        18 => "Position report (Class B)",
+        19 => "Extended position report (Class B)",
+        20 => "Data link management",
+        21 => "Aid to navigation",
+        22 => "Channel management",
+        23 => "Group assignment",
+        24 => "Static data (Class B)",
+        25 => "Binary single slot",
+        26 => "Binary multiple slot",
+        27 => "Long-range position",
+        _ => "Reserved",
+    }
+}
+
+/// Name of an aid-to-navigation type (type 21 `aid_type`).
+pub fn aid_type_name(aid_type: u8) -> &'static str {
+    match aid_type {
+        1 => "Reference point",
+        2 => "RACON",
+        3 => "Fixed structure off shore",
+        4 => "Emergency wreck marking buoy",
+        5 => "Light, without sectors",
+        6 => "Light, with sectors",
+        7 => "Leading light front",
+        8 => "Leading light rear",
+        9 => "Beacon, cardinal N",
+        10 => "Beacon, cardinal E",
+        11 => "Beacon, cardinal S",
+        12 => "Beacon, cardinal W",
+        13 => "Beacon, port hand",
+        14 => "Beacon, starboard hand",
+        15 => "Beacon, preferred channel port hand",
+        16 => "Beacon, preferred channel starboard hand",
+        17 => "Beacon, isolated danger",
+        18 => "Beacon, safe water",
+        19 => "Beacon, special mark",
+        20 => "Cardinal mark N",
+        21 => "Cardinal mark E",
+        22 => "Cardinal mark S",
+        23 => "Cardinal mark W",
+        24 => "Port hand mark",
+        25 => "Starboard hand mark",
+        26 => "Preferred channel port hand",
+        27 => "Preferred channel starboard hand",
+        28 => "Isolated danger",
+        29 => "Safe water",
+        30 => "Special mark",
+        31 => "Light vessel / LANBY / rig",
+        _ => "Not specified",
+    }
+}
+
+/// The message types decoders produce, 1 to 27.
+pub const AIS_MESSAGE_TYPES: std::ops::RangeInclusive<u8> = 1..=27;
+
+/// A static set of message types to leave out, from configuration.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AisTypeFilter(u32);
+
+impl AisTypeFilter {
+    /// Refuses a type outside 1..=27, so a typo fails loudly.
+    pub fn from_list(types: &[u8]) -> Result<Self, String> {
+        let mut bits = 0u32;
+        for &t in types {
+            if !AIS_MESSAGE_TYPES.contains(&t) {
+                return Err(format!("AIS message type {t} is not in 1..=27"));
+            }
+            bits |= 1 << t;
+        }
+        Ok(Self(bits))
+    }
+
+    /// A comma-separated list such as `"4, 8"`; empty means none.
+    pub fn from_csv(list: &str) -> Result<Self, String> {
+        let types = list
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| {
+                s.parse::<u8>()
+                    .map_err(|_| format!("AIS message type {s:?} is not a number"))
+            })
+            .collect::<Result<Vec<u8>, String>>()?;
+        Self::from_list(&types)
+    }
+
+    pub fn ignores(&self, msg_type: u8) -> bool {
+        msg_type < 32 && self.0 & (1 << msg_type) != 0
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0 == 0
+    }
+
+    /// The types in the set, ascending.
+    pub fn types(&self) -> Vec<u8> {
+        AIS_MESSAGE_TYPES.filter(|t| self.ignores(*t)).collect()
     }
 }
 
@@ -275,21 +597,128 @@ impl Bits<'_> {
         self.u(start, 1) == 1
     }
 
-    /// Six-bit ASCII text, trailing `@` padding and spaces removed.
-    fn text(&self, start: usize, len: usize) -> Option<String> {
-        let s: String = (start..start + len)
+    /// Six-bit ASCII characters as sent, padding included.
+    fn raw_text(&self, start: usize, len: usize) -> String {
+        (start..start + len)
             .step_by(6)
             .map(|i| {
                 let c = self.u(i, 6) as u8;
                 (if c < 32 { c + 64 } else { c }) as char
             })
-            .collect();
-        let s = s.trim_end_matches(['@', ' ']).trim();
-        (!s.is_empty()).then(|| s.to_string())
+            .collect()
+    }
+
+    /// Six-bit ASCII text, trailing `@` padding and spaces removed.
+    fn text(&self, start: usize, len: usize) -> Option<String> {
+        tidy(&self.raw_text(start, len))
+    }
+
+    /// Six-bit text from `start` to the last whole character.
+    fn text_to_end(&self, start: usize) -> Option<String> {
+        let chars = self.len().saturating_sub(start) / 6;
+        self.text(start, chars * 6)
+    }
+
+    /// Bits `[start, end)` as hex, most significant first, the last nibble
+    /// padded with zeros.
+    fn hex(&self, start: usize, end: usize) -> String {
+        let end = end.min(self.len());
+        if start >= end {
+            return String::new();
+        }
+        (start..end)
+            .step_by(4)
+            .map(|i| {
+                let nibble = (0..4).fold(0u32, |acc, k| {
+                    let bit = if i + k < end { self.u(i + k, 1) } else { 0 };
+                    (acc << 1) | bit
+                });
+                char::from_digit(nibble, 16).expect("nibble < 16")
+            })
+            .collect()
     }
 
     fn len(&self) -> usize {
         self.0.len()
+    }
+
+    /// Whether the message is long enough to hold bits up to `end`.
+    fn has(&self, end: usize) -> bool {
+        self.len() >= end
+    }
+}
+
+/// Drops `@` padding and surrounding spaces; `None` when nothing is left.
+fn tidy(s: &str) -> Option<String> {
+    let s = s.trim_end_matches(['@', ' ']).trim();
+    (!s.is_empty()).then(|| s.to_string())
+}
+
+/// Longitude in 1/10 minute (18 bits: types 17, 22, 23, 27). 181° = n/a.
+fn lon_tenth(raw: i32) -> Option<f64> {
+    let v = raw as f64 / 600.0;
+    (-180.0..=180.0).contains(&v).then_some(v)
+}
+
+/// Latitude in 1/10 minute (17 bits). 91° = n/a.
+fn lat_tenth(raw: i32) -> Option<f64> {
+    let v = raw as f64 / 600.0;
+    (-90.0..=90.0).contains(&v).then_some(v)
+}
+
+fn epfd(raw: u32) -> Option<u8> {
+    (raw != 0).then_some(raw as u8)
+}
+
+/// A UTC date and time as epoch ms, `None` when any part is unavailable
+/// (year 0, month 0, day 0, hour 24, minute 60, second 60) or invalid
+/// (the spec's years are 1-9999).
+fn utc_ms(year: u32, month: u32, day: u32, hour: u32, minute: u32, second: u32) -> Option<i64> {
+    if !(1..=9999).contains(&year) {
+        return None;
+    }
+    let date = chrono::NaiveDate::from_ymd_opt(year as i32, month, day)?;
+    let t = date.and_hms_opt(hour, minute, second)?;
+    Some(t.and_utc().timestamp_millis())
+}
+
+/// Area of types 22 and 23: NE longitude/latitude, then SW, in 1/10 minute.
+fn area(b: &Bits, start: usize) -> AisArea {
+    AisArea {
+        ne_lon: lon_tenth(b.i(start, 18)),
+        ne_lat: lat_tenth(b.i(start + 18, 17)),
+        sw_lon: lon_tenth(b.i(start + 35, 18)),
+        sw_lat: lat_tenth(b.i(start + 53, 17)),
+    }
+}
+
+/// Binary header of types 25 and 26 (addressed / structured flags), with
+/// the payload ending at `data_end`.
+fn binary_25_26(b: &Bits, msg_type: u8, mmsi: u32, data_end: usize) -> AisBinary {
+    let addressed = b.flag(38);
+    let structured = b.flag(39);
+    let mut at = 40;
+    let dest_mmsi = addressed.then(|| {
+        at += 30;
+        b.u(40, 30)
+    });
+    let (dac, fi) = if structured {
+        let (dac, fi) = (b.u(at, 10) as u16, b.u(at + 10, 6) as u8);
+        at += 16;
+        (Some(dac), Some(fi))
+    } else {
+        (None, None)
+    };
+    AisBinary {
+        msg_type,
+        mmsi,
+        sequence: None,
+        dest_mmsi,
+        retransmit: false,
+        dac,
+        fi,
+        payload_hex: b.hex(at, data_end),
+        payload_bits: data_end.saturating_sub(at),
     }
 }
 
@@ -334,6 +763,14 @@ fn rot(raw: i32) -> Option<f64> {
     }
 }
 
+fn control(msg_type: u8, mmsi: u32, kind: ControlKind) -> Vec<AisMessage> {
+    vec![AisMessage::Control(AisControl {
+        msg_type,
+        mmsi,
+        kind,
+    })]
+}
+
 fn need(bits: &Bits, n: usize, msg_type: u8) -> Result<(), AisError> {
     if bits.len() < n {
         Err(AisError::TooShort(msg_type))
@@ -358,7 +795,7 @@ pub fn decode_payload(payload: &str, fill_bits: u8) -> Result<Vec<AisMessage>, A
             vec![AisMessage::Position(AisPosition {
                 msg_type,
                 mmsi,
-                class: VesselClass::A,
+                class: Some(VesselClass::A),
                 nav_status: Some(b.u(38, 4) as u8),
                 rot_deg_min: rot(b.i(42, 8)),
                 sog_kn: sog(b.u(50, 10)),
@@ -398,7 +835,7 @@ pub fn decode_payload(payload: &str, fill_bits: u8) -> Result<Vec<AisMessage>, A
             let position = AisMessage::Position(AisPosition {
                 msg_type,
                 mmsi,
-                class: VesselClass::B,
+                class: Some(VesselClass::B),
                 nav_status: None,
                 rot_deg_min: None,
                 sog_kn: sog(b.u(46, 10)),
@@ -428,6 +865,284 @@ pub fn decode_payload(payload: &str, fill_bits: u8) -> Result<Vec<AisMessage>, A
                     }),
                 ]
             }
+        }
+        4 | 11 => {
+            need(&b, 149, msg_type)?;
+            vec![AisMessage::BaseStation(AisBaseStation {
+                msg_type,
+                mmsi,
+                utc_ms: utc_ms(
+                    b.u(38, 14),
+                    b.u(52, 4),
+                    b.u(56, 5),
+                    b.u(61, 5),
+                    b.u(66, 6),
+                    b.u(72, 6),
+                ),
+                position_accuracy: b.flag(78),
+                longitude: lon(b.i(79, 28)),
+                latitude: lat(b.i(107, 27)),
+                epfd: epfd(b.u(134, 4)),
+            })]
+        }
+        6 => {
+            need(&b, 88, msg_type)?;
+            vec![AisMessage::Binary(AisBinary {
+                msg_type,
+                mmsi,
+                sequence: Some(b.u(38, 2) as u8),
+                dest_mmsi: Some(b.u(40, 30)),
+                retransmit: b.flag(70),
+                dac: Some(b.u(72, 10) as u16),
+                fi: Some(b.u(82, 6) as u8),
+                payload_hex: b.hex(88, b.len()),
+                payload_bits: b.len() - 88,
+            })]
+        }
+        7 | 13 => {
+            need(&b, 72, msg_type)?;
+            let acks = (0..4)
+                .map(|k| 40 + 32 * k)
+                .filter(|&at| b.has(at + 32))
+                .map(|at| (b.u(at, 30), b.u(at + 30, 2) as u8))
+                .filter(|(m, _)| *m != 0)
+                .collect();
+            control(msg_type, mmsi, ControlKind::Ack { acks })
+        }
+        8 => {
+            need(&b, 56, msg_type)?;
+            vec![AisMessage::Binary(AisBinary {
+                msg_type,
+                mmsi,
+                sequence: None,
+                dest_mmsi: None,
+                retransmit: false,
+                dac: Some(b.u(40, 10) as u16),
+                fi: Some(b.u(50, 6) as u8),
+                payload_hex: b.hex(56, b.len()),
+                payload_bits: b.len() - 56,
+            })]
+        }
+        9 => {
+            need(&b, 148, msg_type)?;
+            let alt = b.u(38, 12);
+            let speed = b.u(50, 10);
+            vec![AisMessage::SarAircraft(AisSarAircraft {
+                mmsi,
+                altitude_m: (alt != 4095).then_some(alt as u16),
+                sog_kn: (speed != 1023).then_some(speed as f64),
+                position_accuracy: b.flag(60),
+                longitude: lon(b.i(61, 28)),
+                latitude: lat(b.i(89, 27)),
+                cog_deg: cog(b.u(116, 12)),
+                utc_second: second(b.u(128, 6)),
+                assigned: b.flag(146),
+            })]
+        }
+        10 => {
+            need(&b, 70, msg_type)?;
+            control(
+                msg_type,
+                mmsi,
+                ControlKind::UtcInquiry {
+                    dest_mmsi: b.u(40, 30),
+                },
+            )
+        }
+        12 => {
+            need(&b, 72, msg_type)?;
+            vec![AisMessage::SafetyText(AisSafetyText {
+                msg_type,
+                mmsi,
+                sequence: Some(b.u(38, 2) as u8),
+                dest_mmsi: Some(b.u(40, 30)),
+                retransmit: b.flag(70),
+                text: b.text_to_end(72),
+            })]
+        }
+        14 => {
+            need(&b, 40, msg_type)?;
+            vec![AisMessage::SafetyText(AisSafetyText {
+                msg_type,
+                mmsi,
+                sequence: None,
+                dest_mmsi: None,
+                retransmit: false,
+                text: b.text_to_end(40),
+            })]
+        }
+        15 => {
+            need(&b, 88, msg_type)?;
+            let mut requests = vec![AisInterrogationRequest {
+                mmsi: b.u(40, 30),
+                msg_type: b.u(70, 6) as u8,
+                slot_offset: b.u(76, 12) as u16,
+            }];
+            if b.has(108) && b.u(90, 6) != 0 {
+                requests.push(AisInterrogationRequest {
+                    mmsi: b.u(40, 30),
+                    msg_type: b.u(90, 6) as u8,
+                    slot_offset: b.u(96, 12) as u16,
+                });
+            }
+            if b.has(158) && b.u(110, 30) != 0 {
+                requests.push(AisInterrogationRequest {
+                    mmsi: b.u(110, 30),
+                    msg_type: b.u(140, 6) as u8,
+                    slot_offset: b.u(146, 12) as u16,
+                });
+            }
+            control(msg_type, mmsi, ControlKind::Interrogation { requests })
+        }
+        16 => {
+            need(&b, 92, msg_type)?;
+            let assignments = [40, 92]
+                .into_iter()
+                .filter(|&at| b.has(at + 52))
+                .map(|at| AisSlotAssignment {
+                    mmsi: b.u(at, 30),
+                    offset: b.u(at + 30, 12) as u16,
+                    increment: b.u(at + 42, 10) as u16,
+                })
+                .filter(|a| a.mmsi != 0)
+                .collect();
+            control(msg_type, mmsi, ControlKind::AssignedMode { assignments })
+        }
+        17 => {
+            need(&b, 80, msg_type)?;
+            control(
+                msg_type,
+                mmsi,
+                ControlKind::Dgnss {
+                    longitude: lon_tenth(b.i(40, 18)),
+                    latitude: lat_tenth(b.i(58, 17)),
+                    payload_hex: b.hex(80, b.len()),
+                },
+            )
+        }
+        20 => {
+            need(&b, 70, msg_type)?;
+            let reservations = (0..4)
+                .map(|k| 40 + 30 * k)
+                .filter(|&at| b.has(at + 30))
+                .map(|at| AisSlotReservation {
+                    offset: b.u(at, 12) as u16,
+                    slots: b.u(at + 12, 4) as u8,
+                    timeout_min: b.u(at + 16, 3) as u8,
+                    increment: b.u(at + 19, 11) as u16,
+                })
+                .filter(|r| r.offset != 0 || r.slots != 0)
+                .collect();
+            control(
+                msg_type,
+                mmsi,
+                ControlKind::DataLinkManagement { reservations },
+            )
+        }
+        21 => {
+            need(&b, 272, msg_type)?;
+            // The extension continues a full 20-character name, whose last
+            // character may be a space: join before trimming.
+            let ext_chars = (b.len() - 272) / 6;
+            let name = tidy(&(b.raw_text(43, 120) + &b.raw_text(272, ext_chars * 6)));
+            vec![AisMessage::AidToNavigation(AisAidToNavigation {
+                mmsi,
+                aid_type: b.u(38, 5) as u8,
+                name,
+                position_accuracy: b.flag(163),
+                longitude: lon(b.i(164, 28)),
+                latitude: lat(b.i(192, 27)),
+                to_bow_m: nonzero_u16(b.u(219, 9)),
+                to_stern_m: nonzero_u16(b.u(228, 9)),
+                to_port_m: nonzero_u16(b.u(237, 6)),
+                to_starboard_m: nonzero_u16(b.u(243, 6)),
+                epfd: epfd(b.u(249, 4)),
+                utc_second: second(b.u(253, 6)),
+                off_position: b.flag(259),
+                virtual_aid: b.flag(269),
+                assigned: b.flag(270),
+            })]
+        }
+        22 => {
+            need(&b, 145, msg_type)?;
+            let addressed = b.flag(139);
+            let (area_v, dest_mmsis) = if addressed {
+                let dests = [69, 104]
+                    .into_iter()
+                    .map(|at| b.u(at, 30))
+                    .filter(|m| *m != 0)
+                    .collect();
+                (None, dests)
+            } else {
+                (Some(area(&b, 69)), Vec::new())
+            };
+            control(
+                msg_type,
+                mmsi,
+                ControlKind::ChannelManagement {
+                    channel_a: b.u(40, 12) as u16,
+                    channel_b: b.u(52, 12) as u16,
+                    txrx_mode: b.u(64, 4) as u8,
+                    low_power: b.flag(68),
+                    area: area_v,
+                    dest_mmsis,
+                    zone_size_nm: b.u(142, 3) as u8 + 1,
+                },
+            )
+        }
+        23 => {
+            need(&b, 154, msg_type)?;
+            let ship_type = b.u(114, 8);
+            let quiet = b.u(150, 4);
+            control(
+                msg_type,
+                mmsi,
+                ControlKind::GroupAssignment {
+                    area: area(&b, 40),
+                    station_type: b.u(110, 4) as u8,
+                    ship_type: (ship_type != 0).then_some(ship_type as u8),
+                    txrx_mode: b.u(144, 2) as u8,
+                    interval: b.u(146, 4) as u8,
+                    quiet_min: (quiet != 0).then_some(quiet as u8),
+                },
+            )
+        }
+        25 => {
+            need(&b, 40, msg_type)?;
+            vec![AisMessage::Binary(binary_25_26(
+                &b,
+                msg_type,
+                mmsi,
+                b.len(),
+            ))]
+        }
+        26 => {
+            need(&b, 60, msg_type)?;
+            // The last 20 bits are the radio status, not application data.
+            vec![AisMessage::Binary(binary_25_26(
+                &b,
+                msg_type,
+                mmsi,
+                b.len() - 20,
+            ))]
+        }
+        27 => {
+            need(&b, 95, msg_type)?;
+            let (speed, course) = (b.u(79, 6), b.u(85, 9));
+            vec![AisMessage::Position(AisPosition {
+                msg_type,
+                mmsi,
+                class: None,
+                nav_status: Some(b.u(40, 4) as u8),
+                rot_deg_min: None,
+                sog_kn: (speed != 63).then_some(speed as f64),
+                position_accuracy: b.flag(38),
+                longitude: lon_tenth(b.i(44, 18)),
+                latitude: lat_tenth(b.i(62, 17)),
+                cog_deg: (course < 360).then_some(course as f64),
+                heading_deg: None,
+                utc_second: None,
+            })]
         }
         24 => {
             need(&b, 40, msg_type)?;
@@ -619,7 +1334,7 @@ mod tests {
         };
         assert_eq!(p.msg_type, 1);
         assert_eq!(p.mmsi, 477_553_000);
-        assert_eq!(p.class, VesselClass::A);
+        assert_eq!(p.class, Some(VesselClass::A));
         assert_eq!(p.nav_status, Some(5));
         assert_eq!(p.rot_deg_min, Some(0.0));
         assert_eq!(p.sog_kn, Some(0.0));
@@ -686,7 +1401,7 @@ mod tests {
         };
         assert_eq!(p.msg_type, 18);
         assert_eq!(p.mmsi, 338_087_471);
-        assert_eq!(p.class, VesselClass::B);
+        assert_eq!(p.class, Some(VesselClass::B));
         assert_eq!(p.nav_status, None);
         assert_eq!(p.sog_kn, Some(0.1));
         assert!(close(p.longitude.unwrap(), -74.072132));
@@ -726,15 +1441,638 @@ mod tests {
         assert_eq!(rot(127).map(|v| v.round()), Some(720.0));
     }
 
+    // ---- Every other type. Sentences and expected values are the test
+    // vectors of the nmea-parser crate (taken from gpsd's AIVDM notes and
+    // real traffic); types 7 and 8, which it lacks, are built bit by bit
+    // from ITU-R M.1371 below. tests/ais_oracle.rs runs both decoders.
+
+    /// A payload written field by field, the way the spec tables read.
+    #[derive(Default)]
+    struct W(Vec<u8>);
+
+    impl W {
+        fn u(mut self, len: usize, v: u64) -> Self {
+            for shift in (0..len).rev() {
+                self.0.push(((v >> shift) & 1) as u8);
+            }
+            self
+        }
+
+        fn text(mut self, chars: usize, t: &str) -> Self {
+            let mut bytes = t.bytes().chain(std::iter::repeat(b'@')).take(chars);
+            for _ in 0..chars {
+                let c = bytes.next().unwrap();
+                self = self.u(6, u64::from(if c >= 64 { c - 64 } else { c }));
+            }
+            self
+        }
+
+        /// One complete sentence carrying these bits.
+        fn sentence(&self) -> String {
+            let fill = (6 - self.0.len() % 6) % 6;
+            let mut bits = self.0.clone();
+            bits.extend(std::iter::repeat_n(0, fill));
+            let payload: String = bits
+                .chunks(6)
+                .map(|c| {
+                    let v = c.iter().fold(0u8, |a, b| (a << 1) | b);
+                    (if v < 40 { v + 48 } else { v + 56 }) as char
+                })
+                .collect();
+            let body = format!("AIVDM,1,1,,A,{payload},{fill}");
+            format!("!{body}*{:02X}", nmea_checksum(&body))
+        }
+    }
+
+    fn all(lines: &[&str]) -> Vec<AisMessage> {
+        let mut a = AisAssembler::default();
+        lines
+            .iter()
+            .flat_map(|l| a.push("rx", l, 0).unwrap())
+            .collect()
+    }
+
+    fn control_of(msg: AisMessage) -> (u8, u32, ControlKind) {
+        let AisMessage::Control(c) = msg else {
+            panic!("{msg:?}")
+        };
+        (c.msg_type, c.mmsi, c.kind)
+    }
+
     #[test]
-    fn other_types_are_reported_not_rejected() {
-        // Type 4 base station report.
-        let line = "!AIVDM,1,1,,A,403OviQuMGCqWrRO9>E6fE700@GO,0*4D";
-        let msg = one(line);
-        assert!(
-            matches!(msg, AisMessage::Other { msg_type: 4, .. }),
-            "{msg:?}"
+    fn decodes_base_station_report() {
+        let AisMessage::BaseStation(b) = one("!AIVDM,1,1,,A,403OviQuMGCqWrRO9>E6fE700@GO,0*4D")
+        else {
+            panic!()
+        };
+        assert_eq!((b.msg_type, b.mmsi), (4, 3_669_702));
+        // 2007-05-14 19:57:39 UTC
+        assert_eq!(b.utc_ms, Some(1_179_172_659_000));
+        assert!(b.position_accuracy);
+        assert!(close(b.latitude.unwrap(), 36.883_767));
+        assert!(close(b.longitude.unwrap(), -76.352_362));
+        assert_eq!(b.epfd, Some(7));
+    }
+
+    #[test]
+    fn decodes_utc_response_with_trailing_decoder_fields() {
+        // AIS-catcher style metadata after the checksum is ignored.
+        let AisMessage::BaseStation(b) = one(
+            "!AIVDM,1,1,,B,;4R33:1uUK2F`q?mOt@@GoQ00000,0*5D,s28089,d-103,T39.44353985,x147521,r08TPHI1,1242958962",
+        ) else {
+            panic!()
+        };
+        assert_eq!((b.msg_type, b.mmsi), (11, 304_137_000));
+        // 2009-05-22 02:22:40 UTC
+        assert_eq!(b.utc_ms, Some(1_242_958_960_000));
+        assert!((b.latitude.unwrap() - 28.409).abs() < 1e-3);
+        assert!((b.longitude.unwrap() + 94.407).abs() < 1e-3);
+        assert_eq!(b.epfd, Some(1));
+    }
+
+    #[test]
+    fn unavailable_base_station_time_is_none() {
+        let line = W::default()
+            .u(6, 4)
+            .u(2, 0)
+            .u(30, 2_275_000)
+            .u(14, 0) // year 0 = n/a
+            .u(4, 0)
+            .u(5, 0)
+            .u(5, 24)
+            .u(6, 60)
+            .u(6, 60)
+            .u(1, 0)
+            .u(28, 181 * 600_000)
+            .u(27, 91 * 600_000)
+            .u(4, 0)
+            .u(30, 0)
+            .sentence();
+        let AisMessage::BaseStation(b) = one(&line) else {
+            panic!()
+        };
+        assert_eq!(
+            (b.utc_ms, b.latitude, b.longitude, b.epfd),
+            (None, None, None, None)
         );
+    }
+
+    #[test]
+    fn decodes_binary_addressed_envelope() {
+        let AisMessage::Binary(m) = one("!AIVDM,1,1,,B,6B?n;be:cbapalgc;i6?Ow4,2*4A") else {
+            panic!()
+        };
+        assert_eq!((m.msg_type, m.mmsi), (6, 150_834_090));
+        assert_eq!(m.sequence, Some(3));
+        assert_eq!(m.dest_mmsi, Some(313_240_222));
+        assert!(!m.retransmit);
+        assert_eq!((m.dac, m.fi), (Some(669), Some(11)));
+        assert_eq!(m.payload_bits, 23 * 6 - 2 - 88);
+        assert_eq!(m.payload_hex.len(), m.payload_bits.div_ceil(4));
+    }
+
+    #[test]
+    fn decodes_binary_acknowledge_built_from_the_spec() {
+        let line = W::default()
+            .u(6, 7)
+            .u(2, 0)
+            .u(30, 2_470_000)
+            .u(2, 0)
+            .u(30, 227_000_001)
+            .u(2, 1)
+            .u(30, 227_000_002)
+            .u(2, 3)
+            .sentence();
+        let (t, mmsi, kind) = control_of(one(&line));
+        assert_eq!((t, mmsi), (7, 2_470_000));
+        assert_eq!(
+            kind,
+            ControlKind::Ack {
+                acks: vec![(227_000_001, 1), (227_000_002, 3)]
+            }
+        );
+    }
+
+    #[test]
+    fn decodes_binary_broadcast_built_from_the_spec() {
+        // IMO DAC 1 / FI 31 (meteo-hydro), 12 bits of data.
+        let line = W::default()
+            .u(6, 8)
+            .u(2, 0)
+            .u(30, 2_275_300)
+            .u(2, 0)
+            .u(10, 1)
+            .u(6, 31)
+            .u(12, 0xABC)
+            .sentence();
+        let AisMessage::Binary(m) = one(&line) else {
+            panic!()
+        };
+        assert_eq!((m.msg_type, m.mmsi, m.dest_mmsi), (8, 2_275_300, None));
+        assert_eq!((m.dac, m.fi), (Some(1), Some(31)));
+        assert_eq!((m.payload_hex.as_str(), m.payload_bits), ("abc", 12));
+    }
+
+    #[test]
+    fn decodes_sar_aircraft() {
+        let AisMessage::SarAircraft(s) = one("!AIVDM,1,1,,B,91b55wi;hbOS@OdQAC062Ch2089h,0*30")
+        else {
+            panic!()
+        };
+        assert_eq!(s.mmsi, 111_232_511);
+        assert_eq!(s.altitude_m, Some(303));
+        assert_eq!(s.sog_kn, Some(42.0));
+        assert!(!s.position_accuracy);
+        assert!(close(s.longitude.unwrap(), -6.278_84));
+        assert!(close(s.latitude.unwrap(), 58.144));
+        assert_eq!(s.cog_deg, Some(154.5));
+        assert_eq!(s.utc_second, Some(15));
+        assert!(!s.assigned);
+    }
+
+    #[test]
+    fn decodes_utc_inquiry() {
+        let (t, mmsi, kind) = control_of(one("!AIVDM,1,1,,B,:5MlU41GMK6@,0*6C"));
+        assert_eq!((t, mmsi), (10, 366_814_480));
+        assert_eq!(
+            kind,
+            ControlKind::UtcInquiry {
+                dest_mmsi: 366_832_740
+            }
+        );
+    }
+
+    #[test]
+    #[allow(clippy::type_complexity)] // a row of expected fields
+    fn decodes_addressed_safety_text() {
+        let msgs = all(&[
+            "!AIVDM,1,1,,A,<02:oP0kKcv0@<51C5PB5@?BDPD?P:?2?EB7PDB16693P381>>5<PikP,0*37",
+            "!AIVDM,1,1,,A,<CR3B@<0TO3j5@PmkiP31BCPphPDB13;CPihkP=?D?PmP3B5GPpn,0*3A",
+        ]);
+        let texts: Vec<(u32, Option<u8>, Option<u32>, bool, Option<&str>)> = msgs
+            .iter()
+            .map(|m| match m {
+                AisMessage::SafetyText(t) => (
+                    t.mmsi,
+                    t.sequence,
+                    t.dest_mmsi,
+                    t.retransmit,
+                    t.text.as_deref(),
+                ),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            texts,
+            vec![
+                (
+                    2_275_200,
+                    Some(0),
+                    Some(215_724_000),
+                    false,
+                    Some("PLEASE REPORT TO JOBOURG TRAFFIC CHANNEL 13")
+                ),
+                (
+                    237_032_000,
+                    Some(3),
+                    Some(2_391_100),
+                    true,
+                    Some("EP 531 CARS 80 TRACKS 103 MOTO 5 CREW 86")
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn decodes_safety_acknowledge() {
+        let (t, mmsi, kind) = control_of(one("!AIVDM,1,1,,A,=39UOj0jFs9R,0*65"));
+        assert_eq!((t, mmsi), (13, 211_378_120));
+        assert_eq!(
+            kind,
+            ControlKind::Ack {
+                acks: vec![(211_217_560, 2)]
+            }
+        );
+    }
+
+    #[test]
+    fn decodes_broadcast_safety_text() {
+        let msgs = all(&[
+            "!AIVDM,1,1,,A,>5?Per18=HB1U:1@E=B0m<L,2*51",
+            "!AIVDM,1,1,,A,>3R1p10E3;;R0USCR0HO>0@gN10kGJp,2*7F",
+            "!AIVDM,1,1,,A,>4aDT81@E=@,2*2E",
+        ]);
+        let texts: Vec<(u8, u32, Option<String>)> = msgs
+            .into_iter()
+            .map(|m| match m {
+                AisMessage::SafetyText(t) => (t.msg_type, t.mmsi, t.text),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            texts,
+            vec![
+                (14, 351_809_000, Some("RCVD YR TEST MSG".into())),
+                (14, 237_008_900, Some("EP228 IX48 FG3 DK7 PL56.".into())),
+                (14, 311_764_000, Some("TEST".into())),
+            ]
+        );
+    }
+
+    #[test]
+    fn decodes_interrogation() {
+        let (t, mmsi, kind) = control_of(one("!AIVDM,1,1,,B,?h3Ovn1GP<K0<P@59a0,2*04"));
+        assert_eq!((t, mmsi), (15, 3_669_720));
+        let ControlKind::Interrogation { requests } = kind else {
+            panic!()
+        };
+        let got: Vec<(u32, u8, u16)> = requests
+            .iter()
+            .map(|r| (r.mmsi, r.msg_type, r.slot_offset))
+            .collect();
+        assert_eq!(got, vec![(367_014_320, 3, 516), (367_014_320, 5, 617)]);
+    }
+
+    #[test]
+    fn decodes_assigned_mode_command() {
+        let (t, mmsi, kind) = control_of(one("!AIVDM,1,1,,A,@01uEO@mMk7P<P00,0*18"));
+        assert_eq!((t, mmsi), (16, 2_053_501));
+        assert_eq!(
+            kind,
+            ControlKind::AssignedMode {
+                assignments: vec![AisSlotAssignment {
+                    mmsi: 224_251_000,
+                    offset: 200,
+                    increment: 0
+                }]
+            }
+        );
+    }
+
+    #[test]
+    fn decodes_two_fragment_dgnss() {
+        let msgs = all(&[
+            "!AIVDM,2,1,5,A,A02VqLPA4I6C07h5Ed1h<OrsuBTTwS?r:C?w`?la<gno1RTRwSP9:BcurA8a,0*3A",
+            "!AIVDM,2,2,5,A,:Oko02TSwu8<:Jbb,0*11",
+        ]);
+        let (t, mmsi, kind) = control_of(msgs.into_iter().next().unwrap());
+        assert_eq!((t, mmsi), (17, 2_734_450));
+        let ControlKind::Dgnss {
+            latitude,
+            longitude,
+            payload_hex,
+        } = kind
+        else {
+            panic!()
+        };
+        assert!((latitude.unwrap() - 59.987).abs() < 1e-3);
+        assert!((longitude.unwrap() - 29.130).abs() < 1e-3);
+        assert_eq!(payload_hex.len(), 376 / 4);
+    }
+
+    #[test]
+    fn decodes_data_link_management() {
+        let (t, mmsi, kind) = control_of(one("!AIVDM,1,1,,A,Dh3OvjB8IN>4,0*1D"));
+        assert_eq!((t, mmsi), (20, 3_669_705));
+        assert_eq!(
+            kind,
+            ControlKind::DataLinkManagement {
+                reservations: vec![AisSlotReservation {
+                    offset: 2182,
+                    slots: 5,
+                    timeout_min: 7,
+                    increment: 225
+                }]
+            }
+        );
+    }
+
+    #[test]
+    fn decodes_two_fragment_aid_to_navigation_with_name_extension() {
+        let msgs = all(&[
+            "!AIVDM,2,1,5,B,E1mg=5J1T4W0h97aRh6ba84<h2d;W:Te=eLvH50```q,0*46",
+            "!AIVDM,2,2,5,B,:D44QDlp0C1DU00,2*36",
+        ]);
+        let AisMessage::AidToNavigation(a) = &msgs[0] else {
+            panic!("{msgs:?}")
+        };
+        assert_eq!(a.mmsi, 123_456_789);
+        assert_eq!(
+            (a.aid_type, aid_type_name(a.aid_type)),
+            (20, "Cardinal mark N")
+        );
+        assert_eq!(a.name.as_deref(), Some("CHINA ROSE MURPHY EXPRESS ALERT"));
+        assert!((a.latitude.unwrap() - 47.920_618_333_3).abs() < 1e-8);
+        assert!((a.longitude.unwrap() + 122.698_591_667).abs() < 1e-8);
+        assert_eq!(
+            (a.to_bow_m, a.to_stern_m, a.to_port_m, a.to_starboard_m),
+            (Some(5), Some(5), Some(5), Some(5))
+        );
+        assert_eq!((a.epfd, a.utc_second), (Some(1), Some(50)));
+        assert!(!a.off_position && !a.virtual_aid && !a.assigned);
+    }
+
+    #[test]
+    fn aton_name_extension_keeps_a_space_at_the_join() {
+        let line = W::default()
+            .u(6, 21)
+            .u(2, 0)
+            .u(30, 992_271_001)
+            .u(5, 30)
+            .text(20, "ABCDEFGHIJKLMNOPQRS ")
+            .u(1, 0)
+            .u(28, (-3.5 * 600_000.0) as i64 as u64 & 0x0FFF_FFFF)
+            .u(27, (47.25 * 600_000.0) as u64)
+            .u(30, 0)
+            .u(4, 7)
+            .u(6, 10)
+            .u(1, 1) // off position
+            .u(8, 0)
+            .u(1, 0)
+            .u(1, 1) // virtual
+            .u(1, 0)
+            .u(1, 0)
+            .text(3, "TUV")
+            .sentence();
+        let AisMessage::AidToNavigation(a) = one(&line) else {
+            panic!()
+        };
+        assert_eq!(a.name.as_deref(), Some("ABCDEFGHIJKLMNOPQRS TUV"));
+        assert!(a.off_position && a.virtual_aid);
+        assert!(close(a.longitude.unwrap(), -3.5) && close(a.latitude.unwrap(), 47.25));
+    }
+
+    #[test]
+    fn decodes_channel_management_for_an_area() {
+        let (t, mmsi, kind) = control_of(one("!AIVDM,1,1,,A,F030ot22N2P6aoQbhe4736L20000,0*1A"));
+        assert_eq!((t, mmsi), (22, 3_160_048));
+        let ControlKind::ChannelManagement {
+            channel_a,
+            channel_b,
+            txrx_mode,
+            low_power,
+            area,
+            dest_mmsis,
+            zone_size_nm,
+        } = kind
+        else {
+            panic!()
+        };
+        assert_eq!(
+            (channel_a, channel_b, txrx_mode, low_power),
+            (2087, 2088, 0, false)
+        );
+        let area = area.unwrap();
+        assert!((area.ne_lat.unwrap() - 45.55).abs() < 0.01);
+        assert!((area.ne_lon.unwrap() + 73.50).abs() < 0.01);
+        assert!((area.sw_lat.unwrap() - 42.33).abs() < 0.01);
+        assert!((area.sw_lon.unwrap() + 80.17).abs() < 0.01);
+        assert!(dest_mmsis.is_empty());
+        // Raw 4: zones are 1-8 nm for 0-7.
+        assert_eq!(zone_size_nm, 5);
+    }
+
+    #[test]
+    fn decodes_group_assignment() {
+        let (t, mmsi, kind) = control_of(one("!AIVDM,1,1,,B,G02:Kn01R`sn@291nj600000900,2*12"));
+        assert_eq!((t, mmsi), (23, 2_268_120));
+        let ControlKind::GroupAssignment {
+            area,
+            station_type,
+            ship_type,
+            txrx_mode,
+            interval,
+            quiet_min,
+        } = kind
+        else {
+            panic!()
+        };
+        assert!((area.ne_lat.unwrap() - 30642.0 / 600.0).abs() < 0.1);
+        assert!((area.ne_lon.unwrap() - 1578.0 / 600.0).abs() < 0.1);
+        assert!((area.sw_lat.unwrap() - 30408.0 / 600.0).abs() < 0.1);
+        assert!((area.sw_lon.unwrap() - 1096.0 / 600.0).abs() < 0.1);
+        // 6 = regional; interval 9 = next shorter reporting interval.
+        assert_eq!(
+            (station_type, ship_type, txrx_mode, interval, quiet_min),
+            (6, None, 0, 9, None)
+        );
+    }
+
+    #[test]
+    #[allow(clippy::type_complexity)] // a row of expected fields
+    fn decodes_single_slot_binary_variants() {
+        let msgs = all(&[
+            "!AIVDM,1,1,,A,I6SWo?8P00a3PKpEKEVj0?vNP<65,0*73",
+            "!AIVDM,1,1,,A,I8IRGB40QPPa0:<HP::V=gwv0l48,0*0E",
+            "!AIVDM,1,1,,A,I6SWVNP001a3P8FEKNf=Qb0@00S8,0*6B",
+        ]);
+        let got: Vec<(u32, Option<u32>, Option<u16>, Option<u8>)> = msgs
+            .iter()
+            .map(|m| match m {
+                AisMessage::Binary(b) if b.msg_type == 25 => (b.mmsi, b.dest_mmsi, b.dac, b.fi),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        // Not addressed + structured: the application id (DAC 2, FI 6)
+        // follows the flags at bit 40, as ITU-R M.1371 Table 74 and gpsd
+        // say. nmea-parser 0.11 reads it at bit 70 and gets 16424.
+        assert_eq!(
+            got,
+            vec![
+                (440_006_460, Some(134_218_384), None, None),
+                (563_648_328, None, Some(2), Some(6)),
+                (440_002_170, None, None, None),
+            ]
+        );
+    }
+
+    #[test]
+    #[allow(clippy::type_complexity)] // a row of expected fields
+    fn decodes_multiple_slot_binary_without_its_radio_status() {
+        let msgs = all(&[
+            "!AIVDM,1,1,,A,JB3R0GO7p>vQL8tjw0b5hqpd0706kh9d3lR2vbl0400,2*40",
+            "!AIVDM,1,1,,,Jl@bhbmCU`:lwOd0,0*48",
+        ]);
+        let got: Vec<(u32, Option<u32>, Option<u16>, Option<u8>, usize)> = msgs
+            .iter()
+            .map(|m| match m {
+                AisMessage::Binary(b) if b.msg_type == 26 => {
+                    (b.mmsi, b.dest_mmsi, b.dac, b.fi, b.payload_bits)
+                }
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        // 16 characters = 96 bits: 40 header, 16 application id at bit 40
+        // (DAC 334, FI 22; nmea-parser 0.11 reads bit 70), 20 data bits, 20
+        // bits of radio status that are not data.
+        // Addressed + structured: application id after the destination, at
+        // bit 70 (DAC 368, FI 35); nmea-parser 0.11 leaves it out.
+        assert_eq!(
+            (got[0].0, got[0].1, got[0].2, got[0].3),
+            (137_920_605, Some(838_351_848), Some(368), Some(35))
+        );
+        assert_eq!(got[1], (285_913_259, None, Some(334), Some(22), 20));
+    }
+
+    #[test]
+    fn decodes_long_range_position_without_a_class() {
+        // nmea-parser's vector: position checked against it. Its SOG/COG
+        // (1 kn, 290 deg) are read from bit 62, inside the latitude; the spec
+        // puts speed at bit 79 and course at 85.
+        let AisMessage::Position(p) = one("!AIVDM,1,1,,B,KC5E2b@U19PFdLbMuc5=ROv62<7m,0*16") else {
+            panic!()
+        };
+        assert_eq!((p.msg_type, p.mmsi, p.class), (27, 206_914_217, None));
+        assert_eq!(p.nav_status, Some(2));
+        assert!((p.latitude.unwrap() - 4.84).abs() < 1e-6);
+        assert!((p.longitude.unwrap() - 137.023_333).abs() < 1e-6);
+        assert_eq!((p.sog_kn, p.cog_deg), (Some(57.0), Some(167.0)));
+        assert_eq!(
+            (p.heading_deg, p.rot_deg_min, p.utc_second),
+            (None, None, None)
+        );
+    }
+
+    #[test]
+    fn long_range_position_built_from_the_spec() {
+        let line = W::default()
+            .u(6, 27)
+            .u(2, 3)
+            .u(30, 227_000_003)
+            .u(1, 1)
+            .u(1, 0)
+            .u(4, 1) // at anchor
+            .u(18, (-2.5 * 600.0) as i64 as u64 & 0x3FFFF)
+            .u(17, (47.1_f64 * 600.0).round() as u64)
+            .u(6, 63) // speed n/a
+            .u(9, 511) // course n/a
+            .u(1, 0)
+            .u(1, 0)
+            .sentence();
+        let AisMessage::Position(p) = one(&line) else {
+            panic!()
+        };
+        assert_eq!((p.msg_type, p.class, p.nav_status), (27, None, Some(1)));
+        assert!(p.position_accuracy);
+        assert!(close(p.longitude.unwrap(), -2.5) && close(p.latitude.unwrap(), 47.1));
+        assert_eq!((p.sog_kn, p.cog_deg), (None, None));
+    }
+
+    #[test]
+    fn truncated_messages_are_too_short_not_garbage() {
+        let short_sar = W::default()
+            .u(6, 9)
+            .u(2, 0)
+            .u(30, 111_232_511)
+            .u(60, 0)
+            .sentence();
+        assert!(matches!(
+            AisAssembler::default().push("rx", &short_sar, 0),
+            Err(AisError::TooShort(9))
+        ));
+        let short_aton = W::default()
+            .u(6, 21)
+            .u(2, 0)
+            .u(30, 992_271_001)
+            .u(60, 0)
+            .u(60, 0)
+            .u(60, 0)
+            .u(20, 0)
+            .sentence();
+        assert!(matches!(
+            AisAssembler::default().push("rx", &short_aton, 0),
+            Err(AisError::TooShort(21))
+        ));
+    }
+
+    #[test]
+    fn reserved_types_are_reported_not_rejected() {
+        for t in [0u64, 28, 63] {
+            let line = W::default()
+                .u(6, t)
+                .u(2, 0)
+                .u(30, 227_000_001)
+                .u(30, 0)
+                .sentence();
+            assert!(
+                matches!(one(&line), AisMessage::Other { msg_type, mmsi: 227_000_001 } if u64::from(msg_type) == t),
+                "type {t}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_type_has_a_name_and_a_variant() {
+        assert_eq!(msg_type_name(21), "Aid to navigation");
+        assert_eq!(msg_type_name(28), "Reserved");
+        for t in AIS_MESSAGE_TYPES {
+            assert_ne!(msg_type_name(t), "Reserved", "type {t}");
+        }
+    }
+
+    #[test]
+    fn messages_serialise_for_storage_and_the_webview() {
+        let (_, _, kind) = control_of(one("!AIVDM,1,1,,B,:5MlU41GMK6@,0*6C"));
+        let json = serde_json::to_value(AisControl {
+            msg_type: 10,
+            mmsi: 366_814_480,
+            kind,
+        })
+        .unwrap();
+        assert_eq!(json["kind"], "utc_inquiry");
+        assert_eq!(json["dest_mmsi"], 366_832_740);
+    }
+
+    #[test]
+    fn type_filter_is_static_and_refuses_unknown_types() {
+        let f = AisTypeFilter::from_csv(" 4, 8,21 ").unwrap();
+        assert!(f.ignores(4) && f.ignores(8) && f.ignores(21));
+        assert!(!f.ignores(1) && !f.ignores(0) && !f.ignores(63));
+        assert_eq!(f.types(), vec![4, 8, 21]);
+        assert!(AisTypeFilter::from_csv("").unwrap().is_empty());
+        assert!(AisTypeFilter::from_list(&[0]).is_err());
+        assert!(AisTypeFilter::from_list(&[28]).is_err());
+        assert!(AisTypeFilter::from_csv("4,x").is_err());
     }
 
     #[test]

@@ -98,6 +98,12 @@ pub struct ServerConfig {
     #[serde(default = "default_true")]
     pub record_ais: bool,
 
+    /// AIS message types (1-27) decoded and counted but not stored, e.g.
+    /// `4,20` for a base station flooding the table. Validated at startup.
+    #[arg(long, env = "ADSB_AIS_IGNORE_TYPES", value_delimiter = ',')]
+    #[serde(default)]
+    pub ais_ignore_types: Vec<u8>,
+
     /// Timezone of the dump1090 timestamps.
     #[arg(long, env = "ADSB_DUMP1090_TZ", default_value = "Local")]
     #[serde(default = "default_tz")]
@@ -311,6 +317,13 @@ impl ServerConfig {
             .as_str()
             .map(String::from));
         overlay!("record_ais", record_ais, |v: &toml::Value| v.as_bool());
+        overlay!("ais_ignore_types", ais_ignore_types, |v: &toml::Value| v
+            .as_array()
+            .map(|a| a
+                .iter()
+                .filter_map(|t| t.as_integer())
+                .map(|t| u8::try_from(t).unwrap_or(0))
+                .collect()));
         overlay!("dump1090_tz", dump1090_tz, |v: &toml::Value| v
             .as_str()
             .map(String::from));
@@ -405,6 +418,13 @@ impl ServerConfig {
             mqtt_ais_topic: self.mqtt_ais_topic.clone(),
             ..Default::default()
         }
+    }
+
+    /// The AIS types to leave out of storage. A type outside 1-27 is an
+    /// error, so a typo stops the daemon rather than silently storing it.
+    pub fn ais_ignore_filter(&self) -> Result<adsb_data_engine::ais_parser::AisTypeFilter, String> {
+        adsb_data_engine::ais_parser::AisTypeFilter::from_list(&self.ais_ignore_types)
+            .map_err(|e| format!("ais_ignore_types: {e}"))
     }
 
     /// Builds the storage configuration this daemon should open.
@@ -691,6 +711,21 @@ mod tests {
         );
         assert!(!cfg.record_ais);
         assert_eq!(cfg.feed_config().ais_topic(), "lab/ships");
+    }
+
+    #[test]
+    fn ais_ignore_types_come_from_the_file_and_are_validated() {
+        let mut cfg = defaults();
+        assert!(cfg.ais_ignore_filter().unwrap().is_empty());
+        cfg.overlay_file(&file("ais_ignore_types = [4, 20]"), &all_defaulted);
+        assert_eq!(cfg.ais_ignore_types, vec![4, 20]);
+        assert_eq!(cfg.ais_ignore_filter().unwrap().types(), vec![4, 20]);
+        let mut bad = defaults();
+        bad.overlay_file(&file("ais_ignore_types = [28]"), &all_defaulted);
+        assert!(bad.ais_ignore_filter().unwrap_err().contains("28"));
+        let mut huge = defaults();
+        huge.overlay_file(&file("ais_ignore_types = [300]"), &all_defaulted);
+        assert!(huge.ais_ignore_filter().is_err());
     }
 
     #[test]

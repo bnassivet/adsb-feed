@@ -128,6 +128,12 @@ set_key ais record false
 env_out="$(sh_ desktop-env)"
 check "record = false reaches the desktop" "yes" \
   "$(grep -qx 'ADSB_AIS_RECORD=false' <<<"$env_out" && echo yes || echo no)"
+check "an empty ignore list is not exported" "no" \
+  "$(grep -q '^ADSB_AIS_IGNORE_TYPES=' <<<"$env_out" && echo yes || echo no)"
+set_key ais ignore_types "[4, 14]"
+env_out="$(sh_ desktop-env)"
+check "ignore_types reaches the desktop as a list" "yes" \
+  "$(grep -qx 'ADSB_AIS_IGNORE_TYPES=4,14' <<<"$env_out" && echo yes || echo no)"
 
 echo "doctor and ports know the connector"
 # Captured first: `grep -q` quits at the first match, and under pipefail the

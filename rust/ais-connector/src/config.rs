@@ -234,6 +234,14 @@ pub struct Config {
     #[serde(default = "default_retry_queue_max")]
     pub retry_queue_max: usize,
 
+    /// AIS message types (1-27) not forwarded at all, e.g. `4,20` when a
+    /// nearby base station floods the bus. Subscribers never see them; to
+    /// keep them on the bus but out of storage, use the recorder's
+    /// `ais_ignore_types` instead.
+    #[arg(long, env = "AIS_DROP_TYPES", value_delimiter = ',')]
+    #[serde(default)]
+    pub drop_types: Vec<u8>,
+
     /// Do not connect any forwarder: count and log only (tests, dry runs).
     #[arg(long, env = "AIS_TEST_MODE")]
     #[serde(default)]
@@ -329,6 +337,7 @@ impl Config {
             max_retry_secs,
             max_line_bytes,
             retry_queue_max,
+            drop_types,
             test_mode,
         );
         Ok(())
@@ -350,6 +359,9 @@ impl Config {
         }
         if self.forwarders.is_empty() {
             return bad("at least one forwarder is required");
+        }
+        if let Err(e) = crate::nmea::TypeGate::new(&self.drop_types) {
+            return bad(&e);
         }
         for f in &self.forwarders {
             if !matches!(f.as_str(), "mqtt" | "file" | "noop") {
@@ -529,6 +541,20 @@ mod tests {
             c.overlay_file(&parse_toml("udp_prot = 1\n"), &|_| true)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn drop_types_come_from_the_file_and_are_validated() {
+        let mut cfg = Config::default();
+        assert!(cfg.drop_types.is_empty());
+        let file: toml::Value = toml::from_str("drop_types = [4, 21]").unwrap();
+        cfg.overlay_file(&file, &|_| true).unwrap();
+        assert_eq!(cfg.drop_types, vec![4, 21]);
+        assert!(cfg.validate().is_ok());
+        cfg.drop_types = vec![30];
+        assert!(cfg.validate().unwrap_err().to_string().contains("30"));
+        let from_flags = Config::load_from(["ais-connector", "--drop-types", "6,7"]).unwrap();
+        assert_eq!(from_flags.drop_types, vec![6, 7]);
     }
 
     #[test]

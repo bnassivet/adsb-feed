@@ -885,6 +885,65 @@ pub fn get_ais_vessels(state: State<'_, AppState>) -> Result<Vec<crate::ais::Ves
     Ok(state.ais.read().map_err(|e| e.to_string())?.all())
 }
 
+/// Every base station and aid to navigation in the live picture.
+#[tauri::command]
+pub fn get_ais_stations(
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::ais::StationView>, String> {
+    Ok(state.ais.read().map_err(|e| e.to_string())?.all_stations())
+}
+
+/// The last text, binary and link-management messages, oldest first.
+#[tauri::command]
+pub fn get_ais_messages(
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::ais::AisMessageView>, String> {
+    Ok(state.ais.read().map_err(|e| e.to_string())?.messages())
+}
+
+/// Messages received per type since start, filtered and rejected counts.
+#[tauri::command]
+pub fn get_ais_stats(state: State<'_, AppState>) -> Result<crate::ais::AisStats, String> {
+    Ok(state.ais.read().map_err(|e| e.to_string())?.stats())
+}
+
+/// Recorded stations heard in a time range (epoch ms).
+#[tauri::command]
+pub async fn query_ais_stations_history(
+    start_ms: i64,
+    end_ms: i64,
+    state: State<'_, AppState>,
+) -> Result<Vec<adsb_data_engine::AisStationRow>, String> {
+    let guard = state.storage.read().await;
+    let storage = guard
+        .as_ref()
+        .ok_or_else(|| "Storage not available".to_string())?;
+    storage
+        .query_ais_stations(start_ms, end_ms)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Recorded AIS messages in a time range (epoch ms), newest first,
+/// optionally of some types only.
+#[tauri::command]
+pub async fn query_ais_messages_history(
+    start_ms: i64,
+    end_ms: i64,
+    types: Option<Vec<u8>>,
+    limit: Option<u32>,
+    state: State<'_, AppState>,
+) -> Result<Vec<adsb_data_engine::AisMessageRow>, String> {
+    let guard = state.storage.read().await;
+    let storage = guard
+        .as_ref()
+        .ok_or_else(|| "Storage not available".to_string())?;
+    storage
+        .query_ais_messages(start_ms, end_ms, types, limit.unwrap_or(5_000))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Recorded ship positions in a time range (epoch ms), grouped by MMSI and
 /// oldest first, optionally of one vessel. The Analysis AIS tab's tracks.
 #[tauri::command]

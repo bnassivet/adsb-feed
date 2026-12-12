@@ -6,6 +6,18 @@ use crate::scenario::ShipClass;
 /// Static and voyage data (type 5, type 24 A+B): every 6 minutes.
 pub const STATIC_INTERVAL_S: f64 = 360.0;
 
+/// Base station report (type 4): every 10 s.
+pub const AIS_BASE_INTERVAL_S: f64 = 10.0;
+
+/// Aid-to-navigation report (type 21): every 3 minutes.
+pub const ATON_INTERVAL_S: f64 = 180.0;
+
+/// SAR aircraft position (type 9): every 10 s.
+pub const SAR_INTERVAL_S: f64 = 10.0;
+
+/// A simulated station's safety broadcast (type 14): every 10 minutes.
+pub const SAFETY_INTERVAL_S: f64 = 600.0;
+
 /// Seconds between two position reports.
 pub fn position_interval_s(class: ShipClass, nav_status: u8, sog_kn: f64) -> f64 {
     match class {

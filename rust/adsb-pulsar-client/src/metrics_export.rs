@@ -23,7 +23,9 @@
 //!   * on(instance) group_left(source_id) adsb_build_info
 //! ```
 
-use prometheus::{Encoder, Gauge, IntCounter, IntGauge, IntGaugeVec, Opts, Registry, TextEncoder};
+use prometheus::{
+    Encoder, Gauge, IntCounter, IntCounterVec, IntGauge, IntGaugeVec, Opts, Registry, TextEncoder,
+};
 
 /// The Prometheus text exposition content type, including its version
 /// parameter.
@@ -128,6 +130,17 @@ impl Exporter {
             IntGaugeVec::new(Opts::new(name, help), &[label]).expect("static metric definition");
         for (value, active) in values {
             set.with_label_values(&[value]).set(i64::from(*active));
+        }
+        self.register(Box::new(set));
+    }
+
+    /// Register a family of counters, one series per `values` entry,
+    /// carrying `label` (for example one per AIS message type).
+    pub fn counter_set(&self, name: &str, help: &str, label: &str, values: &[(&str, u64)]) {
+        let set =
+            IntCounterVec::new(Opts::new(name, help), &[label]).expect("static metric definition");
+        for (value, total) in values {
+            set.with_label_values(&[value]).inc_by(*total);
         }
         self.register(Box::new(set));
     }
@@ -266,6 +279,30 @@ mod tests {
         let exporter = Exporter::new("feed", "0.1.0", "dev-laptop-dev");
         exporter.counter("adsb_feed_errors_total", "Errors.", 0);
         assert!(exporter.encode().contains("adsb_feed_errors_total 0"));
+    }
+
+    #[test]
+    fn a_counter_set_exports_one_series_per_label_value() {
+        let exporter = Exporter::new("recorder", "0.1.0", "pi-prod");
+        exporter.counter_set(
+            "adsb_recorder_ais_messages_total",
+            "AIS messages by type.",
+            "type",
+            &[("1", 40), ("21", 0)],
+        );
+        let body = exporter.encode();
+        assert!(
+            body.contains("# TYPE adsb_recorder_ais_messages_total counter"),
+            "{body}"
+        );
+        assert!(
+            body.contains(r#"adsb_recorder_ais_messages_total{type="1"} 40"#),
+            "{body}"
+        );
+        assert!(
+            body.contains(r#"adsb_recorder_ais_messages_total{type="21"} 0"#),
+            "{body}"
+        );
     }
 
     #[test]

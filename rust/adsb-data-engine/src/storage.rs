@@ -34,7 +34,7 @@ mod ais;
 mod opensky;
 mod rate_stats;
 mod sql_workbook;
-pub use ais::merge_vessel_rows;
+pub use ais::{merge_station_rows, merge_vessel_rows};
 pub use opensky::OPENSKY_TRACK_SETTLED_S;
 pub use sql_workbook::SQL_HISTORY_KEPT;
 
@@ -444,7 +444,8 @@ const SCHEMA_OBSERVED_SQL: &str = r#"
         timestamp_ms  BIGINT  NOT NULL,
         receiver_id   TEXT,
         mmsi          BIGINT  NOT NULL,
-        vessel_class  TEXT    NOT NULL,
+        -- NULL for a long-range report (27); see ais::migrate_ais_positions.
+        vessel_class  TEXT,
         msg_type      INTEGER NOT NULL,
         latitude      DOUBLE  NOT NULL,
         longitude     DOUBLE  NOT NULL,
@@ -452,13 +453,51 @@ const SCHEMA_OBSERVED_SQL: &str = r#"
         cog_deg       DOUBLE,
         heading_deg   INTEGER,
         nav_status    INTEGER,
-        rot_deg_min   DOUBLE
+        rot_deg_min   DOUBLE,
+        -- SAR aircraft (type 9) only. Last, as ADD COLUMN puts it on old files.
+        altitude_m    INTEGER
     );
 
     CREATE INDEX IF NOT EXISTS idx_ais_positions_mmsi_time
         ON ais_positions (mmsi, timestamp_ms);
     CREATE INDEX IF NOT EXISTS idx_ais_positions_time
         ON ais_positions (timestamp_ms);
+
+    -- Fixed AIS stations: base stations (4/11) and aids to navigation (21).
+    CREATE TABLE IF NOT EXISTS ais_stations (
+        mmsi          BIGINT  PRIMARY KEY,
+        kind          TEXT    NOT NULL,
+        name          TEXT,
+        aid_type      INTEGER,
+        latitude      DOUBLE,
+        longitude     DOUBLE,
+        virtual_aid   BOOLEAN,
+        off_position  BOOLEAN,
+        epfd          INTEGER,
+        length_m      INTEGER,
+        beam_m        INTEGER,
+        last_utc_ms   BIGINT,
+        receiver_id   TEXT,
+        first_seen_ms BIGINT  NOT NULL,
+        last_seen_ms  BIGINT  NOT NULL
+    );
+
+    -- Safety text, binary and link-management messages, whole in details_json.
+    CREATE TABLE IF NOT EXISTS ais_messages (
+        timestamp_ms  BIGINT  NOT NULL,
+        receiver_id   TEXT,
+        msg_type      INTEGER NOT NULL,
+        mmsi          BIGINT  NOT NULL,
+        dest_mmsi     BIGINT,
+        dac           INTEGER,
+        fi            INTEGER,
+        text          TEXT,
+        payload_hex   TEXT,
+        details_json  TEXT    NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_ais_messages_time
+        ON ais_messages (timestamp_ms);
 
     CREATE TABLE IF NOT EXISTS ais_vessels (
         mmsi          BIGINT  PRIMARY KEY,
@@ -634,6 +673,7 @@ impl StorageHandle {
             // Embedded mode: this process owns everything.
             None => {
                 conn.execute_batch(SCHEMA_OBSERVED_SQL)?;
+                ais::migrate_ais_positions(&conn)?;
                 conn.execute_batch(REQUEUE_UNSPEEDED_REJECTS_SQL)?;
             }
 
@@ -1823,10 +1863,14 @@ impl StorageHandle {
             params![older_than_ms / 1_000],
         )?;
 
-        // Ship positions age out with aircraft positions; what is known about
-        // each vessel (ais_vessels) is small and kept.
+        // Ship positions and AIS messages age out with aircraft positions;
+        // what is known about each vessel and station is small and kept.
         storage.conn.execute(
             "DELETE FROM ais_positions WHERE timestamp_ms < ?",
+            params![older_than_ms],
+        )?;
+        storage.conn.execute(
+            "DELETE FROM ais_messages WHERE timestamp_ms < ?",
             params![older_than_ms],
         )?;
 
@@ -4048,6 +4092,8 @@ impl StorageHandle {
              CREATE TABLE export_db.opensky_tracks AS SELECT * FROM opensky_tracks;
              CREATE TABLE export_db.ais_positions AS SELECT * FROM ais_positions;
              CREATE TABLE export_db.ais_vessels AS SELECT * FROM ais_vessels;
+             CREATE TABLE export_db.ais_stations AS SELECT * FROM ais_stations;
+             CREATE TABLE export_db.ais_messages AS SELECT * FROM ais_messages;
              DETACH export_db;",
             path_str
         ))?;
@@ -5006,7 +5052,9 @@ mod tests {
                 "opensky_states",
                 "opensky_tracks",
                 "ais_positions",
-                "ais_vessels"
+                "ais_vessels",
+                "ais_stations",
+                "ais_messages"
             ],
             "only the tables the daemon lacks should be skipped"
         );

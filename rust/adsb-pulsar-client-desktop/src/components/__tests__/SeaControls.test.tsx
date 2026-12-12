@@ -125,4 +125,31 @@ describe("SeaControls", () => {
     await userEvent.click(sw);
     expect(onToggleSails).toHaveBeenCalledOnce();
   });
+
+  it("has AIS stations and Aids to navigation switches when the page offers them, with counts", async () => {
+    const onBases = vi.fn();
+    const onAtons = vi.fn();
+    const { unmount } = render(<SeaControls {...props({ ships: { show: true, onToggle: vi.fn(), count: 2 } })} />);
+    expect(screen.queryByRole("checkbox", { name: /ais stations/i })).toBeNull();
+    unmount();
+    render(
+      <SeaControls
+        {...props({
+          ships: {
+            show: true,
+            onToggle: vi.fn(),
+            count: 2,
+            bases: { show: true, onToggle: onBases, count: 1 },
+            atons: { show: false, onToggle: onAtons, count: 3 },
+          },
+        })}
+      />,
+    );
+    await userEvent.click(screen.getByRole("checkbox", { name: /ais stations/i }));
+    await userEvent.click(screen.getByRole("checkbox", { name: /aids to navigation/i }));
+    expect(onBases).toHaveBeenCalledOnce();
+    expect(onAtons).toHaveBeenCalledOnce();
+    expect(screen.getByText(/1 base station/)).toBeInTheDocument();
+    expect(screen.getByText(/3 aids heard/)).toBeInTheDocument();
+  });
 });

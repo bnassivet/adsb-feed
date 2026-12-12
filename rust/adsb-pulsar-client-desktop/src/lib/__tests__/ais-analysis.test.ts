@@ -76,3 +76,16 @@ describe("addAisTracks / filterAisTracks", () => {
     expect(filterAisTracks([a, b], " ")).toHaveLength(2);
   });
 });
+
+describe("long-range reports in a track", () => {
+  it("a type 27 row (no class) does not erase the class known from earlier rows", () => {
+    const rows = [row(3, 1, -2.0), { ...row(3, 2, -2.1), vessel_class: null, msg_type: 27 }];
+    expect(groupAisTracks(rows)[0].vesselClass).toBe("B");
+  });
+
+  it("falls back to the vessel's recorded class, then to unknown", () => {
+    const only27 = [{ ...row(1, 1, -2.0), vessel_class: null, msg_type: 27 }];
+    expect(groupAisTracks(only27, vessels)[0].vesselClass).toBe("A");
+    expect(groupAisTracks(only27)[0].vesselClass).toBe("?");
+  });
+});

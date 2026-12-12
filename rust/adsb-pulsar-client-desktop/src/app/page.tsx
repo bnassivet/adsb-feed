@@ -16,6 +16,7 @@ import { AircraftDetailsPanel } from "@/components/AircraftDetailsPanel";
 import { useWeatherSnapshot } from "@/hooks/useWeatherSnapshot";
 import { useOpenSky } from "@/hooks/useOpenSky";
 import { useAisVessels } from "@/hooks/useAisVessels";
+import { useAisStations } from "@/hooks/useAisStations";
 import { useOpenSkyWatch } from "@/hooks/useOpenSkyWatch";
 import { useOpenSkyHistory } from "@/hooks/useOpenSkyHistory";
 import { useOpenSkyFollow } from "@/hooks/useOpenSkyFollow";
@@ -144,7 +145,7 @@ import { DEFAULT_FILTERS, trackKey } from "@/lib/types";
 import type { AircraftTrack, ActiveMode, Config, Filters, DensityMetric, DensityTooltipMode, AltitudeColorMode, TrackSection, StorageAvailability, ShareStatus, CreateEventOfInterest, UpdateEventOfInterest, EventOfInterest, EventFilterMode, MapPickResult, RejectedPosition } from "@/lib/types";
 import type { SelectEvent } from "@/components/AircraftTable";
 import { ModeTabs, type AisTab } from "@/components/ModeTabs";
-import { VesselTable } from "@/components/ais/VesselTable";
+import { LiveAisContent } from "@/components/ais/LiveAisContent";
 import { VesselInfo } from "@/components/ais/VesselInfo";
 import { AisAnalysisContent } from "@/components/ais/AisAnalysisContent";
 import { positionedVessels } from "@/lib/ais";
@@ -356,6 +357,21 @@ export default function Dashboard() {
   const [showShipSails, setShowShipSails] = useLocalStorage<boolean>("adsb-show-ship-sails", true);
   const aisVessels = useAisVessels();
   const aisVesselList = useMemo(() => [...aisVessels.values()], [aisVessels]);
+  const aisLive = useAisStations();
+  const aisStationList = useMemo(() => [...aisLive.stations.values()], [aisLive.stations]);
+  const aisStationCounts = useMemo(() => {
+    let bases = 0;
+    for (const st of aisStationList) if (st.kind === "base") bases += 1;
+    return { bases, atons: aisStationList.length - bases };
+  }, [aisStationList]);
+  const [showAisBases, setShowAisBases] = useLocalStorage<boolean>("adsb-show-ais-bases", true);
+  const [showAtons, setShowAtons] = useLocalStorage<boolean>("adsb-show-atons", true);
+  // Stations follow the ships' rule: drawn while Live AIS is open, or with their switch.
+  const liveAisOpen = aisTabShown === "live";
+  const aisStationKinds = useMemo(
+    () => ({ bases: liveAisOpen || showAisBases, atons: liveAisOpen || showAtons }),
+    [liveAisOpen, showAisBases, showAtons],
+  );
   const [aisTracks, setAisTracks] = useState<AisTrack[]>([]);
   const [selectedMmsi, setSelectedMmsi] = useState<number | null>(null);
   // Ship ages ("12s ago") and stale fading; ships report every 2 s to 3 min.
@@ -2287,6 +2303,8 @@ export default function Dashboard() {
               count: aisVessels.size,
               labels: { show: showShipLabels, onToggle: () => setShowShipLabels((prev: boolean) => !prev) },
               sails: { show: showShipSails, onToggle: () => setShowShipSails((prev: boolean) => !prev) },
+              bases: { show: showAisBases, onToggle: () => setShowAisBases((prev: boolean) => !prev), count: aisStationCounts.bases },
+              atons: { show: showAtons, onToggle: () => setShowAtons((prev: boolean) => !prev), count: aisStationCounts.atons },
             },
             seamarks: showSeamarks,
             onToggleSeamarks: () => setShowSeamarks((prev: boolean) => !prev),
@@ -2382,7 +2400,7 @@ export default function Dashboard() {
                   />
                 </div>
               )}
-              <Profiler id="map" onRender={onPerfRender}><AircraftMap airspaces={visibleAirspaces} airspaceOpacity={airspaceOpacity} airspaceHoverInfo={airspaceHoverInfo} metars={visibleMetars} metarOpacity={metarOpacity} metarHoverInfo={metarHoverInfo} metarNowMs={weatherClockMs} radar={radarView} radarOpacity={radarOpacity} clouds={cloudsView} sea={sea} relief={relief} buildings={buildings} seamarkItems={seamarkDetails.items} onSeamarkCells={seamarkDescriptions ? setSeamarkCells : undefined} tracks={mapTracks} historyTracks={mapHistory} importedTracks={mapImported} dbHistoryTracks={mapDbHistory} mapTheme={mapTheme} onToggleTheme={handleToggleTheme} trajectoryStyle={trajectoryStyle} showPositions={showPositions} showLabels={showLabels} rangeLineOrigin={receiverLocation} tileCacheOrigin={receiverLocation} rangeLineTargets={selectedRangeLineTargets} showRangeLines={showRangeLines} onToggleRangeLines={handleToggleRangeLines} densityTracks={densityTracks} densityMetric={densityMetric} densityAltitudeMin={densityAltitudeMin} densityAltitudeMax={densityAltitudeMax} densityTooltipMode={densityTooltipMode} densityIntensity={densityIntensity} densityResolutions={densityResolutions} onZoomEnd={setMapZoom} showDensity={showDensity} liveColorMode={liveColorMode} historyColorMode={historyColorMode} selectedHexIdents={selectedHexIdents} onSelectTrack={handleSelectTrack} receiverLocation={showReceiver ? receiverLocation : undefined} otherReceivers={showReceiver ? otherReceivers : undefined} simulatedRoutes={visibleRoutes} flightPath={showFlightPath ? selectedFlightPath : null} flightPathShown={showFlightPath} onToggleFlightPath={handleToggleFlightPath} eventsOfInterest={filteredEvents} rejectedPositions={rejectedOnMap} onContextMenu={handleMapContextMenu} mapPickingMode={mapPickingMode} onMapPickComplete={handleMapPickComplete} onMapPickCancel={handleMapPickCancel} onFlyToReady={(fn) => { flyToRef.current = fn; }} weather={mapWeather.snapshot} weatherLevel={weatherLevel} weatherBarbs={showWeatherBarbs} weatherParticles={showWeatherParticles} weatherField={showWeatherField} weatherParticlesOpacity={weatherParticlesOpacity} weatherFieldOpacity={weatherFieldOpacity} openSky={openSkyMap} openSkyNowMs={openSkyWatch.now} openSkyMode={openSkyMode} onTrackContextMenu={handleTrackContextMenu} ships={mapShips} shipTracks={mapShipTracks} selectedMmsi={selectedMmsi} shipsNowMs={aisClockMs} shipLabels={showShipLabels} shipSails={showShipSails} onSelectVessel={setSelectedMmsi} /></Profiler>
+              <Profiler id="map" onRender={onPerfRender}><AircraftMap airspaces={visibleAirspaces} airspaceOpacity={airspaceOpacity} airspaceHoverInfo={airspaceHoverInfo} metars={visibleMetars} metarOpacity={metarOpacity} metarHoverInfo={metarHoverInfo} metarNowMs={weatherClockMs} radar={radarView} radarOpacity={radarOpacity} clouds={cloudsView} sea={sea} relief={relief} buildings={buildings} seamarkItems={seamarkDetails.items} onSeamarkCells={seamarkDescriptions ? setSeamarkCells : undefined} tracks={mapTracks} historyTracks={mapHistory} importedTracks={mapImported} dbHistoryTracks={mapDbHistory} mapTheme={mapTheme} onToggleTheme={handleToggleTheme} trajectoryStyle={trajectoryStyle} showPositions={showPositions} showLabels={showLabels} rangeLineOrigin={receiverLocation} tileCacheOrigin={receiverLocation} rangeLineTargets={selectedRangeLineTargets} showRangeLines={showRangeLines} onToggleRangeLines={handleToggleRangeLines} densityTracks={densityTracks} densityMetric={densityMetric} densityAltitudeMin={densityAltitudeMin} densityAltitudeMax={densityAltitudeMax} densityTooltipMode={densityTooltipMode} densityIntensity={densityIntensity} densityResolutions={densityResolutions} onZoomEnd={setMapZoom} showDensity={showDensity} liveColorMode={liveColorMode} historyColorMode={historyColorMode} selectedHexIdents={selectedHexIdents} onSelectTrack={handleSelectTrack} receiverLocation={showReceiver ? receiverLocation : undefined} otherReceivers={showReceiver ? otherReceivers : undefined} simulatedRoutes={visibleRoutes} flightPath={showFlightPath ? selectedFlightPath : null} flightPathShown={showFlightPath} onToggleFlightPath={handleToggleFlightPath} eventsOfInterest={filteredEvents} rejectedPositions={rejectedOnMap} onContextMenu={handleMapContextMenu} mapPickingMode={mapPickingMode} onMapPickComplete={handleMapPickComplete} onMapPickCancel={handleMapPickCancel} onFlyToReady={(fn) => { flyToRef.current = fn; }} weather={mapWeather.snapshot} weatherLevel={weatherLevel} weatherBarbs={showWeatherBarbs} weatherParticles={showWeatherParticles} weatherField={showWeatherField} weatherParticlesOpacity={weatherParticlesOpacity} weatherFieldOpacity={weatherFieldOpacity} openSky={openSkyMap} openSkyNowMs={openSkyWatch.now} openSkyMode={openSkyMode} onTrackContextMenu={handleTrackContextMenu} ships={mapShips} shipTracks={mapShipTracks} selectedMmsi={selectedMmsi} shipsNowMs={aisClockMs} shipLabels={showShipLabels} shipSails={showShipSails} aisStations={aisStationList} aisStationKinds={aisStationKinds} onSelectVessel={setSelectedMmsi} /></Profiler>
               {selectedVessel && (
                 // Right of MapLibre's navigation buttons, above the map.
                 <div className="absolute left-12 top-2 z-[1000]">
@@ -2582,7 +2600,14 @@ export default function Dashboard() {
             {sqlTabShown ? (
               <SqlWorkbookContent workbook={sqlWorkbook} library={sqlLibrary} layout="side" />
             ) : aisTabShown === "live" ? (
-              <VesselTable vessels={aisVesselList} selectedMmsi={selectedMmsi} onSelect={handleSelectVessel} nowMs={aisClockMs} />
+              <LiveAisContent
+                vessels={aisVesselList}
+                stations={aisStationList}
+                messages={aisLive.messages}
+                selectedMmsi={selectedMmsi}
+                onSelect={handleSelectVessel}
+                nowMs={aisClockMs}
+              />
             ) : aisTabShown === "analysis" ? (
               <AisAnalysisContent tracks={aisTracks} onTracksChange={setAisTracks} selectedMmsi={selectedMmsi} onSelect={handleSelectVessel} />
             ) : (

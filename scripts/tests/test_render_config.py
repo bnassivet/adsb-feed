@@ -572,8 +572,10 @@ class AisContent(unittest.TestCase):
         # ais-connector's Config is deny_unknown_fields: a stray key stops it.
         known = {"source_id", "input", "udp_bind", "udp_port", "tcp_host", "tcp_port",
                  "forwarders", "mqtt_broker", "mqtt_port", "mqtt_topic", "mqtt_ais_topic",
-                 "mqtt_per_receiver_topic", "mqtt_qos", "metrics_port", "metrics_bind"}
-        cfg = dict(STACK, ais={"topic": "x", "sim": True, "record": False, "enabled": True})
+                 "mqtt_per_receiver_topic", "mqtt_qos", "metrics_port", "metrics_bind",
+                 "drop_types"}
+        cfg = dict(STACK, ais={"topic": "x", "sim": True, "record": False, "enabled": True,
+                               "connector_drop_types": [4], "ignore_types": [8]})
         self.assertLessEqual(set(self.render(cfg)), known)
 
     def test_a_config_from_before_ais_still_renders(self):
@@ -586,11 +588,33 @@ class AisContent(unittest.TestCase):
         cfg = dict(STACK, ais={"record": False})
         self.assertIs(parse(rc.render_server(cfg, REPO / ".run"))["record_ais"], False)
 
+    def test_the_two_type_lists_go_to_their_own_service(self):
+        cfg = dict(STACK, ais={"connector_drop_types": [21, 4, 4], "ignore_types": [14]})
+        a = self.render(cfg)
+        recorder = parse(rc.render_server(cfg, REPO / ".run"))
+        self.assertEqual(a["drop_types"], [4, 21])
+        self.assertNotIn("ais_ignore_types", a)
+        self.assertEqual(recorder["ais_ignore_types"], [14])
+        self.assertNotIn("drop_types", recorder)
+
+    def test_empty_type_lists_render_nothing(self):
+        self.assertNotIn("drop_types", self.render())
+        self.assertNotIn("ais_ignore_types", parse(rc.render_server(STACK, REPO / ".run")))
+
+    def test_a_type_outside_1_to_27_stops_the_render(self):
+        for bad in ([0], [28], ["4"], 4, [True]):
+            with self.assertRaises(SystemExit, msg=repr(bad)):
+                rc.render_ais(dict(STACK, ais={"connector_drop_types": bad}), REPO / ".run")
+        with self.assertRaises(SystemExit):
+            rc.render_server(dict(STACK, ais={"ignore_types": [99]}), REPO / ".run")
+
     def test_the_template_has_ais_off(self):
         template = tomllib.loads((REPO / "adsb-stack-template.toml").read_text())
         self.assertIs(template["ais"]["enabled"], False)
         self.assertIs(template["ais"]["sim"], False)
         self.assertEqual(template["ais"]["udp_port"], 10110)
+        self.assertEqual(template["ais"]["connector_drop_types"], [])
+        self.assertEqual(template["ais"]["ignore_types"], [])
 
 
 class MetricsContent(unittest.TestCase):

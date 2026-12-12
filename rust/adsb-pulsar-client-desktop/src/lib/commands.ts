@@ -64,7 +64,16 @@ import type {
   StatesMessage,
   WatchAccepted,
 } from "./opensky";
-import type { AisPositionRow, AisVesselRow, Vessel } from "./ais";
+import type {
+  AisMessageRow,
+  AisMessageView,
+  AisPositionRow,
+  AisStationRow,
+  AisStats,
+  AisVesselRow,
+  Station,
+  Vessel,
+} from "./ais";
 import type { CountryAirspaces } from "./airspace";
 import type { MetarSnapshot } from "./metar";
 import type { RadarFrames, RadarSnapshot } from "./radar";
@@ -679,6 +688,36 @@ export async function getOpenSkyTrack(icao24: string, time?: number): Promise<Op
 /** Every ship in the live picture (for a Live AIS tab mounting between batches). */
 export async function getAisVessels(): Promise<Vessel[]> {
   return invoke("get_ais_vessels");
+}
+
+/** Every base station and aid to navigation in the live picture. */
+export async function getAisStations(): Promise<Station[]> {
+  return invoke("get_ais_stations");
+}
+
+/** The last text, binary and link-management messages, oldest first. */
+export async function getAisMessages(): Promise<AisMessageView[]> {
+  return invoke("get_ais_messages");
+}
+
+/** Messages received per type since the app started. */
+export async function getAisStats(): Promise<AisStats> {
+  return invoke("get_ais_stats");
+}
+
+/** Recorded stations heard in a time range (epoch ms). */
+export async function queryAisStationsHistory(startMs: number, endMs: number): Promise<AisStationRow[]> {
+  return invoke("query_ais_stations_history", { startMs, endMs });
+}
+
+/** Recorded AIS messages in a time range (epoch ms), newest first. */
+export async function queryAisMessagesHistory(
+  startMs: number,
+  endMs: number,
+  types?: number[] | null,
+  limit?: number | null,
+): Promise<AisMessageRow[]> {
+  return invoke("query_ais_messages_history", { startMs, endMs, types: types ?? null, limit: limit ?? null });
 }
 
 /** Recorded ship positions in a time range (epoch ms), optionally of one MMSI. */

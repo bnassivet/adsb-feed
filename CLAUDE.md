@@ -116,10 +116,15 @@ OpenSky Gap Filling → Storage.
 `ais_topic()` in `render-config.py` -- change both or neither. Its MQTT client
 id is `<id>-ais` and its availability topic `ais/connector/<id>/availability`,
 never the feed's: same id = eviction loop, same topic = an AIS crash marks the
-receiver offline. The recorder and the desktop decode with
-`adsb_data_engine::ais_parser` into `ais_positions` / `ais_vessels`, read with
+receiver offline. The recorder and the desktop decode every type (1-27) with
+`adsb_data_engine::ais_parser` into `ais_positions` / `ais_vessels` (SAR
+aircraft too, class `SAR`), `ais_stations` (base stations, aids) and
+`ais_messages` (text, binary, link management), read with
 `with_aux_stream` + `with_keyed_aux_stream` (every line), not `with_keyed_aux`
-(latest wins). The desktop's Live AIS / Analysis AIS tabs are an `aisTabs`
+(latest wins). Two static filter lists: `[ais] connector_drop_types` (off the
+bus, in the connector) and `ignore_types` (decoded and counted, not stored or
+shown: recorder `ais_ignore_types`, desktop `ADSB_AIS_IGNORE_TYPES`). Type 27
+has no class: keep the last known one, never the last row's. The desktop's Live AIS / Analysis AIS tabs are an `aisTabs`
 prop like the SQL tab -- never widen `ActiveMode`. DESIGN.md → AIS Ships.
 
 Design detail:

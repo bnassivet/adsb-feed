@@ -48,7 +48,7 @@ See [docs/DESIGN.md → SQL Workbook](docs/DESIGN.md#sql-workbook).
 Optional. When a **followed** aircraft drops out of local reception, or over an area you draw on a blind sector, the app asks the OpenSky Network through `adsb-opensky-server` and draws the answer beside the local tracks, within OpenSky's daily credit budget. See [docs/DESIGN.md → OpenSky Gap Filling](docs/DESIGN.md#opensky-gap-filling).
 
 ### AIS Ships
-Optional. Ships heard by a second RTL-SDR reach the app over MQTT through `ais-connector`. **Live AIS** lists them and draws them on the map, pointing along their heading. **Analysis AIS** loads recorded ship tracks for a time window. Both tabs sit beside Live / Analysis and leave the aircraft views unchanged. No radio? `ais-sim` plays a demo fleet. See [docs/DESIGN.md → AIS Ships](docs/DESIGN.md#ais-ships) and [docs/AIS.md](../../docs/AIS.md).
+Optional. Ships heard by a second RTL-SDR reach the app over MQTT through `ais-connector`. **Live AIS** lists them and draws them on the map, pointing along their heading, with base stations, aids to navigation and SAR aircraft; its views also list text, binary and link-management messages and count messages per type. **Analysis AIS** loads recorded ship tracks, or recorded messages, for a time window. Both tabs sit beside Live / Analysis and leave the aircraft views unchanged. No radio? `ais-sim` plays a demo fleet. See [docs/DESIGN.md → AIS Ships](docs/DESIGN.md#ais-ships) and [docs/AIS.md](../../docs/AIS.md).
 
 ### Storage Management
 - **Release / Reclaim** the database connection for external tool access

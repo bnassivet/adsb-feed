@@ -36,3 +36,6 @@ export = ["dep:parquet", "dep:arrow-avro", "arrow/csv"]
 flate2 = "1"
 tokio = { workspace = true, features = ["test-util"] }
 tempfile = "3"
+# Test oracle only: cross-checks ais_parser against an independent decoder
+# (tests/ais_oracle.rs). Never a normal dependency.
+nmea-parser = "0.11"

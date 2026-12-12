@@ -1,6 +1,15 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { mockInvokeResponse, clearMockResponses } from "@/test/mocks/tauri";
-import { getAisVessels, queryAisTracksHistory, queryAisVesselsHistory } from "@/lib/commands";
+import {
+  getAisMessages,
+  getAisStations,
+  getAisStats,
+  getAisVessels,
+  queryAisMessagesHistory,
+  queryAisStationsHistory,
+  queryAisTracksHistory,
+  queryAisVesselsHistory,
+} from "@/lib/commands";
 
 describe("AIS commands", () => {
   beforeEach(() => clearMockResponses());
@@ -32,5 +41,38 @@ describe("AIS commands", () => {
     });
     await queryAisVesselsHistory(5, 6);
     expect(sent).toEqual([{ startMs: 5, endMs: 6 }]);
+  });
+
+  it("the live stations, messages and stats come from their own commands", async () => {
+    mockInvokeResponse("get_ais_stations", [{ mmsi: 2 }]);
+    mockInvokeResponse("get_ais_messages", [{ mmsi: 3 }]);
+    mockInvokeResponse("get_ais_stats", { filtered: 4 });
+    expect(await getAisStations()).toEqual([{ mmsi: 2 }]);
+    expect(await getAisMessages()).toEqual([{ mmsi: 3 }]);
+    expect(await getAisStats()).toEqual({ filtered: 4 });
+  });
+
+  it("queryAisStationsHistory sends the window", async () => {
+    const sent: unknown[] = [];
+    mockInvokeResponse("query_ais_stations_history", (args: unknown) => {
+      sent.push(args);
+      return [];
+    });
+    await queryAisStationsHistory(5, 6);
+    expect(sent).toEqual([{ startMs: 5, endMs: 6 }]);
+  });
+
+  it("queryAisMessagesHistory sends the window, types and limit with null defaults", async () => {
+    const sent: unknown[] = [];
+    mockInvokeResponse("query_ais_messages_history", (args: unknown) => {
+      sent.push(args);
+      return [];
+    });
+    await queryAisMessagesHistory(1, 2);
+    await queryAisMessagesHistory(1, 2, [8, 14], 50);
+    expect(sent).toEqual([
+      { startMs: 1, endMs: 2, types: null, limit: null },
+      { startMs: 1, endMs: 2, types: [8, 14], limit: 50 },
+    ]);
   });
 });

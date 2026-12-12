@@ -4,6 +4,8 @@ import { queryAisTracksHistory, queryAisVesselsHistory } from "@/lib/commands";
 import { addAisTracks, filterAisTracks, groupAisTracks, type AisTrack } from "@/lib/ais-analysis";
 import { shipCategoryLabel, shipColor } from "@/lib/ais";
 import { formatDuration } from "@/lib/format";
+import { useLocalStorage } from "@/hooks/useLocalStorage";
+import { AisMessagesHistory } from "./AisMessagesHistory";
 
 export const AIS_RANGES = [
   { label: "15 min", ms: 15 * 60_000 },
@@ -38,6 +40,7 @@ export function AisAnalysisContent({ tracks, onTracksChange, selectedMmsi, onSel
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lastLoad, setLastLoad] = useState<string | null>(null);
+  const [view, setView] = useLocalStorage<"tracks" | "messages">("adsb-analysis-ais-view", "tracks");
 
   const load = async () => {
     setBusy(true);
@@ -66,6 +69,42 @@ export function AisAnalysisContent({ tracks, onTracksChange, selectedMmsi, onSel
 
   return (
     <div className="flex h-full flex-col gap-2 p-2 text-xs text-slate-300" data-testid="ais-analysis">
+      <div role="tablist" aria-label="Analysis AIS views" className="flex gap-1">
+        {(["tracks", "messages"] as const).map((v) => (
+          <button
+            key={v}
+            role="tab"
+            aria-selected={view === v}
+            onClick={() => setView(v)}
+            className={`rounded px-2 py-0.5 text-[11px] ${view === v ? "bg-slate-700 text-slate-100" : "text-slate-400 hover:bg-slate-800"}`}
+          >
+            {v === "tracks" ? "Tracks" : "Messages"}
+          </button>
+        ))}
+      </div>
+      {view === "messages" ? (
+        <>
+          <label className="flex items-center gap-1">
+            Last
+            <select
+              aria-label="AIS messages time window"
+              value={rangeMs}
+              onChange={(e) => setRangeMs(Number(e.target.value))}
+              className="w-24 rounded bg-slate-800 border border-slate-700 px-1 py-0.5"
+            >
+              {AIS_RANGES.map((r) => (
+                <option key={r.ms} value={r.ms}>
+                  {r.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="min-h-0 flex-1">
+            <AisMessagesHistory rangeMs={rangeMs} now={now} />
+          </div>
+        </>
+      ) : (
+      <>
       <div className="flex flex-wrap items-center gap-2">
         <label className="flex items-center gap-1">
           Last
@@ -132,6 +171,8 @@ export function AisAnalysisContent({ tracks, onTracksChange, selectedMmsi, onSel
             </li>
           ))}
         </ul>
+      )}
+      </>
       )}
     </div>
   );

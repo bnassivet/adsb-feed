@@ -27,6 +27,10 @@ export interface SeaControlsProps {
     labels?: { show: boolean; onToggle: () => void };
     /** Mast and sails on sailing ships, in the 3D view. Absent: no switch. */
     sails?: { show: boolean; onToggle: () => void };
+    /** AIS base stations (type 4). Absent: no switch. */
+    bases?: { show: boolean; onToggle: () => void; count: number };
+    /** Aids to navigation (type 21), virtual ones included. Absent: no switch. */
+    atons?: { show: boolean; onToggle: () => void; count: number };
   };
 }
 
@@ -93,6 +97,22 @@ export function SeaControls(p: SeaControlsProps) {
             <div className="ml-5">
               <Switch checked={p.ships.sails.show} onChange={p.ships.sails.onToggle} label="Sails (3D)" />
             </div>
+          )}
+          {p.ships.bases && (
+            <>
+              <Switch checked={p.ships.bases.show} onChange={p.ships.bases.onToggle} label="AIS stations" />
+              <span className="ml-5 text-[10px] text-slate-600">
+                {p.ships.bases.count} base station{p.ships.bases.count === 1 ? "" : "s"} heard.
+              </span>
+            </>
+          )}
+          {p.ships.atons && (
+            <>
+              <Switch checked={p.ships.atons.show} onChange={p.ships.atons.onToggle} label="Aids to navigation" />
+              <span className="ml-5 text-[10px] text-slate-600">
+                {p.ships.atons.count} aids heard. Hollow: virtual; red: off position.
+              </span>
+            </>
           )}
         </>
       )}

@@ -1,12 +1,15 @@
 # ais-sim
 
-A tiny AIS transmitter stand-in: a few Class A and Class B ships from a TOML
-scenario, sent as NMEA `!AIVDM` sentences over UDP (to `ais-connector`, like
+A tiny AIS transmitter stand-in: a few Class A and Class B ships, base
+stations, aids to navigation and SAR aircraft from a TOML scenario, sent as NMEA `!AIVDM` sentences over UDP (to `ais-connector`, like
 AIS-catcher) and/or a TCP server. Scenario format, demo fleet and stack use:
 [`docs/AIS.md`](../../docs/AIS.md).
 
 - **Messages**: type 1 (Class A position), 5 (Class A static and voyage, two
-  sentences), 18 (Class B position), 24A/24B (Class B static). Channels
+  sentences), 18 (Class B position), 24A/24B (Class B static), 4 (base
+  station, every 10 s, with the simulated UTC), 21 (aid to navigation, every
+  3 min, virtual or off position), 9 (SAR aircraft, every 10 s) and 14 (a
+  station's safety text, every 10 min). Encoders for 8 and 27 too. Channels
   alternate A/B. Sentences over 60 payload characters are split.
 - **Rates** follow ITU-R M.1371. Class A: every 10 s below 14 kn, 6 s below
   23 kn, 2 s above, 3 min at anchor or moored at 3 kn or less. Class B: 30 s
