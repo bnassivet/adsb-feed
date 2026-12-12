@@ -174,6 +174,10 @@ mod writers {
             ExportFormat::Parquet => {
                 let props = parquet::file::properties::WriterProperties::builder()
                     .set_compression(parquet::basic::Compression::SNAPPY)
+                    // DuckDB names a list's item `l` and a map's entries
+                    // `entries`; the Parquet spec says `list.element` and
+                    // `key_value`, and strict readers want those.
+                    .set_coerce_types(true)
                     .build();
                 Box::new(Parquet(
                     parquet::arrow::ArrowWriter::try_new(sink, schema.clone(), Some(props))
@@ -204,11 +208,61 @@ mod writers {
     struct Csv(arrow::csv::Writer<Sink>);
     impl BatchWriter for Csv {
         fn write(&mut self, batch: &RecordBatch) -> Result<(), String> {
-            self.0.write(batch).map_err(|e| format!("csv writer: {e}"))
+            let batch = nested_as_text(batch).map_err(|e| format!("csv writer: {e}"))?;
+            self.0.write(&batch).map_err(|e| format!("csv writer: {e}"))
         }
         fn finish(self: Box<Self>) -> Result<(), String> {
             flush(self.0.into_inner())
         }
+    }
+
+    /// CSV has no nested values: lists, structs and maps are written as text,
+    /// `[a, b]`, `{x: 1}`, `{k: 1}`, as DuckDB's own `COPY ... TO` CSV does.
+    /// A NULL stays NULL (an empty cell). A batch with no nested column is
+    /// returned unchanged.
+    fn nested_as_text(batch: &RecordBatch) -> Result<RecordBatch, arrow::error::ArrowError> {
+        use std::sync::Arc;
+
+        use arrow::array::{Array, ArrayRef, StringArray};
+        use arrow::datatypes::{DataType, Field, Schema};
+        use arrow::util::display::{ArrayFormatter, FormatOptions};
+
+        fn nested(t: &DataType) -> bool {
+            match t {
+                DataType::Dictionary(_, value) => nested(value),
+                t => t.is_nested() || matches!(t, DataType::Union(..)),
+            }
+        }
+
+        if !batch
+            .schema()
+            .fields()
+            .iter()
+            .any(|f| nested(f.data_type()))
+        {
+            return Ok(batch.clone());
+        }
+        let options = FormatOptions::default();
+        let mut fields = Vec::with_capacity(batch.num_columns());
+        let mut columns: Vec<ArrayRef> = Vec::with_capacity(batch.num_columns());
+        for (field, column) in batch.schema().fields().iter().zip(batch.columns()) {
+            if !nested(field.data_type()) {
+                fields.push(field.clone());
+                columns.push(column.clone());
+                continue;
+            }
+            let formatter = ArrayFormatter::try_new(column.as_ref(), &options)?;
+            let text: StringArray = (0..column.len())
+                .map(|i| column.is_valid(i).then(|| formatter.value(i).to_string()))
+                .collect();
+            fields.push(Arc::new(Field::new(
+                field.name(),
+                DataType::Utf8,
+                field.is_nullable(),
+            )));
+            columns.push(Arc::new(text));
+        }
+        RecordBatch::try_new(Arc::new(Schema::new(fields)), columns)
     }
 
     struct Parquet(parquet::arrow::ArrowWriter<Sink>);
@@ -508,6 +562,186 @@ mod tests {
             JobState::Cancelled
         );
         assert!(!cancelled.exists() && !partial_path(&cancelled).exists());
+    }
+
+    /// Lists, a struct, a map, a NULL list and a flat column: what `SHOW ALL
+    /// TABLES` and `list()` / `struct_pack()` queries return.
+    const NESTED: &str = "SELECT [1, 2] AS ints, ['a', 'b'] AS strs, {'x': 1, 'y': 'z'} AS st, \
+                          MAP {'k': 1} AS m, NULL::INT[] AS none, 7 AS flat";
+
+    #[test]
+    fn csv_writes_nested_cells_as_duckdb_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = session();
+        let path = dir.path().join("nested.csv");
+        let job = export(&s, NESTED, ExportFormat::Csv, &path);
+        assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+        assert_eq!(job.row_count, Some(1));
+        // The job describes the query, not the file's text columns.
+        assert!(
+            job.columns[0].data_type.starts_with("List"),
+            "{:?}",
+            job.columns
+        );
+
+        let c = Connection::open_in_memory().unwrap();
+        let p = path.display().to_string().replace('\'', "''");
+        let row: [Option<String>; 6] = c
+            .query_row(
+                &format!("SELECT * FROM read_csv('{p}', all_varchar = true, header = true)"),
+                [],
+                |r| {
+                    Ok([
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                    ])
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            row,
+            [
+                Some("[1, 2]".into()),
+                Some("[a, b]".into()),
+                Some("{x: 1, y: z}".into()),
+                Some("{k: 1}".into()),
+                None,
+                Some("7".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_empty_nested_result_still_writes_its_csv_header() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = session();
+        let path = dir.path().join("empty-nested.csv");
+        let job = export(
+            &s,
+            &format!("SELECT * FROM ({NESTED}) WHERE false"),
+            ExportFormat::Csv,
+            &path,
+        );
+        assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "ints,strs,st,m,none,flat\n"
+        );
+    }
+
+    #[test]
+    fn show_all_tables_exports_in_every_format() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE t (hex_ident VARCHAR, found BOOLEAN)")
+            .unwrap();
+        let s = Session::spawn(conn, "s", no_events()).unwrap();
+        for format in [
+            ExportFormat::Csv,
+            ExportFormat::Parquet,
+            ExportFormat::Arrow,
+            ExportFormat::Avro,
+        ] {
+            let path = dir.path().join(format!("tables.{}", format.extension()));
+            let job = export(&s, "SHOW ALL TABLES", format, &path);
+            assert_eq!(
+                job.state,
+                JobState::Succeeded,
+                "{format:?}: {:?}",
+                job.error
+            );
+            assert_eq!(job.row_count, Some(1), "{format:?}");
+        }
+
+        let c = Connection::open_in_memory().unwrap();
+        let read = |sql: String| -> String { c.query_row(&sql, [], |r| r.get(0)).unwrap() };
+        let p = |ext: &str| {
+            dir.path()
+                .join(format!("tables.{ext}"))
+                .display()
+                .to_string()
+        };
+        assert_eq!(
+            read(format!(
+                "SELECT column_names FROM read_csv('{}', all_varchar = true)",
+                p("csv")
+            )),
+            "[hex_ident, found]"
+        );
+        assert_eq!(
+            read(format!(
+                "SELECT array_to_string(column_names, ',') FROM read_parquet('{}')",
+                p("parquet")
+            )),
+            "hex_ident,found"
+        );
+        for format in [ExportFormat::Arrow, ExportFormat::Avro] {
+            let batches = read_with_arrow(
+                format,
+                &dir.path().join(format!("tables.{}", format.extension())),
+            );
+            let names = batches[0]
+                .column_by_name("column_names")
+                .unwrap_or_else(|| panic!("{format:?}: no column_names"));
+            let names = names
+                .as_any()
+                .downcast_ref::<arrow::array::ListArray>()
+                .unwrap_or_else(|| panic!("{format:?}: {:?}", names.data_type()))
+                .value(0);
+            let names = names
+                .as_any()
+                .downcast_ref::<arrow::array::StringArray>()
+                .unwrap();
+            assert_eq!(
+                names.iter().flatten().collect::<Vec<_>>(),
+                ["hex_ident", "found"],
+                "{format:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn parquet_lists_use_the_standard_element_name() {
+        use parquet::file::reader::{FileReader, SerializedFileReader};
+
+        let dir = tempfile::tempdir().unwrap();
+        let s = session();
+        let path = dir.path().join("nested.parquet");
+        let job = export(&s, NESTED, ExportFormat::Parquet, &path);
+        assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+
+        let reader = SerializedFileReader::new(std::fs::File::open(&path).unwrap()).unwrap();
+        let leaves: Vec<String> = reader
+            .metadata()
+            .file_metadata()
+            .schema_descr()
+            .columns()
+            .iter()
+            .map(|c| c.path().string())
+            .collect();
+        assert!(
+            leaves.contains(&"ints.list.element".to_string()),
+            "{leaves:?}"
+        );
+        assert!(
+            leaves.contains(&"m.key_value.key".to_string()),
+            "{leaves:?}"
+        );
+
+        let c = Connection::open_in_memory().unwrap();
+        let p = path.display().to_string().replace('\'', "''");
+        let back: String = c
+            .query_row(
+                &format!("SELECT ints::VARCHAR || ' ' || m['k']::VARCHAR FROM read_parquet('{p}')"),
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(back, "[1, 2] 1");
     }
 
     #[test]

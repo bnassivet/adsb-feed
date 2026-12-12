@@ -722,6 +722,22 @@ sees, the Tauri side and the measurements are in the desktop's
   server, and a local interrupt then ends it without the frozen server ever
   being involved.
 
+**Nested columns in exports** (lists, structs, maps: `SHOW ALL TABLES`,
+`list()`, `struct_pack()`). Each writer handles them its own way:
+- **CSV** has no nested values, and arrow-csv refuses them. `nested_as_text`
+  writes them as DuckDB text (`[a, b]`, `{x: 1}`, `{k: 1}`), the same as
+  DuckDB's own `COPY ... TO` CSV. NULL stays an empty cell. The job's
+  `columns` still report the query's types.
+- **Parquet** is written with `set_coerce_types(true)`. DuckDB names a list's
+  item `l` and a map's entries `entries`; the spec names are `list.element`
+  and `key_value`, and strict readers want those.
+- **Arrow IPC and Avro** keep them native.
+
+A viewer that flattens arrays into columns named by index (`0`, `1`, …)
+merges two list columns of one row into the same keys. `SHOW ALL TABLES`
+then shows the column types where the names belong. The file is correct;
+read it with DuckDB, pyarrow or fastavro to check.
+
 **Tests and DuckDB threads.** A test that leaves DuckDB threads running at
 exit (a forgotten session, a server still serving) **crashes the test
 process with SIGSEGV after every test has passed**. Thaw the relay, end the
