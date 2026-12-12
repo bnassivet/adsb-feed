@@ -9,6 +9,7 @@ struct Inner {
     sentences_sent: AtomicU64,
     invalid_sentences: AtomicU64,
     checksum_errors: AtomicU64,
+    filtered: AtomicU64,
     errors: AtomicU64,
     bytes_received: AtomicU64,
     reconnections: AtomicU64,
@@ -49,6 +50,7 @@ impl AisMetrics {
     counter!(inc_sentences_sent, sentences_sent, sentences_sent);
     counter!(inc_invalid, invalid_sentences, invalid_sentences);
     counter!(inc_checksum_errors, checksum_errors, checksum_errors);
+    counter!(inc_filtered, filtered, filtered);
     counter!(inc_errors, errors, errors);
     counter!(inc_reconnections, reconnections, reconnections);
 
@@ -89,9 +91,10 @@ impl AisMetrics {
 
     pub fn summary(&self) -> String {
         format!(
-            "received={} sent={} invalid={} checksum_errors={} errors={} reconnections={}",
+            "received={} sent={} filtered={} invalid={} checksum_errors={} errors={} reconnections={}",
             self.sentences_received(),
             self.sentences_sent(),
+            self.filtered(),
             self.invalid_sentences(),
             self.checksum_errors(),
             self.errors(),

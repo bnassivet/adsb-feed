@@ -209,12 +209,20 @@ pub struct MetricsState {
     pub source_id: String,
     /// Refreshed in the background; see [`crate::metrics_export`].
     pub cache: crate::metrics_export::StatsCache,
+    /// AIS messages counted by the recorder, when it records AIS.
+    pub ais: Option<crate::ais::AisCounters>,
 }
 
 #[cfg(feature = "metrics")]
 async fn handle_metrics(State(state): State<MetricsState>) -> impl axum::response::IntoResponse {
     let cached = state.cache.snapshot();
-    let body = crate::metrics_export::render(&state.version, &state.source_id, cached.as_ref());
+    let ais = state.ais.as_ref().map(crate::ais::AisCounters::snapshot);
+    let body = crate::metrics_export::render(
+        &state.version,
+        &state.source_id,
+        cached.as_ref(),
+        ais.as_ref(),
+    );
     (
         [(
             axum::http::header::CONTENT_TYPE,

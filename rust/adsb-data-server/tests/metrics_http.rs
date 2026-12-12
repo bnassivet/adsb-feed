@@ -38,6 +38,7 @@ async fn server() -> Server {
             version: "0.1.0".to_string(),
             source_id: "pi-kitchen-prod".to_string(),
             cache: cache.clone(),
+            ais: None,
         },
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

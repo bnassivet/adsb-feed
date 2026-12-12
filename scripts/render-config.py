@@ -57,6 +57,22 @@ def q(value) -> str:
     return '"{}"'.format(str(value).replace('\\', '\\\\').replace('"', '\\"'))
 
 
+def ais_types(a: dict, key: str) -> list:
+    """A static list of AIS message types from [ais], checked here so a typo
+    fails at render time rather than when a service starts (where the
+    recorder refuses it, and the desktop would only log and ignore it)."""
+    types = a.get(key, [])
+    if not isinstance(types, list) or not all(
+            isinstance(t, int) and not isinstance(t, bool) and 1 <= t <= 27 for t in types):
+        raise SystemExit(f"[ais] {key} must be a list of message types 1-27, got {types!r}")
+    return sorted(set(types))
+
+
+def emit_list(key: str, values: list) -> str:
+    """A TOML array line, or nothing for an empty list."""
+    return f"{key} = [{', '.join(q(v) for v in values)}]\n" if values else ""
+
+
 def emit(pairs) -> str:
     return "\n".join(f"{k} = {q(v)}" for k, v in pairs if v is not None) + "\n"
 
@@ -183,11 +199,13 @@ def render_server(cfg: dict, out: Path = OUT) -> str:
         pairs.append(("mqtt_opensky_topic", o["topic"]))
     if a.get("topic"):
         pairs.append(("mqtt_ais_topic", a["topic"]))
+    # Decoded and counted, never stored. The connector's list is separate.
+    ignore = emit_list("ais_ignore_types", ais_types(a, "ignore_types"))
     token = s.get("share_token")
     if s.get("share") and token:
         pairs.append(("share_token", token))
     pairs += share_limit_pairs(s)
-    return HEADER + "\n" + emit(pairs)
+    return HEADER + "\n" + emit(pairs) + ignore
 
 
 # Levels fetched when [weather] names none: roughly FL050 up to FL390.
@@ -342,6 +360,8 @@ def render_ais(cfg: dict, out: Path = OUT) -> str:
         ("metrics_port", a.get("metrics_port", 0)),
         ("metrics_bind", a.get("metrics_bind", "127.0.0.1")),
     ])
+    # Not forwarded at all: no subscriber sees these types.
+    body += emit_list("drop_types", ais_types(a, "connector_drop_types"))
     return HEADER + "\n" + body
 
 

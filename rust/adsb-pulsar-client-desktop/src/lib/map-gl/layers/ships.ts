@@ -10,6 +10,7 @@ import { cssToRgb } from "@/lib/deck-dots";
 import { escapeHtml } from "@/lib/html";
 import {
   isAtRest,
+  isSar,
   navStatusLabel,
   shipCategory,
   shipCategoryLabel,
@@ -31,7 +32,20 @@ const SCALE = CELL / 24;
 export const SHIP_ICON_MAPPING = {
   hull: { x: 0, y: 0, width: CELL, height: CELL, anchorX: CELL / 2, anchorY: CELL / 2, mask: true },
   rest: { x: CELL, y: 0, width: CELL, height: CELL, anchorX: CELL / 2, anchorY: CELL / 2, mask: true },
+  /** A SAR aircraft (type 9), nose up. */
+  sar: { x: CELL * 2, y: 0, width: CELL, height: CELL, anchorX: CELL / 2, anchorY: CELL / 2, mask: true },
 };
+
+/** A small aircraft seen from above, nose up, in a 24 px box. */
+export function sarShape(): [number, number][] {
+  return [
+    [12, 1], [13.5, 4], [13.5, 9], [22, 13], [22, 15], [13.5, 13], [13, 19], [16, 21], [16, 23],
+    [12, 22], [8, 23], [8, 21], [11, 19], [10.5, 13], [2, 15], [2, 13], [10.5, 9], [10.5, 4],
+  ];
+}
+
+/** SAR aircraft: helicopter-or-plane yellow, the same on both themes. */
+const SAR_COLOR = "#facc15";
 
 /** A hull seen from above, bow up, in a 24 px box. */
 export function hullShape(): [number, number][] {
@@ -41,7 +55,7 @@ export function hullShape(): [number, number][] {
 /** Browser only (jsdom has no canvas). */
 export function drawShipAtlas(): HTMLCanvasElement {
   const canvas = document.createElement("canvas");
-  canvas.width = CELL * 2;
+  canvas.width = CELL * 3;
   canvas.height = CELL;
   const ctx = canvas.getContext("2d")!;
   ctx.fillStyle = "#fff";
@@ -51,6 +65,12 @@ export function drawShipAtlas(): HTMLCanvasElement {
   ctx.fill();
   ctx.beginPath();
   ctx.arc(CELL + CELL / 2, CELL / 2, 6 * SCALE, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  sarShape().forEach(([x, y], i) =>
+    i === 0 ? ctx.moveTo(CELL * 2 + x * SCALE, y * SCALE) : ctx.lineTo(CELL * 2 + x * SCALE, y * SCALE),
+  );
+  ctx.closePath();
   ctx.fill();
   return canvas;
 }
@@ -80,7 +100,7 @@ export const SHIP_STALE_MS = 10 * 60 * 1000;
 export interface ShipDatum {
   mmsi: number;
   position: [number, number, number];
-  icon: "hull" | "rest";
+  icon: "hull" | "rest" | "sar";
   heading: number;
   color: Rgba;
   size: number;
@@ -102,8 +122,25 @@ function ago(ms: number): string {
   return s < 90 ? `${s}s ago` : `${Math.round(s / 60)} min ago`;
 }
 
+/** A SAR aircraft's label: name or MMSI, and its altitude. */
+function sarLabel(v: Vessel): string {
+  const name = v.name ?? `SAR ${v.mmsi}`;
+  return v.altitude_m != null ? `${name} · ${v.altitude_m} m` : name;
+}
+
 export function shipTooltipHtml(v: Vessel, nowMs: number): string {
   const row = (k: string, val: string) => `<div>${k}: <span style="color:#fff">${escapeHtml(val)}</span></div>`;
+  if (isSar(v)) {
+    const sar = [
+      `<div style="font-weight:600;color:${SAR_COLOR}">${escapeHtml(v.name ?? `SAR ${v.mmsi}`)}</div>`,
+      row("MMSI", `${v.mmsi} · SAR aircraft`),
+    ];
+    if (v.altitude_m != null) sar.push(row("Altitude", `${v.altitude_m} m`));
+    if (v.sog_kn != null) sar.push(row("Speed", `${Math.round(v.sog_kn)} kn`));
+    if (v.cog_deg != null) sar.push(row("Course", `${Math.round(v.cog_deg)}°`));
+    if (v.last_position_ms != null) sar.push(row("Position", ago(nowMs - v.last_position_ms)));
+    return sar.join("");
+  }
   const parts = [
     `<div style="font-weight:600;color:${shipColor(v.ship_type)}">${escapeHtml(vesselLabel(v))}</div>`,
     row("MMSI", `${v.mmsi}${v.class ? ` · Class ${v.class}` : ""}`),
@@ -129,20 +166,21 @@ export function shipData(
   for (const v of vessels) {
     if (v.latitude == null || v.longitude == null) continue;
     const heading = vesselHeading(v);
-    const rest = isAtRest(v) || heading == null;
-    const [r, g, b] = cssToRgb(shipColor(v.ship_type, theme));
+    const sar = isSar(v);
+    const rest = !sar && (isAtRest(v) || heading == null);
+    const [r, g, b] = cssToRgb(sar ? SAR_COLOR : shipColor(v.ship_type, theme));
     const stale = v.last_position_ms == null || nowMs - v.last_position_ms > SHIP_STALE_MS;
     const isSel = v.mmsi === selected;
     out.push({
       mmsi: v.mmsi,
       position: [v.longitude, v.latitude, 0],
-      icon: rest ? "rest" : "hull",
+      icon: sar ? "sar" : rest ? "rest" : "hull",
       heading: heading ?? 0,
       color: [r, g, b, stale ? 110 : 255],
       size: (v.class === "B" ? SHIP_SIZE.B : SHIP_SIZE.A) + (isSel ? SELECTED_GROWTH : 0),
       selected: isSel,
       tooltip: shipTooltipHtml(v, nowMs),
-      label: vesselLabel(v),
+      label: sar ? sarLabel(v) : vesselLabel(v),
       cls: v.class === "B" ? "B" : "A",
       lengthM: v.length_m,
       beamM: v.beam_m,
@@ -171,6 +209,9 @@ export function shipLayers(
   // Tilted (the map's 3D view): ships as lit 3D models lying on the water.
   const tilted = camera.pitch > 0 && view != null;
   const scale = view ? shipZoomScale(view.zoom) : 1;
+  // SAR aircraft are never hulls: on a tilted map they keep their icon.
+  const sar = tilted ? data.filter((d) => d.icon === "sar") : [];
+  if (sar.length > 0) data = data.filter((d) => d.icon !== "sar");
   const layers: Layer[] = tilted
     ? [
         shipModelLayer(shipModelParts(data, view.mppEquator, scale, opts.sails ?? true)),
@@ -189,11 +230,31 @@ export function shipLayers(
       sizeUnits: "pixels",
       billboard: true,
       // deck.gl turns counter-clockwise.
-      getAngle: (d) => (d.icon === "hull" ? -screenHeading(d.heading, camera.bearing, camera.pitch) : 0),
+      getAngle: (d) => (d.icon === "rest" ? 0 : -screenHeading(d.heading, camera.bearing, camera.pitch)),
       updateTriggers: { getAngle: [camera.bearing, camera.pitch], getSize: scale },
       pickable: true,
     }),
   ];
+  if (sar.length > 0) {
+    layers.push(
+      new IconLayer<ShipDatum>({
+        id: `${SHIP_LAYER_PREFIX}-sar`,
+        data: sar,
+        iconAtlas: atlas as unknown as string,
+        iconMapping: SHIP_ICON_MAPPING,
+        getIcon: (d) => d.icon,
+        getPosition: (d) => d.position,
+        getColor: (d) => d.color,
+        getSize: (d) => d.size * scale,
+        sizeUnits: "pixels",
+        billboard: true,
+        getAngle: (d) => -screenHeading(d.heading, camera.bearing, camera.pitch),
+        updateTriggers: { getAngle: [camera.bearing, camera.pitch], getSize: scale },
+        pickable: true,
+      }),
+    );
+    data = data.concat(sar);
+  }
   const ringed = data.filter((d) => d.selected);
   if (ringed.length > 0) {
     layers.push(

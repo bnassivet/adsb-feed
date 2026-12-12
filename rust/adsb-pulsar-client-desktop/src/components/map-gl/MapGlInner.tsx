@@ -23,9 +23,10 @@ import { aircraftData, aircraftLayers, drawAircraftAtlas, type AircraftDatum } f
 import { isClick, isSecondaryPress, tooltipOfPick, trackKeyOfPick } from "@/lib/map-gl/pointer";
 import { drawReceiverAtlas, receiverData, receiverLayer } from "@/lib/map-gl/layers/receivers";
 import { drawShipAtlas, shipData, shipLayers, shipMmsiOfPick } from "@/lib/map-gl/layers/ships";
+import { drawStationAtlas, stationData, stationLayers } from "@/lib/map-gl/layers/ais-stations";
 import { shipTrackLayers } from "@/lib/map-gl/layers/ship-tracks";
 import { metresPerPixelAtEquator } from "@/lib/map-gl/layers/ship-models";
-import type { Vessel } from "@/lib/ais";
+import type { Station, Vessel } from "@/lib/ais";
 import type { AisTrack } from "@/lib/ais-analysis";
 import { rangeLineData, rangeLineLayers } from "@/lib/map-gl/layers/range-lines";
 import { flightPathLayers } from "@/lib/map-gl/layers/flight-path";
@@ -108,6 +109,8 @@ const NO_TRACKS: AircraftTrack[] = [];
 const PARTICLE_PX_PER_KT_S = 0.6;
 const NO_REJECTED: RejectedPosition[] = [];
 const NO_SHIPS: readonly Vessel[] = [];
+const NO_STATIONS: readonly Station[] = [];
+const ALL_STATION_KINDS = { bases: true, atons: true };
 const NO_SHIP_TRACKS: readonly AisTrack[] = [];
 /** How close the cursor must be to a station dot to describe it (as on Leaflet). */
 const METAR_PICK_PX = 10;
@@ -172,6 +175,8 @@ export function MapGlInner(props: MapProps) {
     shipsNowMs = 0,
     shipLabels = false,
     shipSails = true,
+    aisStations = NO_STATIONS,
+    aisStationKinds = ALL_STATION_KINDS,
     onSelectVessel,
     mapPickingMode = null,
     onMapPickComplete,
@@ -315,6 +320,11 @@ export function MapGlInner(props: MapProps) {
   const [badgeAtlas] = useState(drawBadgeAtlas);
   const receivers = useMemo(() => receiverData(receiverLocation, otherReceivers), [receiverLocation, otherReceivers]);
   const [shipAtlas] = useState(drawShipAtlas);
+  const [stationAtlas] = useState(drawStationAtlas);
+  const stationDots = useMemo(
+    () => stationData(aisStations, aisStationKinds),
+    [aisStations, aisStationKinds],
+  );
   // Measured against the page's clock: a Date.now() here would be invisible to the compiler.
   // Sizes ships (icons and 3D models), following the zoom as it happens: sized
   // only at a move's end, they grew with the map mid-gesture and then snapped
@@ -405,6 +415,8 @@ export function MapGlInner(props: MapProps) {
       ...(simRoutes.length > 0 ? [simRouteLayer(simRoutes, opts)] : []),
       ...flightPathOverlay,
       ...(receivers.length > 0 ? [receiverLayer(receivers, receiverAtlas)] : []),
+      // Stations and aids mark the sea under the ships.
+      ...stationLayers(stationDots, stationAtlas, { labels: shipLabels }),
       // Ships sit on the sea, under every aircraft.
       ...shipTrackLayers(shipTracks, selectedMmsi, mapTheme),
       ...shipLayers(
@@ -426,7 +438,7 @@ export function MapGlInner(props: MapProps) {
     ];
     if (band) layers.push(pickerLayer(band));
     return { layers, particleSlot: ground.length };
-  }, [band, openSky, openSkyNowMs, badgeAtlas, barbs, dots, dotSetList, legLayers, selectedHexIdents, mapTheme, modelMatrix, historyPaths, dbHistoryPaths, importedPaths, livePaths, aircraft, atlas, bearing, pitch, labels, labelAtlas, simRoutes, flightPathOverlay, receivers, receiverAtlas, shipTracks, selectedMmsi, shipDots, shipAtlas, shipMpp, shipZoom, shipLabels, shipSails, rangeLines, density, airspaceShapes, metarDots, events, rejected, fieldRaster, weatherLevel, weatherFieldOpacity]);
+  }, [band, openSky, openSkyNowMs, badgeAtlas, barbs, dots, dotSetList, legLayers, selectedHexIdents, mapTheme, modelMatrix, historyPaths, dbHistoryPaths, importedPaths, livePaths, aircraft, atlas, bearing, pitch, labels, labelAtlas, simRoutes, flightPathOverlay, receivers, receiverAtlas, shipTracks, selectedMmsi, shipDots, shipAtlas, stationDots, stationAtlas, shipMpp, shipZoom, shipLabels, shipSails, rangeLines, density, airspaceShapes, metarDots, events, rejected, fieldRaster, weatherLevel, weatherFieldOpacity]);
 
   // Hover: one deck.gl pick per animation frame, shown in one DOM tooltip.
   const [hover, setHover] = useState<{ html: string; point: { x: number; y: number }; width: number } | null>(null);

@@ -29,6 +29,11 @@ pub fn render(version: &str, source_id: &str, m: &AisMetrics) -> String {
         m.checksum_errors(),
     );
     e.counter(
+        "ais_feed_lines_filtered_total",
+        "Valid sentences not forwarded because their message type is in drop_types.",
+        m.filtered(),
+    );
+    e.counter(
         "ais_feed_invalid_lines_total",
         "Lines dropped as not AIS or malformed.",
         m.invalid_sentences(),
@@ -125,6 +130,7 @@ mod tests {
             "{body}"
         );
         assert!(body.contains("ais_feed_last_sentence_timestamp_seconds"));
+        assert!(body.contains("ais_feed_lines_filtered_total 0"), "{body}");
         assert!(body.contains("service=\"ais-connector\""));
     }
 

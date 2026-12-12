@@ -9,6 +9,11 @@ desktop side: [`docs/AIS.md`](../../docs/AIS.md).
 - **Checks, does not decode**: each `!AIVDM` / `!AIVDO` line's checksum is
   verified (an NMEA 4.0 tag block is kept). Bad lines are counted and dropped.
   Decoding happens where the data is used: `adsb-data-engine::ais_parser`.
+- **Drops configured message types** (`--drop-types 17,20`, file key
+  `drop_types`, stack key `[ais] connector_drop_types`) before MQTT, without
+  decoding: the type is read from the first payload character, and the later
+  fragments of a dropped message go with it. Counted as
+  `ais_feed_lines_filtered_total`. A type outside 1-27 is refused at startup.
 - **Publishes the raw line**, QoS 0, not retained, on the AIS topic derived from
   the feed topic (`adsb/<stage>/sbs/raw` → `adsb/<stage>/ais/raw`, plus
   `/<source_id>` with `--mqtt-per-receiver-topic true`). Retained `online` /

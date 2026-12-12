@@ -6,7 +6,9 @@ A prototype of the same chain the ADS-B side has, for maritime AIS
 ```
 2nd RTL-SDR → AIS-catcher → ais-connector → MQTT → adsb-data-server → DuckDB
   (162 MHz)    (decoder)     (UDP or TCP)    │      (ais_positions,     │
-                                              │       ais_vessels)      │ Quack
+                             drop_types      │       ais_vessels,       │ Quack
+                                              │       ais_stations,      │
+                                              │       ais_messages)      │
                                               └──────→ desktop ←────────┘
                                                        (Live AIS / Analysis AIS)
 ```
@@ -14,13 +16,40 @@ A prototype of the same chain the ADS-B side has, for maritime AIS
 - **ais-connector** (`rust/ais-connector`) is to AIS what `adsb-pulsar-client`
   is to dump1090: it takes NMEA `!AIVDM` / `!AIVDO` lines from a decoder,
   checks each checksum, and publishes the raw line to MQTT. It decodes nothing;
-  bad lines are counted and dropped.
-- **ais-sim** (`rust/ais-sim`) stands in for the radio: a few Class A and
-  Class B ships, from a TOML scenario, sending position and static reports at
-  the ITU-R M.1371 rates.
+  bad lines are counted and dropped, and so are the message types listed in
+  `connector_drop_types` (see [Filtering message types](#filtering-message-types)).
+- **ais-sim** (`rust/ais-sim`) stands in for the radio: Class A and Class B
+  ships, base stations, aids to navigation and SAR aircraft from a TOML
+  scenario, at the ITU-R M.1371 rates.
 - **The recorder and the desktop decode** with the engine's decoder
-  (`adsb-data-engine/src/ais_parser.rs`: types 1/2/3, 5, 18, 19, 24A/B,
-  multi-sentence reassembly).
+  (`adsb-data-engine/src/ais_parser.rs`): every message type, 1 to 27, with
+  multi-sentence reassembly. See [Message types](#message-types).
+
+## Message types
+
+| Types | What | Decoded into | Stored in | Desktop |
+|---|---|---|---|---|
+| 1, 2, 3 | Class A position | `Position` | `ais_positions` | Ships |
+| 18, 19 | Class B position (19 also names the vessel) | `Position` (+ `Static`) | `ais_positions` (+ `ais_vessels`) | Ships |
+| 27 | Long-range position (satellite), 1/10′ and whole knots, no class | `Position`, class None | `ais_positions`, `vessel_class` NULL | Ships (keeps a known class) |
+| 5, 24A/B | Static and voyage data | `Static` | `ais_vessels` | Ships |
+| 9 | SAR aircraft: position and altitude | `SarAircraft` | `ais_positions` + `ais_vessels`, class `SAR`, `altitude_m` | Ships (an aircraft glyph) |
+| 4, 11 | Base station: surveyed position and UTC clock | `BaseStation` | `ais_stations` (`kind = 'base'`) | Stations & AtoN, map |
+| 21 | Aid to navigation: type, name (with extension), virtual, off position | `AidToNavigation` | `ais_stations` (`kind = 'aton'`) | Stations & AtoN, map |
+| 12, 14 | Safety text, addressed / broadcast | `SafetyText` | `ais_messages` | Messages |
+| 6, 8, 25, 26 | Binary: addressing and application id (DAC/FI), payload as hex | `Binary` | `ais_messages` | Messages |
+| 7, 13, 10, 15, 16, 17, 20, 22, 23 | Acknowledgements, inquiries, interrogation, assigned mode, DGNSS, link and channel management, group assignment | `Control` | `ais_messages` (`details_json`) | Messages |
+| 0, 28-63 | Reserved | `Other` | not stored, counted | Types |
+
+Base stations report every 10 s, so types 4/11 update `ais_stations` instead
+of filling `ais_messages`.
+
+The decoder is home made and differentially tested against the `nmea-parser`
+crate (a dev-dependency only, `adsb-data-engine/tests/ais_oracle.rs`).
+Where the two disagree the spec decides: `nmea-parser` 0.11 reads the type 27
+speed and course from the wrong offset, the type 25/26 application id at the
+wrong offset, and the type 21 off-position flag from bit 243; the test lists
+these as known and checks our values against ITU-R M.1371.
 
 ## Quick start without a radio
 
@@ -79,6 +108,35 @@ cog_deg = 335
 nav_status = 0            # 0 under way, 1 at anchor, 5 moored, 7 fishing, 8 sailing...
 rot_deg_min = 0
 waypoints = [[240, 10], [250, 14]]   # optional loop, as [bearing, nm] from the receiver
+```
+
+Stations and SAR aircraft have their own tables, placed the same way:
+
+```toml
+[[station]]
+mmsi = 2275000            # 00MIDxxxx: a base station
+kind = "base"             # type 4 every 10 s
+bearing_deg = 80
+distance_nm = 3
+safety_text = "SECURITE SIM EXERCISE"   # optional: a type 14 every 10 min
+
+[[station]]
+mmsi = 992271001          # 99MIDxxxx: an aid to navigation
+kind = "aton"             # type 21 every 3 min
+name = "SIM CARDINAL N"   # up to 34 characters
+aid_type = 20             # 20-23 cardinal, 24 port, 25 starboard, 28 isolated danger...
+virtual_aid = false
+off_position = false
+bearing_deg = 265
+distance_nm = 8
+
+[[sar]]
+mmsi = 111227001          # 111MIDxxx: a SAR aircraft, type 9 every 10 s
+altitude_m = 300
+sog_kn = 90
+bearing_deg = 250
+distance_nm = 9
+waypoints = [[250, 9], [240, 12], [260, 14]]
 ```
 
 Unknown keys are refused, so a typo fails loudly. Class B messages carry no
@@ -146,16 +204,22 @@ A feed topic that does not end in `/sbs/raw` gets an `/ais` sibling instead.
 
 ## Storage
 
-Two observed tables, beside `positions`. AIS data never goes into the
+Four observed tables, beside `positions`. AIS data never goes into the
 aircraft tables.
 
 | Table | Rows |
 |---|---|
-| `ais_positions` | one per position report: time, receiver, MMSI, class, message type, lat/lon, SOG, COG, heading, nav status, ROT. Pruned with `[storage] retention_hours` |
+| `ais_positions` | one per position report: time, receiver, MMSI, class (`A`, `B`, `SAR`, NULL for type 27), message type, lat/lon, SOG, COG, heading, nav status, ROT, `altitude_m` (SAR). Pruned with `[storage] retention_hours` |
 | `ais_vessels` | one per MMSI: name, call sign, IMO, ship type, dimensions, draught, destination, ETA, first/last seen. Upserted: a message only fills the fields it carries |
+| `ais_stations` | one per MMSI: kind (`base`/`aton`), name, aid type, position, virtual, off position, fix device, size, the station's last UTC, first/last seen. Upserted like vessels; kept on prune |
+| `ais_messages` | one per text, binary or link-management message: time, receiver, type, MMSI, destination, DAC/FI, text, payload hex, and the whole decoded message as `details_json`. Pruned with `retention_hours` |
 
-Both are listed in `OBSERVED_TABLES`, so a remote desktop reads them over Quack
-like any other observed table. `[ais] record = false` (recorder:
+All four are listed in `OBSERVED_TABLES`, so a remote desktop reads them over
+Quack like any other observed table. A database from before this change is
+migrated on open: `ais_positions.vessel_class` becomes nullable and
+`altitude_m` is added. DuckDB cannot ALTER a table that has indexes, so the
+migration drops them, alters, and rebuilds them, in one transaction, and only
+when the old shape is found. `[ais] record = false` (recorder:
 `record_ais`, embedded desktop: `ADSB_AIS_RECORD=false`) keeps AIS display-only.
 
 ## Desktop
@@ -163,29 +227,56 @@ like any other observed table. `[ais] record = false` (recorder:
 Two tabs beside Live / Analysis. Like the SQL tab, they change what the bottom
 area shows and leave the aircraft mode alone:
 
-- **Live AIS**: every ship heard. Click a row to select the ship and fly to it.
-  The map draws hulls pointing along the heading (else the course), round
-  markers for ships at anchor, moored or stopped, and colours by ship type.
-  Positions older than 10 minutes fade. Click a ship for its details.
-- **Analysis AIS**: load recorded tracks for a time window, optionally for one
-  name, call sign or MMSI. Loading adds to what is shown. Remove tracks one at
-  a time or with *Clear all*.
+- **Live AIS**, four views:
+  - *Ships*: every ship and SAR aircraft heard. Click a row to select the
+    ship and fly to it. The map draws hulls pointing along the heading (else
+    the course), round markers for ships at anchor, moored or stopped, and
+    colours by ship type. SAR aircraft are a yellow aircraft labelled with
+    their altitude, kept as an icon in the 3D view. Positions older than 10
+    minutes fade. Click a ship for its details.
+  - *Stations & AtoN*: base stations (a blue square on the map) and aids to
+    navigation (a diamond coloured by what it marks: cardinal yellow, port red,
+    starboard green..., hollow when virtual, red when off position).
+  - *Messages*: the last 500 text, binary and link-management messages.
+  - *Types*: messages received per type since start, how many were filtered
+    by `ignore_types`, and how many did not decode.
+- **Analysis AIS**: *Tracks* loads recorded tracks for a time window,
+  optionally for one name, call sign or MMSI. Loading adds to what is shown.
+  Remove tracks one at a time or with *Clear all*. *Messages* loads the
+  recorded `ais_messages` of a window.
 
-The *Ships (AIS)* switch (Filters → Sea) keeps the live ships on the map under
-any tab. Live ships need the MQTT live source (`source_kind = mqtt`).
+Filters → Sea has *Ships (AIS)*, *AIS stations* and *Aids to navigation*
+switches, which keep each on the map under any tab. Live AIS needs the MQTT
+live source (`source_kind = mqtt`).
+
+## Filtering message types
+
+Two static lists in `[ais]`, for two different jobs:
+
+| Setting | Where it acts | Effect |
+|---|---|---|
+| `connector_drop_types = [17]` | `ais-connector`, before MQTT (`drop_types`) | never on the bus; no subscriber sees them. Counted as `ais_feed_lines_filtered_total` |
+| `ignore_types = [14]` | the recorder (`ais_ignore_types`) and the desktop (`ADSB_AIS_IGNORE_TYPES`) | on the bus and decoded, but not stored and not shown. Counted as `adsb_recorder_ais_filtered_total` and in the Types view |
+
+Types are 1 to 27; anything else stops `make render`. The connector does not
+decode: it reads the type from the first payload character of the first
+fragment and follows the message's channel and sequence id so its later
+fragments go too (forgotten after the last fragment or 5 s). The recorder
+logs a per-type summary every 5 minutes and exports
+`adsb_recorder_ais_messages_total{type}` on `/metrics`.
 
 ## Checking it
 
 ```bash
-make ais-status                                              # received / sent / checksum errors
+make ais-status                                              # received / sent / filtered / checksum errors
 docker exec adsb-mosquitto mosquitto_sub -t 'adsb/+/ais/#' -v    # the lines themselves
 ```
 
 ## Limits of the prototype
 
-- Only position and static/voyage messages are decoded. Base stations,
-  aids to navigation, safety and binary messages are counted as "other" and
-  dropped.
+- Binary messages are decoded to their envelope only (addressing, DAC/FI);
+  application payloads (IMO 289 meteorological and hydrographic data, area
+  notices, ...) stay as hex in `ais_messages.payload_hex`.
 - No fleet (`deploy/fleet-template.toml`) support yet: the connector is
   configured from `adsb-stack.toml` only.
-- No ship labels and no track legs on the map.
+- No track legs on the map.

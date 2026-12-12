@@ -8019,8 +8019,9 @@ aggregates.
 
 A second RTL-SDR on 162 MHz receives maritime AIS. The chain mirrors the ADS-B
 one: **decoder → `ais-connector` → MQTT → recorder → DuckDB → desktop**. Setup
-and operation: `docs/AIS.md` (repo root of `adsb-feed`). Plan:
-`docs/plans/2026-12-11-ais-reception-prototype.md`.
+and operation: `docs/AIS.md` (repo root of `adsb-feed`). Plans:
+`docs/plans/2026-12-11-ais-reception-prototype.md`, then
+`docs/plans/2026-12-11-ais-all-message-types.md` (every type, 1 to 27).
 
 ### Decisions
 
@@ -8038,10 +8039,41 @@ and operation: `docs/AIS.md` (repo root of `adsb-feed`). Plan:
   many places; widening it would have touched all of them for objects that
   share none of that logic. Selecting an aircraft tab clears `aisTab`, and the
   SQL tab wins if both claim the bottom area.
-- **AIS has its own tables.** `ais_positions` (one row per report) and
-  `ais_vessels` (one row per MMSI) are observed tables, listed in
+- **AIS has its own tables.** `ais_positions` (one row per report),
+  `ais_vessels` (one row per MMSI), `ais_stations` (base stations and aids
+  to navigation, one row per MMSI) and `ais_messages` (text, binary and
+  link-management messages, a time series) are observed tables, listed in
   `OBSERVED_TABLES`, so remote mode reads them over Quack unchanged. Nothing
   enters `positions`, which stays "aircraft my antenna heard".
+- **Every type is decoded; the decoder stays home made.** Neither public
+  crate covers 1 to 27 (`nmea-parser` 0.11 lacks 6/7/8, `ais` 0.12 lacks
+  22/23/25/26) or keys fragments per receiver. `nmea-parser` is a
+  dev-dependency of the engine only, a test oracle: `tests/ais_oracle.rs`
+  fuzzes 300 messages per type through both and compares the shared fields.
+  Its known offset bugs (type 27 speed/course, 25/26 application id, type 21
+  off position) are listed there and the spec decides.
+- **Binary messages stop at the envelope.** Addressing and DAC/FI are
+  columns; the payload is kept as hex. Decoding application payloads (IMO
+  289...) is a separate piece of work per application.
+- **Type 27 has no class.** `AisPosition.class` is an `Option`, None for a
+  long-range report, so `ais_positions.vessel_class` is nullable and every
+  consumer keeps the last *known* class: the COALESCE upsert of `ais_vessels`,
+  `VesselBook::apply_position`, and `groupAisTracks` (the last non-null row's
+  class, else the vessel's). "The last row's class" is the latest-row-wins
+  trap the history callsign hit.
+- **Migrating old files: DuckDB cannot ALTER a table that has indexes**
+  ("Cannot alter entry ... entries that depend on it"). An unconditional
+  `ALTER ... DROP NOT NULL` in the schema SQL would have failed on the second
+  open of every existing database. `storage::ais::migrate_ais_positions`
+  checks `information_schema` once and, only when the old shape is found,
+  drops the indexes, alters, and rebuilds them in one transaction.
+- **Two filter lists, not one.** `connector_drop_types` keeps a type off the
+  bus for everyone (`ais-connector`'s `TypeGate`, which does not decode: the
+  type is the first payload character of fragment 1, and later fragments are
+  followed by channel and sequence id). `ignore_types` keeps it on the bus but
+  out of storage and the picture (`AisTypeFilter`, shared by the recorder and
+  the desktop). Both refuse a type outside 1 to 27; `render-config.py` checks
+  before anything starts.
 - **`ais_vessels` is a COALESCE upsert.** Type 24A carries only the name, 24B
   only the type, call sign and dimensions, type 5 everything. An unconditional
   update would erase what the other part gave (the full-row-update trap noted
@@ -8065,9 +8097,15 @@ latest-wins per key, right for retained state and wrong for a line stream.
 ### Recorder
 
 `adsb_data_server::ais::AisStreams` decodes into an `AisBatcher` and flushes
-once a second: positions through the Appender, vessels through one upsert per
-batch (merged first, `merge_vessel_rows`). Per-row statements would repeat the
-per-row cost measured on `flights` bookkeeping. `record_ais` (default true)
+once a second: positions and messages through the Appender, vessels and
+stations through one upsert per batch each (merged first, `merge_vessel_rows`,
+`merge_station_rows`). Per-row statements would repeat the per-row cost
+measured on `flights` bookkeeping. SAR aircraft (type 9) go to positions and
+vessels with class `SAR`; base stations and aids to `ais_stations`; text,
+binary and control messages to `ais_messages`, with the decoded message as
+`details_json`. `AisCounters` counts every message by type, plus filtered
+(`ais_ignore_types`) and rejected, logged every 5 minutes and exported on
+`/metrics`. `record_ais` (default true)
 turns it off. An embedded desktop records the same way, gated like OpenSky
 (`ADSB_AIS_RECORD`).
 
@@ -8079,11 +8117,43 @@ flowchart LR
   SRC --> BOOK[VesselBook in ais.rs]
   BOOK -->|adsb:ais every 1 s, changed vessels only| HOOK[useAisVessels]
   BOOK -->|get_ais_vessels on mount| HOOK
-  HOOK --> LIVE[Live AIS tab: VesselTable]
+  BOOK -->|adsb:ais-stations, adsb:ais-messages| HOOK2[useAisStations]
+  BOOK -->|get_ais_stats while Types is open| STATS[useAisStats]
+  HOOK --> LIVE[Live AIS tab: Ships, Stations, Messages, Types]
+  HOOK2 --> LIVE
+  STATS --> LIVE
   HOOK --> SHIPS[ships layer]
+  HOOK2 --> STL[ais-stations layer]
   DB[ais_positions, ais_vessels] -->|query_ais_tracks_history| AN[Analysis AIS tab]
+  DB2[ais_messages] -->|query_ais_messages_history| AN
   AN --> TRK[ship-tracks layer]
 ```
+
+- **Everything else the book holds.** SAR aircraft are vessels with class
+  `SAR` and `altitude_m`. Base stations and aids go to a station map with its
+  own dirty set and the same 30-minute prune, sent as `adsb:ais-stations`.
+  Text, binary and control messages go to a ring of the last 500, and only the
+  ones added since the last tick are sent, as `adsb:ais-messages`. Counts per
+  type, filtered and rejected are served by `get_ais_stats`, which
+  `useAisStats` polls every 2 s only while the Types view is open.
+  `ADSB_AIS_IGNORE_TYPES` (from `[ais] ignore_types`) leaves types out of the
+  picture and of embedded recording; a bad list is logged and ignored rather
+  than stopping the desktop.
+- **`useAisStations` is a sibling of `useAisVessels`**, not an extension: one
+  concern per hook. Its message seed is the backend's ring, which already holds
+  any batch that arrived first, so only messages newer than the seed's last are
+  kept from before it.
+- **Stations layer** (`lib/map-gl/layers/ais-stations.ts`): an `IconLayer`
+  with a square for a base station and a diamond for an aid, hollow when
+  virtual. An aid is coloured by IALA family (`aidTypeFamily`: cardinal,
+  port, starboard, isolated danger, safe water, special, light), red when it
+  reports itself off position. Drawn under the ships, named by the ship-name
+  switch. Filters → Sea: *AIS stations* and *Aids to navigation*, each drawn
+  while Live AIS is open or with its switch on, like ships.
+- **SAR aircraft** (`ships.ts`): a third atlas cell, an aircraft glyph turned
+  to its course, yellow on both themes, labelled `name or SAR mmsi · 303 m`.
+  On the tilted map ships become 3D hulls, but SAR aircraft stay icons in
+  their own `ais-ships-sar` layer, so they are still picked as ships.
 
 - `src-tauri/src/ais.rs::VesselBook` keeps the latest picture per MMSI:
   position and movement from position reports, merged with whatever static
@@ -8133,7 +8203,15 @@ flowchart LR
   `shipMmsiOfPick` turns a pick into an MMSI. A ship click selects the ship
   (`VesselInfo` card) and does not select an aircraft. A click elsewhere
   deselects the ship. A selection from a table also flies to the ship.
-- **Analysis AIS** loads `ais_positions` and `ais_vessels` for a window
+- **Live AIS views** (`LiveAisContent`, remembered under
+  `adsb-live-ais-view`): *Ships* (`VesselTable`, with a SAR class filter and
+  an altitude column), *Stations & AtoN* (`StationTable`), *Messages*
+  (`AisMessageList`, newest first, `messageSummary` per row: text, DAC/FI and
+  payload size, or the control kind) and *Types* (`AisTypeCounts`).
+- **Analysis AIS** has *Tracks* and *Messages* views. *Messages*
+  (`AisMessagesHistory`) loads up to 5,000 recorded `ais_messages` for the
+  window.
+- **Analysis AIS** *Tracks* loads `ais_positions` and `ais_vessels` for a window
   (15 min to 24 h), optionally one MMSI (a 9-digit query is sent to the
   backend) or a name / call sign (filtered after grouping). `groupAisTracks`
   builds one track per vessel. Loading adds; a vessel loaded again is
@@ -8141,9 +8219,12 @@ flowchart LR
 
 ### Simulator
 
-`ais-sim` encodes types 1, 5, 18, 24A and 24B with the same bit layouts the
-decoder reads, and every encoder is tested by decoding its output with
-`ais_parser`. Ships are placed by bearing and distance from a centre given at
+`ais-sim` encodes types 1, 4, 5, 8, 9, 14, 18, 21, 24A, 24B and 27 with the
+same bit layouts the decoder reads, and every encoder is tested by decoding its
+output with `ais_parser`. Scenarios take `[[station]]` (base: type 4 every
+10 s, broadcasting the simulated UTC; aton: type 21 every 3 min; an optional
+`safety_text` as type 14 every 10 min) and `[[sar]]` (type 9 every 10 s,
+flown with the ships' kinematics). Ships are placed by bearing and distance from a centre given at
 run time, so scenarios hold no location. Reporting intervals follow
 ITU-R M.1371 (`schedule.rs`).
 

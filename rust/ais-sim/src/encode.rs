@@ -273,6 +273,191 @@ pub fn type24b(s: &StaticReport) -> BitWriter {
     w
 }
 
+/// A base station's report (type 4): its clock and its surveyed position.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BaseStationReport {
+    pub mmsi: u32,
+    /// UTC, epoch ms; sent to the second.
+    pub utc_ms: i64,
+    pub lat: f64,
+    pub lon: f64,
+}
+
+/// Epoch ms to `[year, month, day, hour, minute, second]` UTC, for 1970 on
+/// (H. Hinnant's days-to-civil; no date crate in the simulator).
+fn civil_utc(utc_ms: i64) -> [u64; 6] {
+    let secs = utc_ms.max(0) / 1000;
+    let (days, rem) = (secs / 86_400, secs % 86_400);
+    let z = days + 719_468;
+    let era = z / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    [year, month, day, rem / 3600, rem % 3600 / 60, rem % 60].map(|v| v as u64)
+}
+
+/// Type 4, base station report. 168 bits.
+pub fn type4(r: &BaseStationReport) -> BitWriter {
+    let [year, month, day, hour, minute, second] = civil_utc(r.utc_ms);
+    let (lat, lon) = latlon(r.lat, r.lon);
+    let mut w = BitWriter::new();
+    w.u(6, 4)
+        .u(2, 0)
+        .u(30, u64::from(r.mmsi))
+        .u(14, year)
+        .u(4, month)
+        .u(5, day)
+        .u(5, hour)
+        .u(6, minute)
+        .u(6, second)
+        .flag(true) // accuracy: surveyed
+        .i(28, lon)
+        .i(27, lat)
+        .u(4, 7) // EPFD: surveyed
+        .u(10, 0) // spare
+        .flag(false) // RAIM
+        .u(19, 0); // radio status
+    w
+}
+
+/// What a SAR aircraft reports (type 9).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SarReport {
+    pub mmsi: u32,
+    pub altitude_m: u16,
+    /// Whole knots on the air.
+    pub sog_kn: f64,
+    pub lat: f64,
+    pub lon: f64,
+    pub cog_deg: f64,
+    pub utc_second: u8,
+}
+
+/// Type 9, standard SAR aircraft position report. 168 bits.
+pub fn type9(r: &SarReport) -> BitWriter {
+    let (lat, lon) = latlon(r.lat, r.lon);
+    let mut w = BitWriter::new();
+    w.u(6, 9)
+        .u(2, 0)
+        .u(30, u64::from(r.mmsi))
+        .u(12, u64::from(r.altitude_m.min(4094)))
+        .u(10, (r.sog_kn.round() as u64).min(1022))
+        .flag(true)
+        .i(28, lon)
+        .i(27, lat)
+        .u(12, cog_raw(r.cog_deg))
+        .u(6, u64::from(r.utc_second))
+        .u(8, 0) // regional reserved
+        .flag(false) // DTE
+        .u(3, 0) // spare
+        .flag(false) // assigned
+        .flag(false) // RAIM
+        .u(20, 0); // radio status
+    w
+}
+
+/// What an aid to navigation reports (type 21).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AtonReport {
+    pub mmsi: u32,
+    /// 0-31: 20-23 cardinal marks, 24/25 lateral, 28 isolated danger...
+    pub aid_type: u8,
+    /// Up to 34 characters: 20 in the name, the rest in the name extension.
+    pub name: String,
+    pub lat: f64,
+    pub lon: f64,
+    pub length_m: u16,
+    pub beam_m: u16,
+    pub utc_second: u8,
+    pub off_position: bool,
+    pub virtual_aid: bool,
+}
+
+/// Type 21, aid-to-navigation report: 272 bits, plus the name extension.
+pub fn type21(r: &AtonReport) -> BitWriter {
+    let (lat, lon) = latlon(r.lat, r.lon);
+    let name: String = r.name.chars().take(34).collect();
+    let (head, ext) = name.split_at(name.len().min(20));
+    let mut w = BitWriter::new();
+    w.u(6, 21)
+        .u(2, 0)
+        .u(30, u64::from(r.mmsi))
+        .u(5, u64::from(r.aid_type & 31))
+        .text(20, head)
+        .flag(false) // accuracy
+        .i(28, lon)
+        .i(27, lat)
+        .u(9, u64::from(r.length_m / 2))
+        .u(9, u64::from(r.length_m - r.length_m / 2))
+        .u(6, u64::from(r.beam_m / 2))
+        .u(6, u64::from(r.beam_m - r.beam_m / 2))
+        .u(4, 1) // EPFD: GPS
+        .u(6, u64::from(r.utc_second))
+        .flag(r.off_position)
+        .u(8, 0) // regional reserved
+        .flag(false) // RAIM
+        .flag(r.virtual_aid)
+        .flag(false) // assigned
+        .u(1, 0); // spare
+    if !ext.is_empty() {
+        w.text(ext.len(), ext);
+    }
+    w
+}
+
+/// Type 14, safety-related broadcast: free text, up to 161 characters.
+pub fn type14(mmsi: u32, text: &str) -> BitWriter {
+    let text: String = text.chars().take(161).collect();
+    let mut w = BitWriter::new();
+    w.u(6, 14).u(2, 0).u(30, u64::from(mmsi)).u(2, 0);
+    w.text(text.len(), &text);
+    w
+}
+
+/// Type 8, binary broadcast: an application id (DAC/FI) and its payload.
+pub fn type8(mmsi: u32, dac: u16, fi: u8, payload: &[u8]) -> BitWriter {
+    let mut w = BitWriter::new();
+    w.u(6, 8)
+        .u(2, 0)
+        .u(30, u64::from(mmsi))
+        .u(2, 0)
+        .u(10, u64::from(dac))
+        .u(6, u64::from(fi));
+    for &b in payload {
+        w.u(8, u64::from(b));
+    }
+    w
+}
+
+/// Type 27, long-range position report (satellite reception). 96 bits.
+pub fn type27(
+    mmsi: u32,
+    nav_status: u8,
+    lat: f64,
+    lon: f64,
+    sog_kn: f64,
+    cog_deg: f64,
+) -> BitWriter {
+    let mut w = BitWriter::new();
+    w.u(6, 27)
+        .u(2, 3)
+        .u(30, u64::from(mmsi))
+        .flag(false) // accuracy
+        .flag(false) // RAIM
+        .u(4, u64::from(nav_status))
+        .i(18, (lon * 600.0).round() as i64)
+        .i(17, (lat * 600.0).round() as i64)
+        .u(6, (sog_kn.round() as u64).min(62))
+        .u(9, (cog_deg.rem_euclid(360.0).round() as u64) % 360)
+        .flag(false) // GNSS position status: current
+        .u(1, 0);
+    w
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -344,7 +529,7 @@ mod tests {
         };
         assert_eq!(p.msg_type, 1);
         assert_eq!(p.mmsi, 227_000_001);
-        assert_eq!(p.class, VesselClass::A);
+        assert_eq!(p.class, Some(VesselClass::A));
         assert_eq!(p.nav_status, Some(0));
         assert_eq!(p.sog_kn, Some(14.5));
         assert!((p.latitude.unwrap() - 46.512_345).abs() < 1e-5);
@@ -388,7 +573,7 @@ mod tests {
             panic!("{msgs:?}")
         };
         assert_eq!(p.msg_type, 18);
-        assert_eq!(p.class, VesselClass::B);
+        assert_eq!(p.class, Some(VesselClass::B));
         assert_eq!(p.heading_deg, None);
         assert_eq!(p.sog_kn, Some(14.5));
     }
@@ -407,5 +592,127 @@ mod tests {
         assert_eq!(sb.callsign.as_deref(), Some("FSIM1"));
         assert_eq!(sb.ship_type, Some(70));
         assert_eq!(sb.length_m(), Some(180));
+    }
+
+    fn one(bits: &BitWriter) -> AisMessage {
+        let mut out = decode(&sentences(bits, 3, 'A'));
+        assert_eq!(out.len(), 1);
+        out.remove(0)
+    }
+
+    fn close(a: Option<f64>, b: f64) -> bool {
+        a.is_some_and(|a| (a - b).abs() < 1e-4)
+    }
+
+    #[test]
+    fn civil_dates_cover_leap_days_and_the_epoch() {
+        assert_eq!(civil_utc(0), [1970, 1, 1, 0, 0, 0]);
+        // 2024-02-29 23:59:59 UTC.
+        assert_eq!(civil_utc(1_709_251_199_000), [2024, 2, 29, 23, 59, 59]);
+    }
+
+    #[test]
+    fn type4_round_trips() {
+        // 2026-12-12 10:20:30 UTC.
+        let utc_ms = 1_796_984_430_000;
+        let m = one(&type4(&BaseStationReport {
+            mmsi: 2_275_000,
+            utc_ms,
+            lat: 46.5,
+            lon: -2.25,
+        }));
+        let AisMessage::BaseStation(b) = m else {
+            panic!("{m:?}")
+        };
+        assert_eq!(
+            (b.msg_type, b.mmsi, b.utc_ms, b.epfd),
+            (4, 2_275_000, Some(utc_ms), Some(7))
+        );
+        assert!(close(b.latitude, 46.5) && close(b.longitude, -2.25));
+    }
+
+    #[test]
+    fn type9_round_trips() {
+        let r = SarReport {
+            mmsi: 111_227_001,
+            altitude_m: 450,
+            sog_kn: 98.4,
+            lat: 46.6,
+            lon: -2.4,
+            cog_deg: 135.0,
+            utc_second: 7,
+        };
+        let AisMessage::SarAircraft(s) = one(&type9(&r)) else {
+            panic!()
+        };
+        assert_eq!(
+            (s.mmsi, s.altitude_m, s.sog_kn, s.utc_second),
+            (111_227_001, Some(450), Some(98.0), Some(7))
+        );
+        assert!(close(s.cog_deg, 135.0) && close(s.latitude, 46.6) && close(s.longitude, -2.4));
+    }
+
+    #[test]
+    fn type21_round_trips_with_a_long_name_and_flags() {
+        let r = AtonReport {
+            mmsi: 992_271_001,
+            aid_type: 20,
+            name: "SIM CARDINAL NORTH OF THE BANK".into(),
+            lat: 46.7,
+            lon: -2.5,
+            length_m: 5,
+            beam_m: 3,
+            utc_second: 60,
+            off_position: true,
+            virtual_aid: true,
+        };
+        let AisMessage::AidToNavigation(a) = one(&type21(&r)) else {
+            panic!()
+        };
+        assert_eq!((a.mmsi, a.aid_type), (992_271_001, 20));
+        assert_eq!(a.name.as_deref(), Some("SIM CARDINAL NORTH OF THE BANK"));
+        assert!(a.off_position && a.virtual_aid);
+        assert_eq!(
+            (a.to_bow_m, a.to_stern_m, a.to_port_m, a.to_starboard_m),
+            (Some(2), Some(3), Some(1), Some(2))
+        );
+        assert!(close(a.latitude, 46.7) && close(a.longitude, -2.5));
+        // A short name has no extension and still decodes.
+        let short = AtonReport {
+            name: "SIM BUOY".into(),
+            ..r
+        };
+        let AisMessage::AidToNavigation(a) = one(&type21(&short)) else {
+            panic!()
+        };
+        assert_eq!(a.name.as_deref(), Some("SIM BUOY"));
+    }
+
+    #[test]
+    fn type14_round_trips() {
+        let AisMessage::SafetyText(t) = one(&type14(2_275_000, "SECURITE SIM EXERCISE")) else {
+            panic!()
+        };
+        assert_eq!((t.msg_type, t.mmsi, t.dest_mmsi), (14, 2_275_000, None));
+        assert_eq!(t.text.as_deref(), Some("SECURITE SIM EXERCISE"));
+    }
+
+    #[test]
+    fn type8_round_trips() {
+        let AisMessage::Binary(b) = one(&type8(2_275_000, 1, 31, &[0xAB, 0xCD, 0xEF])) else {
+            panic!()
+        };
+        assert_eq!((b.msg_type, b.dac, b.fi), (8, Some(1), Some(31)));
+        assert!(b.payload_hex.starts_with("abcdef"), "{}", b.payload_hex);
+    }
+
+    #[test]
+    fn type27_round_trips_without_a_class() {
+        let AisMessage::Position(p) = one(&type27(227_000_009, 0, 46.25, -3.5, 12.0, 270.0)) else {
+            panic!()
+        };
+        assert_eq!((p.msg_type, p.class, p.nav_status), (27, None, Some(0)));
+        assert_eq!((p.sog_kn, p.cog_deg), (Some(12.0), Some(270.0)));
+        assert!(close(p.latitude, 46.25) && close(p.longitude, -3.5));
     }
 }

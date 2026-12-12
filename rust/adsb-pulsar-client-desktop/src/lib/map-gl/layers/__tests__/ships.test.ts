@@ -161,6 +161,30 @@ describe("shipLayers", () => {
   });
 });
 
+describe("SAR aircraft", () => {
+  const sar = vessel({ mmsi: 111232511, class: "SAR", name: null, ship_type: null, altitude_m: 303, heading_deg: null, cog_deg: 45, nav_status: null });
+
+  it("draws an aircraft along its course, labelled with its altitude", () => {
+    const [d] = shipData([sar], null, 1_000);
+    expect(d.icon).toBe("sar");
+    expect(d.heading).toBe(45);
+    expect(d.label).toBe("SAR 111232511 · 303 m");
+    expect(d.tooltip).toContain("SAR aircraft");
+    expect(d.tooltip).toContain("303 m");
+  });
+
+  it("stays an icon on a tilted map, where ships become 3D models", () => {
+    const view = { mppEquator: 10, zoom: 14 };
+    const data = shipData([sar, vessel({ mmsi: 2 })], null, 1_000);
+    const layers = shipLayers(data, atlas, { bearing: 0, pitch: 45 }, view);
+    const icons = layers.find((l) => l.id.endsWith("-sar")) as IconLayer | undefined;
+    expect(icons).toBeDefined();
+    expect((icons!.props.data as { mmsi: number }[]).map((d) => d.mmsi)).toEqual([111232511]);
+    expect(layers.find((l) => l.id.endsWith("-3d"))).toBeDefined();
+    expect(SHIP_ICON_MAPPING.sar).toBeDefined();
+  });
+});
+
 describe("ship tracks", () => {
   const row = (mmsi: number, t: number, lon: number): AisPositionRow => ({
     timestamp_ms: t, receiver_id: null, mmsi, vessel_class: "A", msg_type: 1,

@@ -58,7 +58,12 @@ async fn main() {
         );
     }
 
-    let generator = Generator::new(&scenario, cli.centre(), cli.time_scale);
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    let generator =
+        Generator::new(&scenario, cli.centre(), cli.time_scale).with_start_utc_ms(now_ms);
     let task = run(generator, Outputs { udp, tcp });
     match cli.duration_secs {
         Some(s) => {
