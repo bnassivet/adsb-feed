@@ -778,6 +778,16 @@ pub async fn get_hourly_heatmap(
     adsb_data_server::tool_service::get_hourly_heatmap(&state.storage, query).await
 }
 
+/// What a time range holds, counted only: the DB History Browse step.
+#[tauri::command]
+pub async fn get_range_preview(
+    start_ms: i64,
+    end_ms: i64,
+    state: State<'_, AppState>,
+) -> Result<adsb_data_engine::RangePreview, String> {
+    adsb_data_server::tool_service::get_range_preview(&state.storage, start_ms, end_ms).await
+}
+
 /// Count raw messages in an optional time range.
 #[tauri::command]
 pub async fn get_raw_message_count(

@@ -1,6 +1,7 @@
 /** Typed wrappers around Tauri invoke() for all backend commands. */
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  RangePreview,
   AircraftSummary,
   BboxQuery,
   Config,
@@ -309,6 +310,11 @@ export async function getHourlyHeatmap(
   query: HourlyHeatmapQuery
 ): Promise<HourlyHeatmapCell[]> {
   return invoke("get_hourly_heatmap", { query });
+}
+
+/** What `[startMs, endMs]` holds, counted only: the DB History Browse step. */
+export async function getRangePreview(startMs: number, endMs: number): Promise<RangePreview> {
+  return invoke("get_range_preview", { startMs, endMs });
 }
 
 export async function getRawMessageCount(

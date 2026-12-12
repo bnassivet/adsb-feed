@@ -4,12 +4,12 @@ import {
   buildHeatmapGrid,
   heatmapDisplayZone,
   buildHeatmapCellLookup,
-  computeDbHistorySummary,
+  computeDurationStats,
   formatTimeChartData,
   formatAdaptiveTimeLabel,
   granularityToNumBuckets,
 } from "../db-history-analytics";
-import type { AircraftSummary, FlightSummary, HourlyHeatmapCell, TimeDistributionBucket } from "../types";
+import type { AircraftSummary, AircraftTrack, FlightSummary, HourlyHeatmapCell, TimeDistributionBucket } from "../types";
 
 function makeSummary(overrides: Partial<AircraftSummary> = {}): AircraftSummary {
   return {
@@ -89,50 +89,36 @@ function makeFlightSummary(overrides: Partial<FlightSummary> = {}): FlightSummar
   };
 }
 
-describe("computeDbHistorySummary", () => {
-  it("returns zeros for empty input", () => {
-    const result = computeDbHistorySummary([]);
-    expect(result.totalAircraft).toBe(0);
-    expect(result.totalFlights).toBe(0);
-    expect(result.totalPositions).toBe(0);
-    expect(result.totalRawMessages).toBe(0);
-    expect(result.avgFlightDurationMs).toBe(0);
+describe("computeDurationStats", () => {
+  /** An OpenSky track spanning `first`..`last` (ms); only the times matter. */
+  const osky = (first: number, last: number) =>
+    ({ hex_ident: "3C6444", positions: [], first_seen: first, last_seen: last, message_count: 0, source: "opensky" }) as unknown as AircraftTrack;
+
+  it("is empty for both sources with no input", () => {
+    expect(computeDurationStats([], [])).toEqual({
+      receiver: { count: 0, avgMs: 0, maxMs: 0 },
+      opensky: { count: 0, avgMs: 0, maxMs: 0 },
+    });
   });
 
-  it("computes correct totals from aircraft summaries", () => {
-    const summaries = [
-      makeSummary({ position_count: 10 }),
-      makeSummary({ position_count: 20 }),
-    ];
-    const result = computeDbHistorySummary(summaries);
-    expect(result.totalAircraft).toBe(2);
-    expect(result.totalPositions).toBe(30);
-    expect(result.totalRawMessages).toBe(0);
-  });
-
-  it("includes raw message count when provided", () => {
-    const summaries = [makeSummary({ position_count: 5 })];
-    const result = computeDbHistorySummary(summaries, 150);
-    expect(result.totalAircraft).toBe(1);
-    expect(result.totalPositions).toBe(5);
-    expect(result.totalRawMessages).toBe(150);
-  });
-
-  it("computes avg duration from flights", () => {
-    const summaries = [makeSummary()];
+  it("averages and maxes the receiver's flights", () => {
     const flights = [
-      makeFlightSummary({ first_seen_ms: 1000, last_seen_ms: 11000 }), // 10s
-      makeFlightSummary({ first_seen_ms: 2000, last_seen_ms: 7000 }),  // 5s
+      makeFlightSummary({ first_seen_ms: 1000, last_seen_ms: 11000 }), // 10 s
+      makeFlightSummary({ first_seen_ms: 2000, last_seen_ms: 7000 }), // 5 s
     ];
-    const result = computeDbHistorySummary(summaries, 0, flights);
-    expect(result.totalFlights).toBe(2);
-    expect(result.avgFlightDurationMs).toBe(7500); // (10000 + 5000) / 2
+    expect(computeDurationStats(flights, []).receiver).toEqual({ count: 2, avgMs: 7500, maxMs: 10000 });
   });
 
-  it("returns zero avg duration when no flights", () => {
-    const summaries = [makeSummary()];
-    const result = computeDbHistorySummary(summaries, 0, []);
-    expect(result.avgFlightDurationMs).toBe(0);
+  it("averages and maxes OpenSky tracks apart from the receiver's", () => {
+    const flights = [makeFlightSummary({ first_seen_ms: 0, last_seen_ms: 60_000 })];
+    const stats = computeDurationStats(flights, [osky(0, 30_000), osky(10_000, 100_000)]);
+    expect(stats.receiver).toEqual({ count: 1, avgMs: 60_000, maxMs: 60_000 });
+    expect(stats.opensky).toEqual({ count: 2, avgMs: 60_000, maxMs: 90_000 });
+  });
+
+  it("leaves OpenSky empty when only receiver flights are given", () => {
+    const stats = computeDurationStats([makeFlightSummary()], []);
+    expect(stats.opensky.count).toBe(0);
   });
 });
 

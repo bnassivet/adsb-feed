@@ -28,12 +28,12 @@ import {
   toggleAllHiddenTypes,
   toggleHiddenType,
   visibleTypes as filterVisibleTypes,
-  computeDbHistorySummary,
+  computeDurationStats,
   formatTimeChartData,
   formatAdaptiveTimeLabel,
 } from "@/lib/db-history-analytics";
 import type { MessageTypeInfo, MessageTypeKey, MessageTypeTotal, StackedTypeDatum } from "@/lib/db-history-analytics";
-import type { AircraftSummary } from "@/lib/types";
+import type { AircraftSummary, AircraftTrack } from "@/lib/types";
 import { useLocalStorage } from "@/hooks/useLocalStorage";
 import { DetectionRadar } from "./DetectionRadar";
 import { heatmapColor } from "@/lib/heatmap-color";
@@ -65,10 +65,13 @@ interface Props {
   startMs?: number;
   /** End of the queried time range (ms). */
   endMs?: number;
-  /** Total raw messages in the queried time range. */
-  rawMessageCount?: number;
-  /** OpenSky state vectors stored over the range; a tile appears when > 0. */
-  openSkyStateCount?: number;
+  /**
+   * The OpenSky tracks the load built (only with *Include OpenSky flights*):
+   * their durations fill the OpenSky half of the duration tiles.
+   */
+  openSkyTracks?: readonly AircraftTrack[];
+  /** Stored OpenSky rows over the range; a tile appears when any is > 0. */
+  openSky?: { states: number; tracks: number; trackPositions: number } | null;
   /** Current metric for the time distribution chart. */
   timeMetric?: TimeDistributionMetric;
   /** Called when user selects a different time distribution metric. */
@@ -144,8 +147,9 @@ const GRANULARITIES: { value: TimeGranularity; label: string }[] = [
   { value: "month", label: "Month" },
 ];
 
-export function DBHistoryAnalytics({ summaries, timeBuckets, tzName, zoneName, detectionSectors, rangeMs, onZoom, granularity, onGranularityChange, heatmapCells, startMs, endMs, rawMessageCount, timeMetric, onTimeMetricChange, flightSummaries, messageTypeBuckets, openSkyStateCount }: Props) {
-  const summary = useMemo(() => computeDbHistorySummary(summaries, rawMessageCount ?? 0, flightSummaries ?? []), [summaries, rawMessageCount, flightSummaries]);
+export function DBHistoryAnalytics({ summaries, timeBuckets, tzName, zoneName, detectionSectors, rangeMs, onZoom, granularity, onGranularityChange, heatmapCells, startMs, endMs, timeMetric, onTimeMetricChange, flightSummaries, messageTypeBuckets, openSkyTracks, openSky }: Props) {
+  const durations = useMemo(() => computeDurationStats(flightSummaries ?? [], openSkyTracks ?? []), [flightSummaries, openSkyTracks]);
+  const hasOpenSky = openSky != null && (openSky.states > 0 || openSky.tracks > 0);
   const [altMode, setAltMode] = useState<AltitudeMode>("aircraft");
   const altFadeId = useSvgId("alt-fade");
   const altBins = useMemo(
@@ -187,34 +191,41 @@ export function DBHistoryAnalytics({ summaries, timeBuckets, tzName, zoneName, d
         Analytics
       </summary>
       <div className="px-3 pb-2 space-y-3">
-        {/* Summary stats */}
+        {/* Figures the Browse preview cannot give: it only counts. */}
         <div className="flex gap-3 text-xs">
-          <div className="flex-1 bg-slate-800/50 rounded px-2 py-1.5">
-            <div className="text-[10px] text-slate-500 uppercase">Aircraft</div>
-            <div className="text-cyan-300 font-mono font-semibold">{summary.totalAircraft}</div>
-          </div>
-          <div className="flex-1 bg-slate-800/50 rounded px-2 py-1.5">
-            <div className="text-[10px] text-slate-500 uppercase">Flights</div>
-            <div className="text-cyan-300 font-mono font-semibold">{summary.totalFlights}</div>
-          </div>
-          <div className="flex-1 bg-slate-800/50 rounded px-2 py-1.5">
-            <div className="text-[10px] text-slate-500 uppercase">Positions</div>
-            <div className="text-cyan-300 font-mono font-semibold">{summary.totalPositions.toLocaleString()}</div>
-          </div>
-          <div className="flex-1 bg-slate-800/50 rounded px-2 py-1.5">
-            <div className="text-[10px] text-slate-500 uppercase">Raw Msgs</div>
-            <div className="text-cyan-300 font-mono font-semibold">{summary.totalRawMessages.toLocaleString()}</div>
-          </div>
-          {(openSkyStateCount ?? 0) > 0 && (
-            <div className="flex-1 bg-slate-800/50 rounded px-2 py-1.5" title="OpenSky state vectors stored over this range" data-testid="dbhist-summary-opensky">
-              <div className="text-[10px] text-slate-500 uppercase">OpenSky</div>
-              <div className="text-violet-300 font-mono font-semibold">{(openSkyStateCount ?? 0).toLocaleString()}</div>
+          {([
+            ["avg", "Avg duration", "avgMs"],
+            ["max", "Max duration", "maxMs"],
+          ] as const).map(([key, label, field]) => (
+            <div key={key} className="flex-1 bg-slate-800/50 rounded px-2 py-1.5" data-testid={`dbhist-summary-${key}-duration`}>
+              <div className="text-[10px] text-slate-500 uppercase">{label}</div>
+              <div className="font-mono font-semibold">
+                <span className="text-cyan-300" data-testid="dbhist-duration-receiver" title={`Receiver: ${durations.receiver.count} flights`}>
+                  {durations.receiver.count > 0 ? formatDuration(durations.receiver[field]) : "—"}
+                </span>
+                <span className="text-slate-600"> · </span>
+                <span
+                  className="text-violet-300"
+                  data-testid="dbhist-duration-opensky"
+                  title={durations.opensky.count > 0 ? `OpenSky: ${durations.opensky.count} tracks` : "OpenSky: none loaded (turn on Include OpenSky flights)"}
+                >
+                  {durations.opensky.count > 0 ? formatDuration(durations.opensky[field]) : "—"}
+                </span>
+              </div>
+            </div>
+          ))}
+          {hasOpenSky && (
+            <div className="flex-[1.6] bg-slate-800/50 rounded px-2 py-1.5" title="Stored OpenSky state vectors, /tracks flights, and the waypoints those tracks carry" data-testid="dbhist-summary-opensky">
+              <div className="text-[10px] text-slate-500 uppercase">OpenSky states · tracks · track pos.</div>
+              <div className="text-violet-300 font-mono font-semibold">
+                <span data-testid="dbhist-summary-opensky-states">{openSky.states.toLocaleString()}</span>
+                <span className="text-slate-600"> · </span>
+                <span data-testid="dbhist-summary-opensky-tracks">{openSky.tracks.toLocaleString()}</span>
+                <span className="text-slate-600"> · </span>
+                <span data-testid="dbhist-summary-opensky-track-positions">{openSky.trackPositions.toLocaleString()}</span>
+              </div>
             </div>
           )}
-          <div className="flex-1 bg-slate-800/50 rounded px-2 py-1.5">
-            <div className="text-[10px] text-slate-500 uppercase">Avg Duration</div>
-            <div className="text-cyan-300 font-mono font-semibold">{formatDuration(summary.avgFlightDurationMs)}</div>
-          </div>
         </div>
 
         {/* Time distribution chart */}

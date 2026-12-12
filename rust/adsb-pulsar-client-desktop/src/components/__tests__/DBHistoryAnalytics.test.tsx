@@ -2,7 +2,7 @@ import { beforeEach, describe, it, expect } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DBHistoryAnalytics } from "../DBHistoryAnalytics";
-import type { AircraftSummary, DetectionRangeSector, HourlyHeatmapCell } from "@/lib/types";
+import type { AircraftSummary, AircraftTrack, DetectionRangeSector, FlightSummary, HourlyHeatmapCell } from "@/lib/types";
 
 function makeSummary(overrides: Partial<AircraftSummary> = {}): AircraftSummary {
   return {
@@ -37,11 +37,55 @@ describe("DBHistoryAnalytics — Summary stats", () => {
     tzName: "UTC",
   };
 
-  it("shows an OpenSky tile only when the range holds OpenSky states", () => {
-    const { rerender } = render(<DBHistoryAnalytics {...defaultProps} openSkyStateCount={0} />);
+  const flight = (first: number, last: number): FlightSummary => ({
+    hex_ident: "A1B2C3", flight_num: 0, flight_id: `A1B2C3_${first}`, callsign: null,
+    position_count: 2, first_seen_ms: first, last_seen_ms: last, min_altitude: null, max_altitude: null,
+  });
+  const osky = (first: number, last: number) =>
+    ({ hex_ident: "3C6444", positions: [], first_seen: first, last_seen: last, message_count: 0, source: "opensky" }) as unknown as AircraftTrack;
+  const H = 3_600_000;
+
+  it("shows durations and OpenSky detail, not the counts the Browse preview already shows", () => {
+    render(<DBHistoryAnalytics {...defaultProps} flightSummaries={[flight(0, H)]} />);
+    for (const label of ["Aircraft", "Positions", "Raw Msgs"]) {
+      expect(screen.queryByText(label, { selector: "div.uppercase" })).toBeNull();
+    }
+    expect(screen.queryByText("Flights", { selector: "div.uppercase" })).toBeNull();
+    expect(screen.getByTestId("dbhist-summary-avg-duration")).toBeInTheDocument();
+    expect(screen.getByTestId("dbhist-summary-max-duration")).toBeInTheDocument();
+  });
+
+  it("gives average and longest flight per source, receiver then OpenSky", () => {
+    render(
+      <DBHistoryAnalytics
+        {...defaultProps}
+        flightSummaries={[flight(0, H), flight(0, 3 * H)]}
+        openSkyTracks={[osky(0, 30 * 60_000), osky(0, 90 * 60_000)]}
+      />,
+    );
+    const avg = screen.getByTestId("dbhist-summary-avg-duration");
+    expect(within(avg).getByTestId("dbhist-duration-receiver")).toHaveTextContent("2.0h");
+    expect(within(avg).getByTestId("dbhist-duration-opensky")).toHaveTextContent("1.0h");
+    const max = screen.getByTestId("dbhist-summary-max-duration");
+    expect(within(max).getByTestId("dbhist-duration-receiver")).toHaveTextContent("3.0h");
+    expect(within(max).getByTestId("dbhist-duration-opensky")).toHaveTextContent("1.5h");
+  });
+
+  it("reads '—' for OpenSky durations when no OpenSky flight was loaded", () => {
+    render(<DBHistoryAnalytics {...defaultProps} flightSummaries={[flight(0, H)]} />);
+    const avg = within(screen.getByTestId("dbhist-summary-avg-duration"));
+    expect(avg.getByTestId("dbhist-duration-opensky")).toHaveTextContent("—");
+    expect(avg.getByTestId("dbhist-duration-opensky")).toHaveAttribute("title", expect.stringMatching(/Include OpenSky flights/));
+  });
+
+  it("shows OpenSky states, tracks and track positions only when the range holds any", () => {
+    const { rerender } = render(<DBHistoryAnalytics {...defaultProps} openSky={{ states: 0, tracks: 0, trackPositions: 0 }} />);
     expect(screen.queryByTestId("dbhist-summary-opensky")).toBeNull();
-    rerender(<DBHistoryAnalytics {...defaultProps} openSkyStateCount={2048} />);
-    expect(screen.getByTestId("dbhist-summary-opensky")).toHaveTextContent("2,048");
+    rerender(<DBHistoryAnalytics {...defaultProps} openSky={{ states: 2048, tracks: 27, trackPositions: 5310 }} />);
+    const tile = screen.getByTestId("dbhist-summary-opensky");
+    expect(within(tile).getByTestId("dbhist-summary-opensky-states")).toHaveTextContent("2,048");
+    expect(within(tile).getByTestId("dbhist-summary-opensky-tracks")).toHaveTextContent("27");
+    expect(within(tile).getByTestId("dbhist-summary-opensky-track-positions")).toHaveTextContent("5,310");
   });
 
   it("offers OpenSky states as a histogram metric", () => {
@@ -56,22 +100,6 @@ describe("DBHistoryAnalytics — Summary stats", () => {
     expect(screen.getByTestId("dbhist-metric-opensky_states")).toHaveTextContent("OpenSky");
   });
 
-  it("displays raw messages count when provided", () => {
-    render(<DBHistoryAnalytics {...defaultProps} rawMessageCount={1234} />);
-    const details = screen.getByTestId("dbhist-analytics");
-    details.setAttribute("open", "");
-    expect(screen.getByText("Raw Msgs")).toBeInTheDocument();
-    expect(screen.getByText("1,234")).toBeInTheDocument();
-  });
-
-  it("displays 0 raw messages when not provided", () => {
-    render(<DBHistoryAnalytics {...defaultProps} />);
-    const details = screen.getByTestId("dbhist-analytics");
-    details.setAttribute("open", "");
-    expect(screen.getByText("Raw Msgs")).toBeInTheDocument();
-    // The "0" text appears in the Raw Msgs card; use getAllByText since other elements may also show "0"
-    expect(screen.getAllByText("0").length).toBeGreaterThanOrEqual(1);
-  });
 });
 
 describe("DBHistoryAnalytics — Activity Heatmap", () => {

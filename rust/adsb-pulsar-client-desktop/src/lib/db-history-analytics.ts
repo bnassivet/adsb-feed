@@ -1,4 +1,4 @@
-import type { AircraftSummary, FlightSummary, HeatmapMetric, HourlyHeatmapCell, MessageTypeBucket, TimeDistributionBucket, TimeGranularity } from "./types";
+import type { AircraftTrack, FlightSummary, HeatmapMetric, HourlyHeatmapCell, MessageTypeBucket, TimeDistributionBucket, TimeGranularity } from "./types";
 
 /** A single bin in an altitude histogram. */
 export interface AltitudeBin {
@@ -8,13 +8,17 @@ export interface AltitudeBin {
   maxAlt: number;
 }
 
-/** Summary statistics computed from aircraft and flight summaries. */
-export interface DbHistorySummary {
-  totalAircraft: number;
-  totalFlights: number;
-  totalPositions: number;
-  totalRawMessages: number;
-  avgFlightDurationMs: number;
+/** Flight durations of one source; zeros when `count` is 0. */
+export interface DurationStats {
+  count: number;
+  avgMs: number;
+  maxMs: number;
+}
+
+/** The Analytics duration tiles: the receiver's flights and OpenSky's tracks, apart. */
+export interface SourceDurations {
+  receiver: DurationStats;
+  opensky: DurationStats;
 }
 
 /** A datum for the time distribution bar chart. */
@@ -129,35 +133,30 @@ export function buildAltitudeBins(items: { max_altitude: number | null }[]): Alt
   return bins;
 }
 
+function durationStats(spans: Iterable<number>): DurationStats {
+  let count = 0;
+  let total = 0;
+  let maxMs = 0;
+  for (const ms of spans) {
+    count++;
+    total += ms;
+    if (ms > maxMs) maxMs = ms;
+  }
+  return { count, avgMs: count > 0 ? total / count : 0, maxMs };
+}
+
 /**
- * Compute aggregate summary from aircraft summaries and flight summaries.
- * Avg duration is computed from flights (gap-segmented) rather than raw aircraft timespans.
+ * Average and longest flight, per source: the receiver's gap-segmented flights
+ * (`flights` table) and the OpenSky tracks a load built. The figures the Browse
+ * preview cannot give, since it only counts.
  */
-export function computeDbHistorySummary(
-  summaries: AircraftSummary[],
-  rawMessageCount: number = 0,
-  flights: FlightSummary[] = [],
-): DbHistorySummary {
-  let totalPositions = 0;
-  for (const s of summaries) {
-    totalPositions += s.position_count;
-  }
-
-  let avgFlightDurationMs = 0;
-  if (flights.length > 0) {
-    let totalDuration = 0;
-    for (const f of flights) {
-      totalDuration += f.last_seen_ms - f.first_seen_ms;
-    }
-    avgFlightDurationMs = totalDuration / flights.length;
-  }
-
+export function computeDurationStats(
+  receiverFlights: readonly FlightSummary[],
+  openSkyTracks: readonly AircraftTrack[],
+): SourceDurations {
   return {
-    totalAircraft: summaries.length,
-    totalFlights: flights.length,
-    totalPositions,
-    totalRawMessages: rawMessageCount,
-    avgFlightDurationMs,
+    receiver: durationStats(receiverFlights.map((f) => f.last_seen_ms - f.first_seen_ms)),
+    opensky: durationStats(openSkyTracks.map((t) => t.last_seen - t.first_seen)),
   };
 }
 

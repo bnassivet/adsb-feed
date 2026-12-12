@@ -25,7 +25,7 @@ Connects to a [dump1090](https://github.com/flightaware/dump1090) receiver — d
 
 ### Historical Analysis
 - Every position recorded, by the app itself (embedded) or by a recorder on another machine (remote, read over Quack); the panels work the same in both modes
-- Browse flights by date range with virtualized scrolling
+- Browse a date range: plain counts first (aircraft, flights, positions, raw messages), then **Load** for the flight list (virtualized) and analytics, so a large range costs nothing until you ask for it
 - Batch-load flights into a dedicated **Analysis mode** for side-by-side comparison
 - Spatial queries (bounding box), trajectory reconstruction, flight summaries
 - Detection range radar, hourly heatmap, and time distribution charts

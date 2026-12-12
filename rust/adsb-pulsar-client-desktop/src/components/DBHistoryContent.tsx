@@ -1,7 +1,7 @@
 "use client";
-import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { RADAR_BAND_WIDTH_NM } from "@/lib/detection-radar";
-import { getStorageStats, getAircraftSummaryArrow, getFlightSummaryArrow, getTrajectoryBatchArrow, getAllTrajectoriesArrow, getTimeDistribution, getDetectionRange, getHourlyHeatmap, getRawMessageCount, getMessageTypeDistribution, getOpenSkyStateCount, queryOpenSkyHistoryArrow, queryOpenSkyTracksHistory } from "@/lib/commands";
+import { getStorageStats, getAircraftSummaryArrow, getFlightSummaryArrow, getTrajectoryBatchArrow, getAllTrajectoriesArrow, getTimeDistribution, getDetectionRange, getHourlyHeatmap, getMessageTypeDistribution, getRangePreview, queryOpenSkyHistoryArrow, queryOpenSkyTracksHistory } from "@/lib/commands";
 import { arrowToTracks, arrowToFlightSummaries, arrowToAircraftSummaries, arrowToOpenSkyStateRows } from "@/lib/arrow-utils";
 import { openSkyRowsToHistoryTracks, openSkyTrackRowsToRecords } from "@/lib/opensky-history-tracks";
 import { countFlightSources, type DbFlightRow, type FlightSource } from "@/lib/db-flight-sources";
@@ -16,9 +16,10 @@ import { RejectedPositions } from "./RejectedPositions";
 import { OpenSkyCreditsChart } from "./OpenSkyCreditsChart";
 import { RateStatsView } from "./RateStatsPanel";
 import { useDbRateStats } from "@/hooks/useDbRateStats";
-import { browseReducer, initialBrowseState } from "@/lib/browse-reducer";
+import { browseReducer, initialBrowseState, type LoadPart } from "@/lib/browse-reducer";
 import { DataGrid, type GridGroup } from "./data-grid/DataGrid";
 import { buildFlightColumns, SOURCE_CLASS, SOURCE_LABEL } from "./db-history/flightColumns";
+import { RangePreview } from "./db-history/RangePreview";
 
 /** Order of the per-source counts beside the flight total. */
 const COUNT_ORDER: FlightSource[] = ["receiver", "mixed", "opensky"];
@@ -32,7 +33,7 @@ interface Props {
   dbHistoryCount: number;
   /** Called when summaries are fetched (for analytics) */
   onSummariesLoaded?: (summaries: AircraftSummary[]) => void;
-  /** Called with time range when browse is triggered (for time distribution query) */
+  /** Called with the time range when it is loaded (Load, not the Browse preview). */
   onBrowse?: (startMs: number, endMs: number) => void;
   /** Receiver location for detection range analysis. */
   /**
@@ -94,7 +95,7 @@ export function DBHistoryContent({
   const [refreshing, setRefreshing] = useState(false);
 
   const [browse, dispatch] = useReducer(browseReducer, initialBrowseState);
-  const { browsing, loading, batchLoading, summaries, flightSummaries, flightRows, openSkyByFlight, timeBuckets, detectionSectors, heatmapCells, rawMessageCount, openSkyStateCount, messageTypeBuckets, selectedFlights } = browse;
+  const { phase, preview, previewError, range, batchLoading, summaries, flightSummaries, flightRows, openSkyByFlight, timeBuckets, detectionSectors, heatmapCells, messageTypeBuckets, selectedFlights } = browse;
 
   // Flight list: a DataGrid with one group. `dispatch` is stable, so the columns change
   // only with the display time zone.
@@ -109,6 +110,8 @@ export function DBHistoryContent({
   // Flights the grid's search and filters leave, for "Select shown".
   const [shownFlightIds, setShownFlightIds] = useState<readonly string[]>([]);
   const sourceCounts = useMemo(() => countFlightSources(flightRows), [flightRows]);
+  // Every OpenSky track the load built, once each: the OpenSky duration figures.
+  const loadedOpenSkyTracks = useMemo(() => [...new Set([...openSkyByFlight.values()].flat())], [openSkyByFlight]);
   const flightById = useMemo(() => new Map(flightRows.map(f => [f.flight_id, f])), [flightRows]);
   // Off by default: OpenSky flights cost a query over every stored state in the range.
   const [includeOpenSky, setIncludeOpenSky] = useLocalStorage<boolean>(INCLUDE_OPENSKY_FLIGHTS_KEY, false);
@@ -120,10 +123,21 @@ export function DBHistoryContent({
   const [endMs, setEndMs] = useState(() => now);
   const [rejectedOpen, setRejectedOpen] = useState(false);
   const [ratesOpen, setRatesOpen] = useState(false);
-  // Queries only while its section is open, over the browsed range.
-  const rateStats = useDbRateStats(ratesOpen, { startMs, endMs });
   const [granularity, setGranularity] = useState<TimeGranularity>("1h");
   const [timeMetric, setTimeMetric] = useState<TimeDistributionMetric>("positions");
+
+  // Browse previewed (or is previewing) a range: the results area shows.
+  const browsing = phase !== "idle";
+  const loaded = phase === "loaded";
+  const loading = phase === "loading";
+  // Analytics describe the range that was loaded, not the inputs being edited.
+  const shownStartMs = range?.startMs ?? startMs;
+  const shownEndMs = range?.endMs ?? endMs;
+  // Message Rates: only once loaded and while open, over the loaded range.
+  const rateStats = useDbRateStats(ratesOpen && loaded, { startMs: shownStartMs, endMs: shownEndMs });
+  // Request counters: an answer for an older request is dropped by the reducer.
+  const seqRef = useRef(0);
+  const bucketsSeqRef = useRef(0);
 
   useEffect(() => {
     getStorageStats().then((result) => {
@@ -135,51 +149,36 @@ export function DBHistoryContent({
     });
   }, []);
 
-  const doBrowse = useCallback(async (start: number, end: number, gran: TimeGranularity = granularity, met: TimeDistributionMetric = timeMetric, withOpenSky: boolean = includeOpenSky) => {
-    dispatch({ type: "START_BROWSE" });
+  /** Browse: what the range holds, counted only. Clears what an earlier load showed. */
+  const doPreview = useCallback(async (start: number, end: number) => {
+    const seq = ++seqRef.current;
+    dispatch({ type: "START_PREVIEW", seq, startMs: start, endMs: end });
+    try {
+      const result = await getRangePreview(start, end);
+      dispatch({ type: "PREVIEW_RESULTS", seq, preview: result });
+    } catch (e) {
+      dispatch({ type: "PREVIEW_FAILED", seq, error: e instanceof Error ? e.message : String(e) });
+    }
+  }, [dispatch]);
+
+  /**
+   * Load: the flight list and every analytics query over the range. Each
+   * answer is shown as it arrives (`LOAD_PART`), so the flight list does not
+   * wait for the slowest chart; `LOAD_DONE` once all have answered. A failed
+   * query shows as empty and never holds the others back.
+   */
+  const doLoad = useCallback(async (start: number, end: number, gran: TimeGranularity = granularity, met: TimeDistributionMetric = timeMetric, withOpenSky: boolean = includeOpenSky) => {
+    const seq = ++seqRef.current;
+    dispatch({ type: "START_LOAD", seq });
     onBrowse?.(start, end);
 
     const numBuckets = granularityToNumBuckets(gran, end - start);
     const hasFallback = receiverLat != null && receiverLon != null;
     const hasReceiver = hasFallback || receiverSourceId != null;
-
-    const promises: [
-      Promise<AircraftSummary[] | string>,
-      Promise<FlightSummary[] | string>,
-      Promise<TimeDistributionBucket[] | string>,
-      Promise<DetectionRangeSector[] | string>,
-      Promise<HourlyHeatmapCell[] | string>,
-      Promise<number | string>,
-      Promise<MessageTypeBucket[]>,
-      Promise<number>,
-    ] = [
-      getAircraftSummaryArrow(start, end)
-        .then(bytes => bytes instanceof ArrayBuffer ? arrowToAircraftSummaries(bytes) : []),
-      getFlightSummaryArrow({ start_ms: start, end_ms: end })
-        .then(bytes => bytes instanceof ArrayBuffer ? arrowToFlightSummaries(bytes) : []),
-      getTimeDistribution({ start_ms: start, end_ms: end, num_buckets: numBuckets, metric: met }),
-      hasReceiver
-        ? getDetectionRange({
-            source_id: receiverSourceId ?? null,
-            receiver_lat: hasFallback ? receiverLat : null,
-            receiver_lon: hasFallback ? receiverLon : null,
-            start_ms: start,
-            end_ms: end,
-            band_width_nm: RADAR_BAND_WIDTH_NM,
-          })
-        : Promise.resolve([]),
-      getHourlyHeatmap({ start_ms: start, end_ms: end }),
-      getRawMessageCount(start, end),
-      // Same bucketing as the histogram so stacked bars line up with its totals.
-      // Optional: a failure must not take the rest of the browse down with it.
-      getMessageTypeDistribution({ start_ms: start, end_ms: end, num_buckets: numBuckets })
-        .then((r) => (Array.isArray(r) ? r : []))
-        .catch(() => []),
-      // Optional too: a server without OpenSky recording answers 0 or fails.
-      getOpenSkyStateCount(start, end)
-        .then((n) => (typeof n === "number" ? n : 0))
-        .catch(() => 0),
-    ];
+    /** `value` once it answers, `fallback` if it fails or answers an error string. */
+    const settle = <T,>(p: Promise<T | string>, fallback: T): Promise<T> =>
+      p.then((v) => (typeof v === "string" ? fallback : v), () => fallback);
+    const part = (p: LoadPart) => dispatch({ type: "LOAD_PART", seq, part: p });
 
     // OpenSky flights, only when asked for: the recorded states merged with
     // the flights fetched from /tracks (the gap filler's backfills). Each read
@@ -196,30 +195,78 @@ export function DBHistoryContent({
         ]).then(([rows, waypoints]) => openSkyRowsToHistoryTracks(rows, undefined, waypoints))
       : Promise.resolve([]);
 
-    const [[summaryResults, flightResults, timeResults, rangeResults, heatmapResults, rawCountResult, typeResults, openSkyCount], openSkyTracks] =
-      await Promise.all([Promise.all(promises), openSkyFlights]);
+    const summaries = settle(
+      getAircraftSummaryArrow(start, end).then((bytes) => (bytes instanceof ArrayBuffer ? arrowToAircraftSummaries(bytes) : [])),
+      [] as AircraftSummary[],
+    );
+    await Promise.all([
+      // The flight list: the receiver's flights with the OpenSky ones, if asked.
+      Promise.all([
+        settle(
+          getFlightSummaryArrow({ start_ms: start, end_ms: end })
+            .then((bytes) => (bytes instanceof ArrayBuffer ? arrowToFlightSummaries(bytes) : [])),
+          [] as FlightSummary[],
+        ),
+        openSkyFlights,
+      ]).then(([flightSummaries, openSky]) => part({ kind: "flights", flightSummaries, openSkyFlights: openSky })),
+      summaries.then((s) => part({ kind: "summaries", summaries: s })),
+      settle(getTimeDistribution({ start_ms: start, end_ms: end, num_buckets: numBuckets, metric: met }), [] as TimeDistributionBucket[])
+        .then((timeBuckets) => part({ kind: "timeBuckets", timeBuckets })),
+      // Same bucketing as the histogram so stacked bars line up with its totals.
+      settle(getMessageTypeDistribution({ start_ms: start, end_ms: end, num_buckets: numBuckets }), [] as MessageTypeBucket[])
+        .then((r) => part({ kind: "messageTypes", messageTypeBuckets: Array.isArray(r) ? r : [] })),
+      (hasReceiver
+        ? settle(getDetectionRange({
+            source_id: receiverSourceId ?? null,
+            receiver_lat: hasFallback ? receiverLat : null,
+            receiver_lon: hasFallback ? receiverLon : null,
+            start_ms: start,
+            end_ms: end,
+            band_width_nm: RADAR_BAND_WIDTH_NM,
+          }), [] as DetectionRangeSector[])
+        : Promise.resolve([] as DetectionRangeSector[])
+      ).then((detectionSectors) => part({ kind: "detection", detectionSectors })),
+      settle(getHourlyHeatmap({ start_ms: start, end_ms: end }), [] as HourlyHeatmapCell[])
+        .then((heatmapCells) => part({ kind: "heatmap", heatmapCells })),
+      // The range's counts again, at load time, so the preview tiles and the
+      // analytics describe one moment. Optional: on failure the preview stays.
+      getRangePreview(start, end)
+        .then((p) => (p && typeof p === "object" ? p : null), () => null)
+        .then((preview) => part({ kind: "preview", preview })),
+    ]);
+    dispatch({ type: "LOAD_DONE", seq });
+    onSummariesLoaded?.(await summaries);
+  }, [granularity, timeMetric, onBrowse, onSummariesLoaded, receiverSourceId, receiverLat, receiverLon, dispatch, includeOpenSky]);
 
-    const sums = typeof summaryResults === "string" ? [] : (summaryResults as AircraftSummary[]);
-    const flights = typeof flightResults === "string" ? [] : (flightResults as FlightSummary[]);
-    const buckets = typeof timeResults === "string" ? [] : (timeResults as TimeDistributionBucket[]);
-    const sectors = typeof rangeResults === "string" ? [] : (rangeResults as DetectionRangeSector[]);
-    const heatmap = typeof heatmapResults === "string" ? [] : (heatmapResults as HourlyHeatmapCell[]);
-    const rawCount = typeof rawCountResult === "number" ? rawCountResult : 0;
-
+  /** The histogram alone, after a granularity or metric change: nothing else is fetched again. */
+  async function doTimeBuckets(gran: TimeGranularity, met: TimeDistributionMetric) {
+    if (!range) return;
+    const seq = ++bucketsSeqRef.current;
+    const rangeSeq = browse.loadSeq;
+    dispatch({ type: "START_TIME_BUCKETS", seq });
+    const { startMs: start, endMs: end } = range;
+    const numBuckets = granularityToNumBuckets(gran, end - start);
+    const [timeResults, typeResults] = await Promise.all([
+      getTimeDistribution({ start_ms: start, end_ms: end, num_buckets: numBuckets, metric: met })
+        .catch(() => [] as TimeDistributionBucket[]),
+      getMessageTypeDistribution({ start_ms: start, end_ms: end, num_buckets: numBuckets })
+        .then((r) => (Array.isArray(r) ? r : []))
+        .catch(() => [] as MessageTypeBucket[]),
+    ]);
     dispatch({
-      type: "BROWSE_RESULTS",
-      summaries: sums,
-      flightSummaries: flights,
-      openSkyFlights: openSkyTracks,
-      timeBuckets: buckets,
-      detectionSectors: sectors,
-      heatmapCells: heatmap,
-      rawMessageCount: rawCount,
-      openSkyStateCount: openSkyCount,
+      type: "TIME_BUCKETS",
+      seq,
+      rangeSeq,
+      timeBuckets: Array.isArray(timeResults) ? timeResults : [],
       messageTypeBuckets: typeResults,
     });
-    onSummariesLoaded?.(sums);
-  }, [granularity, timeMetric, onBrowse, onSummariesLoaded, receiverSourceId, receiverLat, receiverLon, dispatch, includeOpenSky]);
+  }
+
+  /** A new range that is already worth loading (refresh of a loaded range, zoom): counts and data together. */
+  function previewAndLoad(start: number, end: number) {
+    doPreview(start, end);
+    doLoad(start, end);
+  }
 
   function handlePresetClick(p: TimeRangePreset) {
     setPreset(p);
@@ -228,46 +275,49 @@ export function DBHistoryContent({
       const newStart = newEnd - PRESET_DURATIONS[p];
       setStartMs(newStart);
       setEndMs(newEnd);
-      doBrowse(newStart, newEnd);
+      doPreview(newStart, newEnd);
     }
   }
 
   function handleBrowse() {
-    doBrowse(startMs, endMs);
+    doPreview(startMs, endMs);
+  }
+
+  function handleLoad() {
+    if (range) doLoad(range.startMs, range.endMs);
   }
 
   function handleRefreshBrowse() {
+    // A preset re-anchors to "now" so the window slides forward.
+    let start = startMs;
+    let end = endMs;
     if (preset !== "custom") {
-      // Re-anchor to "now" so the window slides forward
-      const newEnd = Date.now();
-      const newStart = newEnd - PRESET_DURATIONS[preset];
-      setStartMs(newStart);
-      setEndMs(newEnd);
-      doBrowse(newStart, newEnd);
-    } else {
-      doBrowse(startMs, endMs);
+      end = Date.now();
+      start = end - PRESET_DURATIONS[preset];
+      setStartMs(start);
+      setEndMs(end);
     }
+    // Refresh keeps the step the panel is at: a preview stays a preview.
+    if (loaded || loading) previewAndLoad(start, end);
+    else doPreview(start, end);
   }
 
   function handleZoom(zoomStart: number, zoomEnd: number) {
+    // Zooming narrows a range already loaded, so it loads directly.
     setPreset("custom");
     setStartMs(zoomStart);
     setEndMs(zoomEnd);
-    doBrowse(zoomStart, zoomEnd);
+    previewAndLoad(zoomStart, zoomEnd);
   }
 
   function handleGranularityChange(g: TimeGranularity) {
     setGranularity(g);
-    if (browsing) {
-      doBrowse(startMs, endMs, g);
-    }
+    if (loaded) doTimeBuckets(g, timeMetric);
   }
 
   function handleTimeMetricChange(m: TimeDistributionMetric) {
     setTimeMetric(m);
-    if (browsing) {
-      doBrowse(startMs, endMs, granularity, m);
-    }
+    if (loaded) doTimeBuckets(granularity, m);
   }
 
   async function handleRefreshStats() {
@@ -339,7 +389,7 @@ export function DBHistoryContent({
 
     // Fast path: every receiver flight — single query joining positions with flights, filtered by time range
     if (selected.length === flightSummaries.length) {
-      const bytes = await getAllTrajectoriesArrow(startMs, endMs);
+      const bytes = await getAllTrajectoriesArrow(shownStartMs, shownEndMs);
       if (!(bytes instanceof ArrayBuffer) || bytes.byteLength === 0) return [];
       return arrowToTracks(bytes, flightSummaries);
     }
@@ -491,13 +541,13 @@ export function DBHistoryContent({
           {browsing && (
             <button
               onClick={handleRefreshBrowse}
-              disabled={loading}
+              disabled={loading || phase === "previewing"}
               data-testid="dbhist-refresh-btn"
               aria-label="Refresh time range"
               title="Refresh time range"
               className="text-slate-500 hover:text-slate-300 transition disabled:opacity-40 text-xs leading-none"
             >
-              {loading ? "…" : "↻"}
+              {loading || phase === "previewing" ? "…" : "↻"}
             </button>
           )}
         </div>
@@ -527,7 +577,7 @@ export function DBHistoryContent({
             onChange={(e) => {
               const on = e.target.checked;
               setIncludeOpenSky(on);
-              if (browsing) doBrowse(startMs, endMs, granularity, timeMetric, on);
+              if (loaded && range) doLoad(range.startMs, range.endMs, granularity, timeMetric, on);
             }}
             data-testid="dbhist-include-opensky"
             className="accent-amber-500"
@@ -567,19 +617,31 @@ export function DBHistoryContent({
           </div>
           <button
             onClick={handleBrowse}
-            disabled={loading}
+            disabled={phase === "previewing"}
             data-testid="dbhist-browse-btn"
-            className="px-2 py-0.5 text-xs bg-cyan-700 hover:bg-cyan-600 text-white rounded transition disabled:opacity-50"
+            title="Count what the range holds; Load then fetches flights and analytics"
+            className="px-2 py-0.5 text-xs bg-slate-700 hover:bg-slate-600 text-white rounded transition disabled:opacity-50"
           >
-            {loading ? "Loading…" : "Browse"}
+            {phase === "previewing" ? "Counting…" : "Browse"}
           </button>
         </div>
+      )}
+
+      {/* Browse: the range's counts, then Load */}
+      {browsing && (
+        <RangePreview
+          preview={preview}
+          error={previewError}
+          phase={phase}
+          formatTime={formatTime}
+          onLoad={handleLoad}
+        />
       )}
 
       {/* Results area */}
       {browsing && (
         <div className="flex flex-col gap-1 px-3 pb-2">
-          {flightRows.length === 0 && !loading && (
+          {flightRows.length === 0 && loaded && (
             <p className="text-xs text-slate-500 italic">No aircraft found.</p>
           )}
 
@@ -691,15 +753,19 @@ export function DBHistoryContent({
               tzName={resolvedTzName}
               zoneName={zoneName}
               detectionSectors={detectionSectors}
-              rangeMs={endMs - startMs}
+              rangeMs={shownEndMs - shownStartMs}
               onZoom={handleZoom}
               granularity={granularity}
               onGranularityChange={handleGranularityChange}
               heatmapCells={heatmapCells}
-              startMs={startMs}
-              endMs={endMs}
-              rawMessageCount={rawMessageCount}
-              openSkyStateCount={openSkyStateCount}
+              startMs={shownStartMs}
+              endMs={shownEndMs}
+              openSkyTracks={loadedOpenSkyTracks}
+              openSky={preview && {
+                states: preview.opensky_state_count,
+                tracks: preview.opensky_track_count,
+                trackPositions: preview.opensky_track_position_count,
+              }}
               timeMetric={timeMetric}
               onTimeMetricChange={handleTimeMetricChange}
               flightSummaries={flightSummaries}
@@ -707,9 +773,9 @@ export function DBHistoryContent({
             />
           )}
 
-          {/* Message Rates — statistics of per-second rates over the browsed
+          {/* Message Rates — statistics of per-second rates over the loaded
               range; the status-bar popover's DB view. Same level as Analytics.
-              Queries nothing until opened. */}
+              Queries nothing until opened, and nothing before Load. */}
           <details
             className="group border-t border-slate-800"
             data-testid="dbhist-message-rates"
@@ -719,14 +785,19 @@ export function DBHistoryContent({
               <span className="text-[10px] transition-transform duration-150 group-open:rotate-90">▶</span>
               Message Rates
             </summary>
-            <div className="px-3 pb-2">{ratesOpen && <RateStatsView state={rateStats} />}</div>
+            <div className="px-3 pb-2">
+              {ratesOpen && (loaded
+                ? <RateStatsView state={rateStats} />
+                : <p className="text-[10px] text-slate-500 italic" data-testid="dbhist-rates-wait">Load the range to see its message rates.</p>)}
+            </div>
           </details>
 
         </div>
       )}
 
-      {/* Rejected Positions — decode glitches the quarantine sweep set aside.
-          Mounted only while open, so a closed section costs no query. */}
+      {/* Rejected Positions — decode glitches the quarantine sweep set aside,
+          over the loaded range. Mounted only while open and loaded, so a
+          closed section, or a range not loaded yet, costs no query. */}
       <details
         className="group"
         data-testid="dbhist-rejected-positions"
@@ -737,10 +808,13 @@ export function DBHistoryContent({
           Rejected Positions
         </summary>
         <div className="mt-1 px-3">
-          {rejectedOpen && (
+          {rejectedOpen && !(loaded && range) && (
+            <p className="text-[10px] text-slate-500 italic pb-1" data-testid="dbhist-rejected-wait">Load a range to see its rejected positions.</p>
+          )}
+          {rejectedOpen && loaded && range && (
             <RejectedPositions
-              startMs={startMs}
-              endMs={endMs}
+              startMs={range.startMs}
+              endMs={range.endMs}
               formatTime={formatTime}
               shown={rejectedShown}
               onShownChange={onRejectedShownChange}

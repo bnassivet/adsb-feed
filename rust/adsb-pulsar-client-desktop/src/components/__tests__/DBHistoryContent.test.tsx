@@ -3,7 +3,7 @@ import { render, screen, waitFor, fireEvent, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { mockInvokeResponse, clearMockResponses } from "@/test/mocks/tauri";
 import { DBHistoryContent, INCLUDE_OPENSKY_FLIGHTS_KEY } from "../DBHistoryContent";
-import type { StorageStats, AircraftSummary, FlightSummary } from "@/lib/types";
+import type { StorageStats, AircraftSummary, FlightSummary, RangePreview } from "@/lib/types";
 import { tableToIPC, makeTable, vectorFromArray, Float64, Int32, Utf8, Bool, Int64 } from "apache-arrow";
 
 /** Build Arrow IPC bytes matching get_trajectories_batch_arrow output schema. */
@@ -115,7 +115,31 @@ function mockBrowseResponses(
   mockInvokeResponse("get_flight_summary_arrow", buildFlightSummaryIPC(flights));
   mockInvokeResponse("get_time_distribution", []);
   mockInvokeResponse("get_hourly_heatmap", []);
-  mockInvokeResponse("get_raw_message_count", 0);
+  mockInvokeResponse("get_range_preview", samplePreview);
+}
+
+const samplePreview: RangePreview = {
+  aircraft_count: 1,
+  flight_count: 1,
+  position_count: 42,
+  raw_message_count: 1234,
+  opensky_state_count: 0,
+  opensky_track_count: 0,
+  opensky_track_position_count: 0,
+  first_ms: 1705315800000,
+  last_ms: 1705316100000,
+};
+
+/**
+ * Browse a preset (counts only), then Load it: what one preset click did
+ * before Browse and Load were split. Waits for the preview, since Load stays
+ * disabled until there is one (a click on a disabled button is dropped).
+ */
+async function loadPreset(user: ReturnType<typeof userEvent.setup>, preset: string) {
+  await user.click(await screen.findByTestId(`dbhist-preset-${preset}`));
+  const load = await screen.findByTestId("dbhist-range-load");
+  await waitFor(() => expect(load).toBeEnabled());
+  await user.click(load);
 }
 
 beforeEach(() => {
@@ -168,29 +192,45 @@ describe("DBHistoryContent", () => {
     expect(screen.queryByTestId("dbhist-opensky-tracks")).toBeNull();
   });
 
-  it("counts OpenSky states over the browsed range", async () => {
+  it("Load re-reads the range's counts: OpenSky detail in Analytics, load-time figures in the preview", async () => {
     mockInvokeResponse("get_storage_stats", sampleStats);
     mockBrowseResponses();
-    let sent: { startMs: number; endMs: number } | undefined;
-    mockInvokeResponse("get_opensky_state_count", (args: unknown) => {
-      sent = args as { startMs: number; endMs: number };
-      return 456;
+    const sent: { startMs: number; endMs: number }[] = [];
+    let call = 0;
+    mockInvokeResponse("get_range_preview", (args: unknown) => {
+      sent.push(args as { startMs: number; endMs: number });
+      call++;
+      // The recorder keeps writing between Browse and Load.
+      return { ...samplePreview, raw_message_count: call === 1 ? 1234 : 1240, opensky_state_count: 456, opensky_track_count: 27, opensky_track_position_count: 5310 };
     });
     const user = userEvent.setup();
     render(<DBHistoryContent {...baseProps} />);
+    await loadPreset(user, "48h");
 
-    await waitFor(() => {
-      expect(screen.getByTestId("dbhist-preset-48h")).toBeInTheDocument();
-    });
-    await user.click(screen.getByTestId("dbhist-preset-48h"));
-
-    await waitFor(() => {
-      expect(screen.getByTestId("dbhist-summary-opensky")).toHaveTextContent("456");
-    });
-    expect(sent!.endMs - sent!.startMs).toBe(48 * 60 * 60 * 1000);
+    const tile = await screen.findByTestId("dbhist-summary-opensky");
+    expect(within(tile).getByTestId("dbhist-summary-opensky-states")).toHaveTextContent("456");
+    expect(within(tile).getByTestId("dbhist-summary-opensky-tracks")).toHaveTextContent("27");
+    expect(within(tile).getByTestId("dbhist-summary-opensky-track-positions")).toHaveTextContent("5,310");
+    await waitFor(() => expect(screen.getByTestId("dbhist-preview-raw")).toHaveTextContent("1,240"));
+    expect(sent).toHaveLength(2);
+    for (const r of sent) expect(r.endMs - r.startMs).toBe(48 * 60 * 60 * 1000);
     // Later tests read the first get_time_distribution call; leave none behind.
     const { invoke } = await import("@tauri-apps/api/core");
     (invoke as ReturnType<typeof vi.fn>).mockClear();
+  });
+
+  it("Load no longer counts raw messages or OpenSky states on its own", async () => {
+    mockInvokeResponse("get_storage_stats", sampleStats);
+    mockBrowseResponses();
+    const user = userEvent.setup();
+    render(<DBHistoryContent {...baseProps} />);
+    await screen.findByTestId("dbhist-preset-24h");
+    const before = await callCount();
+    await loadPreset(user, "24h");
+    await waitFor(() => expect(screen.getByText("TEST123")).toBeInTheDocument());
+    const calls = await callsSince(before);
+    expect(calls).not.toContain("get_raw_message_count");
+    expect(calls).not.toContain("get_opensky_state_count");
   });
 
   it("shows 'History unavailable' when storage returns error string", async () => {
@@ -243,7 +283,7 @@ describe("DBHistoryContent", () => {
     const onSummariesLoaded = vi.fn();
     const user = userEvent.setup();
     render(<DBHistoryContent {...baseProps} onSummariesLoaded={onSummariesLoaded} />);
-    await user.click(await screen.findByTestId("dbhist-preset-24h"));
+    await loadPreset(user, "24h");
 
     await waitFor(() => expect(onSummariesLoaded).toHaveBeenCalledWith([sampleSummary]));
   });
@@ -253,7 +293,7 @@ describe("DBHistoryContent", () => {
     mockBrowseResponses();
     const user = userEvent.setup();
     render(<DBHistoryContent {...baseProps} />);
-    await user.click(await screen.findByTestId("dbhist-preset-24h"));
+    await loadPreset(user, "24h");
     // Detection Range is the analytics block's last chart (needs a receiver).
     const detection = await screen.findByTestId("dbhist-analytics");
 
@@ -269,7 +309,7 @@ describe("DBHistoryContent", () => {
     mockBrowseResponses();
     const user = userEvent.setup();
     render(<DBHistoryContent {...baseProps} />);
-    await user.click(await screen.findByTestId("dbhist-preset-24h"));
+    await loadPreset(user, "24h");
     const analytics = await screen.findByTestId("dbhist-analytics");
     const rates = screen.getByTestId("dbhist-message-rates");
     expect(rates.parentElement).toBe(analytics.parentElement);
@@ -277,24 +317,26 @@ describe("DBHistoryContent", () => {
     expect(rates.tagName).toBe("DETAILS");
   });
 
-  it("Message Rates is closed by default and queries the browsed range once opened", async () => {
+  const rateStatsAnswer = {
+    resolution_s: 1,
+    bucket_width_ms: 300_000,
+    offline_gap_ms: 105_000,
+    summary: { mean: 12, stddev: 3, p05: 2, p50: 11, p95: 20, max: 31, active_seconds: 80_000, offline_seconds: 6_400 },
+    buckets: [{ bucket_ms: 0, mean: 12, stddev: 3, p05: 2, p50: 11, p95: 20, max: 31 }],
+    histogram: [{ lo: 0, hi: 10, count: 80_000 }],
+  };
+
+  it("Message Rates is closed by default and queries the loaded range once opened", async () => {
     mockInvokeResponse("get_storage_stats", sampleStats);
     mockBrowseResponses();
     const queries: { start_ms: number; end_ms: number; metric: string }[] = [];
     mockInvokeResponse("get_rate_stats", ({ query }: { query: { start_ms: number; end_ms: number; metric: string } }) => {
       queries.push(query);
-      return {
-        resolution_s: 1,
-        bucket_width_ms: 300_000,
-        offline_gap_ms: 105_000,
-        summary: { mean: 12, stddev: 3, p05: 2, p50: 11, p95: 20, max: 31, active_seconds: 80_000, offline_seconds: 6_400 },
-        buckets: [{ bucket_ms: 0, mean: 12, stddev: 3, p05: 2, p50: 11, p95: 20, max: 31 }],
-        histogram: [{ lo: 0, hi: 10, count: 80_000 }],
-      };
+      return rateStatsAnswer;
     });
     const user = userEvent.setup();
     render(<DBHistoryContent {...baseProps} />);
-    await user.click(await screen.findByTestId("dbhist-preset-24h"));
+    await loadPreset(user, "24h");
     const section = await screen.findByTestId("dbhist-message-rates");
     expect(section).not.toHaveAttribute("open");
     expect(queries).toHaveLength(0);
@@ -302,8 +344,35 @@ describe("DBHistoryContent", () => {
     await user.click(screen.getByText("Message Rates"));
     expect(await screen.findByTestId("rate-stats-table")).toBeInTheDocument();
     expect(queries.map((q) => q.metric).sort()).toEqual(["opensky_states", "positions", "raw_messages"]);
-    // The browsed range, not the popover's own.
+    // The loaded range, not the popover's own.
     expect(queries[0].end_ms - queries[0].start_ms).toBe(24 * 3_600_000);
+  });
+
+  it("Message Rates waits for Load, and a new preview does not query it", async () => {
+    mockInvokeResponse("get_storage_stats", sampleStats);
+    mockBrowseResponses();
+    const queries: { start_ms: number; end_ms: number }[] = [];
+    mockInvokeResponse("get_rate_stats", ({ query }: { query: { start_ms: number; end_ms: number } }) => {
+      queries.push(query);
+      return rateStatsAnswer;
+    });
+    const user = userEvent.setup();
+    render(<DBHistoryContent {...baseProps} />);
+    await user.click(await screen.findByTestId("dbhist-preset-1w"));
+    await waitFor(() => expect(screen.getByTestId("dbhist-range-load")).toBeEnabled());
+
+    await user.click(screen.getByText("Message Rates"));
+    expect(screen.getByTestId("dbhist-rates-wait")).toBeInTheDocument();
+    expect(queries).toHaveLength(0);
+
+    await user.click(screen.getByTestId("dbhist-range-load"));
+    expect(await screen.findByTestId("rate-stats-table")).toBeInTheDocument();
+    expect(queries[0].end_ms - queries[0].start_ms).toBe(7 * 24 * 3_600_000);
+
+    const asked = queries.length;
+    await user.click(screen.getByTestId("dbhist-preset-48h"));
+    await waitFor(() => expect(screen.getByTestId("dbhist-rates-wait")).toBeInTheDocument());
+    expect(queries).toHaveLength(asked);
   });
 
   it("Rejected Positions is closed by default and loads only once opened", async () => {
@@ -316,6 +385,20 @@ describe("DBHistoryContent", () => {
         reason: "out_of_range", distance_nm: 2402, rejected_at_ms: Date.now(),
       }],
     });
+    mockBrowseResponses();
+    const queries: { start_ms: number; end_ms: number }[] = [];
+    const answer = {
+      total: 1,
+      rows: [{
+        hex_ident: "4CAE9A", callsign: null, latitude: 83.72, longitude: 58.21,
+        altitude: 39000, timestamp_ms: Date.now() - 60_000, source_id: "dev",
+        reason: "out_of_range", distance_nm: 2402, rejected_at_ms: Date.now(),
+      }],
+    };
+    mockInvokeResponse("get_rejected_positions", ({ query }: { query: { start_ms: number; end_ms: number } }) => {
+      queries.push(query);
+      return answer;
+    });
     const user = userEvent.setup();
     render(<DBHistoryContent {...baseProps} />);
 
@@ -323,8 +406,37 @@ describe("DBHistoryContent", () => {
     expect(section).not.toHaveAttribute("open");
     expect(screen.queryByTestId("rejected-row")).not.toBeInTheDocument();
 
+    // Open before any Load: it waits, and queries nothing.
     await user.click(screen.getByText("Rejected Positions"));
+    expect(screen.getByTestId("dbhist-rejected-wait")).toBeInTheDocument();
+    expect(queries).toHaveLength(0);
+
+    await loadPreset(user, "24h");
     expect(await screen.findByTestId("rejected-row")).toHaveTextContent("4CAE9A");
+    expect(queries[0].end_ms - queries[0].start_ms).toBe(24 * 3_600_000);
+  });
+
+  it("Rejected Positions keeps the loaded range while the inputs are edited", async () => {
+    mockInvokeResponse("get_storage_stats", sampleStats);
+    mockBrowseResponses();
+    const queries: { start_ms: number; end_ms: number }[] = [];
+    mockInvokeResponse("get_rejected_positions", ({ query }: { query: { start_ms: number; end_ms: number } }) => {
+      queries.push(query);
+      return { total: 0, rows: [] };
+    });
+    const user = userEvent.setup();
+    render(<DBHistoryContent {...baseProps} />);
+    await user.click(await screen.findByTestId("dbhist-preset-custom"));
+    await user.click(screen.getByTestId("dbhist-browse-btn"));
+    await waitFor(() => expect(screen.getByTestId("dbhist-range-load")).toBeEnabled());
+    await user.click(screen.getByTestId("dbhist-range-load"));
+    await user.click(screen.getByText("Rejected Positions"));
+    await waitFor(() => expect(queries).toHaveLength(1));
+
+    const start = screen.getByLabelText("Start");
+    fireEvent.change(start, { target: { value: "2020-01-01T00:00" } });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(queries).toHaveLength(1);
   });
 
   it("Rejected Positions hands map show/hide to the page", async () => {
@@ -345,12 +457,153 @@ describe("DBHistoryContent", () => {
         onRejectedShownChange={onRejectedShownChange}
       />
     );
+    mockBrowseResponses();
+    await loadPreset(user, "24h");
     await user.click(await screen.findByText("Rejected Positions"));
     await user.click(await screen.findByRole("button", { name: "Show all" }));
     expect(onRejectedShownChange).toHaveBeenLastCalledWith([row]);
   });
 
-  it("clicking a preset triggers browse with flight summaries", async () => {
+  /** The invoke calls made since `from` (the mock keeps every earlier test's). */
+  async function callsSince(from: number): Promise<string[]> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return (invoke as ReturnType<typeof vi.fn>).mock.calls.slice(from).map((c: unknown[]) => c[0] as string);
+  }
+  async function callCount(): Promise<number> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return (invoke as ReturnType<typeof vi.fn>).mock.calls.length;
+  }
+  const HEAVY = ["get_aircraft_summary_arrow", "get_flight_summary_arrow", "get_hourly_heatmap", "get_detection_range", "get_time_distribution"];
+
+  it("a preset click previews the range: counts only, nothing computed", async () => {
+    mockInvokeResponse("get_storage_stats", sampleStats);
+    mockBrowseResponses();
+    const onBrowse = vi.fn();
+    const user = userEvent.setup();
+    render(<DBHistoryContent {...baseProps} onBrowse={onBrowse} receiverLat={45} receiverLon={-73} />);
+    await screen.findByTestId("dbhist-preset-48h");
+
+    const before = await callCount();
+    await user.click(screen.getByTestId("dbhist-preset-48h"));
+
+    await waitFor(() => expect(screen.getByTestId("dbhist-preview-raw")).toHaveTextContent("1,234"));
+    const calls = await callsSince(before);
+    expect(calls).toContain("get_range_preview");
+    expect(calls.filter((c) => HEAVY.includes(c))).toEqual([]);
+    expect(onBrowse).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("dbhist-track-list")).not.toBeInTheDocument();
+    expect(screen.getByTestId("dbhist-range-load")).toBeEnabled();
+  });
+
+  it("previews the preset's whole range", async () => {
+    mockInvokeResponse("get_storage_stats", sampleStats);
+    mockBrowseResponses();
+    let sent: { startMs: number; endMs: number } | undefined;
+    mockInvokeResponse("get_range_preview", (args: unknown) => {
+      sent = args as { startMs: number; endMs: number };
+      return samplePreview;
+    });
+    const user = userEvent.setup();
+    render(<DBHistoryContent {...baseProps} />);
+    await user.click(await screen.findByTestId("dbhist-preset-1w"));
+    await waitFor(() => expect(sent).toBeDefined());
+    expect(sent!.endMs - sent!.startMs).toBe(7 * 24 * 60 * 60 * 1000);
+  });
+
+  it("Load computes what the preview did not", async () => {
+    mockInvokeResponse("get_storage_stats", sampleStats);
+    mockBrowseResponses();
+    const user = userEvent.setup();
+    render(<DBHistoryContent {...baseProps} receiverLat={45} receiverLon={-73} />);
+    await screen.findByTestId("dbhist-preset-24h");
+    mockInvokeResponse("get_detection_range", []);
+
+    const before = await callCount();
+    await loadPreset(user, "24h");
+    await waitFor(() => expect(screen.getByText("TEST123")).toBeInTheDocument());
+    const calls = await callsSince(before);
+    for (const c of HEAVY) expect(calls).toContain(c);
+  });
+
+  it("lists the flights before the charts' queries answer", async () => {
+    mockInvokeResponse("get_storage_stats", sampleStats);
+    mockBrowseResponses();
+    // The charts' queries hang until released; the flight list's does not.
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const held = (answer: unknown) => async () => { await gate; return answer; };
+    mockInvokeResponse("get_aircraft_summary_arrow", held(buildAircraftSummaryIPC([sampleSummary])));
+    mockInvokeResponse("get_time_distribution", held([{ bucket_ms: 1705315800000, count: 3 }]));
+    mockInvokeResponse("get_hourly_heatmap", held([]));
+    mockInvokeResponse("get_message_type_distribution", held([]));
+    const user = userEvent.setup();
+    render(<DBHistoryContent {...baseProps} />);
+    await loadPreset(user, "24h");
+
+    expect(await screen.findByText("TEST123")).toBeInTheDocument();
+    expect(screen.queryByTestId("dbhist-analytics")).not.toBeInTheDocument();
+    // Still loading: what follows Load waits for all of it.
+    expect(screen.getByTestId("dbhist-range-load")).toHaveTextContent("Loading…");
+
+    release();
+    expect(await screen.findByTestId("dbhist-analytics")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("dbhist-range-load")).toHaveTextContent("Reload"));
+  });
+
+  it("says when the preview failed, and still allows a load", async () => {
+    mockInvokeResponse("get_storage_stats", sampleStats);
+    mockBrowseResponses();
+    mockInvokeResponse("get_range_preview", () => {
+      throw new Error("preview boom");
+    });
+    const user = userEvent.setup();
+    render(<DBHistoryContent {...baseProps} />);
+    await loadPreset(user, "24h");
+    expect(screen.getByTestId("dbhist-preview-error")).toHaveTextContent("preview boom");
+    await waitFor(() => expect(screen.getByText("TEST123")).toBeInTheDocument());
+  });
+
+  it("a new preview clears the flights an earlier load listed", async () => {
+    mockInvokeResponse("get_storage_stats", sampleStats);
+    mockBrowseResponses();
+    const user = userEvent.setup();
+    render(<DBHistoryContent {...baseProps} />);
+    await loadPreset(user, "24h");
+    await waitFor(() => expect(screen.getByTestId("dbhist-track-list")).toBeInTheDocument());
+
+    await user.click(screen.getByTestId("dbhist-preset-48h"));
+    await waitFor(() => expect(screen.queryByTestId("dbhist-track-list")).not.toBeInTheDocument());
+    expect(screen.queryByTestId("dbhist-analytics")).not.toBeInTheDocument();
+  });
+
+  it("a granularity or metric change re-queries only the histogram", async () => {
+    mockInvokeResponse("get_storage_stats", sampleStats);
+    mockBrowseResponses();
+    mockInvokeResponse("get_time_distribution", [{ bucket_ms: Date.now() - 3_600_000, count: 3 }]);
+    const user = userEvent.setup();
+    render(<DBHistoryContent {...baseProps} />);
+    await loadPreset(user, "24h");
+    await screen.findByTestId("dbhist-gran-4h");
+
+    let before = await callCount();
+    await user.click(screen.getByTestId("dbhist-gran-4h"));
+    await waitFor(async () => expect(await callsSince(before)).toContain("get_time_distribution"));
+    let calls = await callsSince(before);
+    expect(new Set(calls)).toEqual(new Set(["get_time_distribution", "get_message_type_distribution"]));
+    const { invoke } = await import("@tauri-apps/api/core");
+    const dist = (invoke as ReturnType<typeof vi.fn>).mock.calls.findLast((c: unknown[]) => c[0] === "get_time_distribution");
+    expect(dist![1].query.num_buckets).toBe(6);
+
+    before = await callCount();
+    await user.click(screen.getByTestId("dbhist-metric-aircraft"));
+    await waitFor(async () => expect(await callsSince(before)).toContain("get_time_distribution"));
+    calls = await callsSince(before);
+    expect(new Set(calls)).toEqual(new Set(["get_time_distribution", "get_message_type_distribution"]));
+    // The flight list was not fetched again.
+    expect(screen.getByText("TEST123")).toBeInTheDocument();
+  });
+
+  it("loading a preset lists its flights", async () => {
     mockInvokeResponse("get_storage_stats", sampleStats);
     mockBrowseResponses();
 
@@ -361,7 +614,7 @@ describe("DBHistoryContent", () => {
       expect(screen.getByTestId("dbhist-preset-24h")).toBeInTheDocument();
     });
 
-    await user.click(screen.getByTestId("dbhist-preset-24h"));
+    await loadPreset(user, "24h");
 
     await waitFor(() => {
       expect(screen.getByText("TEST123")).toBeInTheDocument();
@@ -408,6 +661,8 @@ describe("DBHistoryContent", () => {
     expect(screen.getByTestId("dbhist-browse-btn")).toBeInTheDocument();
 
     await user.click(screen.getByTestId("dbhist-browse-btn"));
+    await waitFor(() => expect(screen.getByTestId("dbhist-range-load")).toBeEnabled());
+    await user.click(screen.getByTestId("dbhist-range-load"));
 
     await waitFor(() => {
       expect(screen.getByText("TEST123")).toBeInTheDocument();
@@ -441,7 +696,7 @@ describe("DBHistoryContent", () => {
     await waitFor(() => {
       expect(screen.getByTestId("dbhist-preset-24h")).toBeInTheDocument();
     });
-    await user.click(screen.getByTestId("dbhist-preset-24h"));
+    await loadPreset(user, "24h");
 
     await waitFor(() => {
       expect(screen.getByTestId("dbhist-load-A1B2C3_0")).toBeInTheDocument();
@@ -474,7 +729,7 @@ describe("DBHistoryContent", () => {
     await waitFor(() => {
       expect(screen.getByTestId("dbhist-preset-24h")).toBeInTheDocument();
     });
-    await user.click(screen.getByTestId("dbhist-preset-24h"));
+    await loadPreset(user, "24h");
 
     await waitFor(() => {
       expect(screen.getByTestId("dbhist-track-list")).toBeInTheDocument();
@@ -497,7 +752,7 @@ describe("DBHistoryContent", () => {
     await waitFor(() => {
       expect(screen.getByTestId("dbhist-preset-24h")).toBeInTheDocument();
     });
-    await user.click(screen.getByTestId("dbhist-preset-24h"));
+    await loadPreset(user, "24h");
 
     await waitFor(() => {
       expect(screen.getByTestId("dbhist-clear-btn")).toBeInTheDocument();
@@ -518,7 +773,7 @@ describe("DBHistoryContent", () => {
       expect(screen.getByTestId("dbhist-preset-48h")).toBeInTheDocument();
     });
 
-    await user.click(screen.getByTestId("dbhist-preset-48h"));
+    await loadPreset(user, "48h");
 
     await waitFor(() => {
       expect(onBrowse).toHaveBeenCalledWith(
@@ -558,7 +813,7 @@ describe("DBHistoryContent", () => {
     });
 
     // Click 24h to trigger initial browse
-    await user.click(screen.getByTestId("dbhist-preset-24h"));
+    await loadPreset(user, "24h");
 
     await waitFor(() => {
       expect(onBrowse).toHaveBeenCalledTimes(1);
@@ -603,7 +858,7 @@ describe("DBHistoryContent", () => {
       expect(screen.getByTestId("dbhist-preset-24h")).toBeInTheDocument();
     });
 
-    await user.click(screen.getByTestId("dbhist-preset-24h"));
+    await loadPreset(user, "24h");
 
     await waitFor(() => {
       const calls = (invoke as ReturnType<typeof vi.fn>).mock.calls;
@@ -624,7 +879,7 @@ describe("DBHistoryContent", () => {
     const user = userEvent.setup();
     render(<DBHistoryContent {...baseProps} receiverLat={45} receiverLon={-73} />);
     await waitFor(() => expect(screen.getByTestId("dbhist-preset-24h")).toBeInTheDocument());
-    await user.click(screen.getByTestId("dbhist-preset-24h"));
+    await loadPreset(user, "24h");
 
     await waitFor(() => {
       const calls = (invoke as ReturnType<typeof vi.fn>).mock.calls;
@@ -645,7 +900,7 @@ describe("DBHistoryContent", () => {
       <DBHistoryContent {...baseProps} receiverSourceId="pi-a" receiverLat={45} receiverLon={-73} />
     );
     await waitFor(() => expect(screen.getByTestId("dbhist-preset-24h")).toBeInTheDocument());
-    await user.click(screen.getByTestId("dbhist-preset-24h"));
+    await loadPreset(user, "24h");
 
     await waitFor(() => {
       const calls = (invoke as ReturnType<typeof vi.fn>).mock.calls;
@@ -666,7 +921,7 @@ describe("DBHistoryContent", () => {
     const user = userEvent.setup();
     render(<DBHistoryContent {...baseProps} receiverSourceId="pi-b" />);
     await waitFor(() => expect(screen.getByTestId("dbhist-preset-24h")).toBeInTheDocument());
-    await user.click(screen.getByTestId("dbhist-preset-24h"));
+    await loadPreset(user, "24h");
 
     await waitFor(() => {
       const calls = (invoke as ReturnType<typeof vi.fn>).mock.calls;
@@ -689,7 +944,7 @@ describe("DBHistoryContent", () => {
     const user = userEvent.setup();
     render(<DBHistoryContent {...baseProps} />);
     await waitFor(() => expect(screen.getByTestId("dbhist-preset-24h")).toBeInTheDocument());
-    await user.click(screen.getByTestId("dbhist-preset-24h"));
+    await loadPreset(user, "24h");
 
     await waitFor(() => {
       const calls = (invoke as ReturnType<typeof vi.fn>).mock.calls;
@@ -710,7 +965,7 @@ describe("DBHistoryContent", () => {
     const user = userEvent.setup();
     render(<DBHistoryContent {...baseProps} />);
     await waitFor(() => expect(screen.getByTestId("dbhist-preset-24h")).toBeInTheDocument());
-    await user.click(screen.getByTestId("dbhist-preset-24h"));
+    await loadPreset(user, "24h");
 
     await waitFor(() => expect(screen.getByText("TEST123")).toBeInTheDocument());
     expect(screen.queryByTestId("msgtype-distribution")).not.toBeInTheDocument();
@@ -753,7 +1008,7 @@ describe("DBHistoryContent", () => {
     await waitFor(() => {
       expect(screen.getByTestId("dbhist-preset-24h")).toBeInTheDocument();
     });
-    await user.click(screen.getByTestId("dbhist-preset-24h"));
+    await loadPreset(user, "24h");
 
     await waitFor(() => {
       expect(screen.getByText("TEST123")).toBeInTheDocument();
@@ -784,7 +1039,7 @@ describe("DBHistoryContent multi-selection", () => {
     await waitFor(() => {
       expect(screen.getByTestId("dbhist-preset-24h")).toBeInTheDocument();
     });
-    await user.click(screen.getByTestId("dbhist-preset-24h"));
+    await loadPreset(user, "24h");
 
     await waitFor(() => {
       expect(screen.getByTestId("dbhist-track-list")).toBeInTheDocument();
@@ -917,7 +1172,7 @@ describe("DBHistoryContent flight segmentation", () => {
     await waitFor(() => {
       expect(screen.getByTestId("dbhist-preset-24h")).toBeInTheDocument();
     });
-    await user.click(screen.getByTestId("dbhist-preset-24h"));
+    await loadPreset(user, "24h");
 
     await waitFor(() => {
       expect(screen.getByTestId("dbhist-check-A1B2C3_0")).toBeInTheDocument();
@@ -938,7 +1193,7 @@ describe("DBHistoryContent flight segmentation", () => {
     await waitFor(() => {
       expect(screen.getByTestId("dbhist-preset-24h")).toBeInTheDocument();
     });
-    await user.click(screen.getByTestId("dbhist-preset-24h"));
+    await loadPreset(user, "24h");
 
     await waitFor(() => {
       expect(screen.getByTestId("dbhist-check-A1B2C3_0")).toBeInTheDocument();
@@ -981,7 +1236,7 @@ describe("DBHistoryContent flight segmentation", () => {
     await waitFor(() => {
       expect(screen.getByTestId("dbhist-preset-24h")).toBeInTheDocument();
     });
-    await user.click(screen.getByTestId("dbhist-preset-24h"));
+    await loadPreset(user, "24h");
 
     await waitFor(() => {
       expect(screen.getByTestId("dbhist-load-A1B2C3_0")).toBeInTheDocument();
@@ -1028,7 +1283,7 @@ describe("DBHistoryContent flight segmentation", () => {
     await waitFor(() => {
       expect(screen.getByTestId("dbhist-preset-24h")).toBeInTheDocument();
     });
-    await user.click(screen.getByTestId("dbhist-preset-24h"));
+    await loadPreset(user, "24h");
 
     await waitFor(() => {
       expect(screen.getByTestId("dbhist-load-A1B2C3_0")).toBeInTheDocument();
@@ -1078,6 +1333,8 @@ describe("DBHistoryContent — display time zone", () => {
     fireEvent.change(end, { target: { value: "2024-01-15T12:00" } });
     expect(start.value).toBe("2024-01-15T10:00");
     await user.click(screen.getByTestId("dbhist-browse-btn"));
+    await waitFor(() => expect(screen.getByTestId("dbhist-range-load")).toBeEnabled());
+    await user.click(screen.getByTestId("dbhist-range-load"));
     await waitFor(() => expect(sent.start_ms).toBe(Date.UTC(2024, 0, 15, 10)));
     expect(sent.end_ms).toBe(Date.UTC(2024, 0, 15, 12));
   });
@@ -1097,7 +1354,7 @@ describe("DBHistoryContent — display time zone", () => {
     render(<DBHistoryContent {...baseProps} />);
     await waitFor(() => expect(screen.getByTestId("dbhist-tz")).toBeInTheDocument());
     await user.click(screen.getByTestId("dbhist-tz-source"));
-    await user.click(screen.getByTestId("dbhist-preset-24h"));
+    await loadPreset(user, "24h");
     await waitFor(() => expect(screen.getByTestId("heatmap-zone")).toHaveTextContent("Pacific/Kiritimati"));
     await user.click(screen.getByTestId("dbhist-tz-utc"));
     await waitFor(() => expect(screen.getByTestId("heatmap-zone")).toHaveTextContent("UTC"));
@@ -1122,7 +1379,7 @@ describe("DBHistoryContent flight list grid", () => {
     const user = userEvent.setup();
     render(<DBHistoryContent {...baseProps} {...props} />);
     await waitFor(() => expect(screen.getByTestId("dbhist-preset-24h")).toBeInTheDocument());
-    await user.click(screen.getByTestId("dbhist-preset-24h"));
+    await loadPreset(user, "24h");
     await waitFor(() => expect(screen.getByTestId("dbhist-load-A1B2C3_0")).toBeInTheDocument());
     return user;
   }
@@ -1250,7 +1507,7 @@ describe("DBHistoryContent flight sources", () => {
     const user = userEvent.setup();
     render(<DBHistoryContent {...baseProps} {...props} />);
     await waitFor(() => expect(screen.getByTestId("dbhist-preset-24h")).toBeInTheDocument());
-    await user.click(screen.getByTestId("dbhist-preset-24h"));
+    await loadPreset(user, "24h");
     await waitFor(() => expect(screen.getByTestId("dbhist-load-A1B2C3_0")).toBeInTheDocument());
     return user;
   }

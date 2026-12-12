@@ -746,6 +746,26 @@ export interface RecordingState {
   record_raw: boolean;
 }
 
+/**
+ * What a time range holds, counted without computing anything from it: the DB
+ * History Browse step, shown before Load runs the analytics. Mirrors the
+ * engine's `RangePreview`. `flight_count` uses the flight list's overlap rule,
+ * so it is the length of the list Load returns.
+ */
+export interface RangePreview {
+  aircraft_count: number;
+  flight_count: number;
+  position_count: number;
+  raw_message_count: number;
+  opensky_state_count: number;
+  opensky_track_count: number;
+  /** Waypoints those OpenSky tracks carry (sum of their `waypoint_count`). */
+  opensky_track_position_count: number;
+  /** First and last receiver position inside the range; null when empty. */
+  first_ms: number | null;
+  last_ms: number | null;
+}
+
 /** Storage statistics. */
 export interface StorageStats {
   row_count: number;

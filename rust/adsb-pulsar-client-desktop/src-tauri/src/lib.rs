@@ -216,6 +216,7 @@ pub fn run() {
             commands::get_raw_messages_arrow,
             commands::set_raw_watch,
             commands::get_opensky_aircraft_states,
+            commands::get_range_preview,
             commands::get_raw_message_count,
             commands::get_opensky_state_count,
             commands::query_opensky_history_arrow,

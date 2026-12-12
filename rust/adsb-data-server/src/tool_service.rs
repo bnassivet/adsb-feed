@@ -9,8 +9,8 @@
 use adsb_data_engine::SharedStorage;
 use adsb_data_engine::{
     AircraftSummary, EventOfInterest, EventOfInterestQuery, FlightSummary, FlightSummaryQuery,
-    HourlyHeatmapCell, HourlyHeatmapQuery, MessageTypeBucket, PositionRecord, RateStats,
-    RateStatsQuery, Scenario, ScenarioWithTracks, StorageStats, TimeDistributionBucket,
+    HourlyHeatmapCell, HourlyHeatmapQuery, MessageTypeBucket, PositionRecord, RangePreview,
+    RateStats, RateStatsQuery, Scenario, ScenarioWithTracks, StorageStats, TimeDistributionBucket,
     TimeDistributionQuery, TrajectoryQuery, WeatherSnapshotKey, WeatherSnapshotMeta,
     WeatherSnapshotQuery, WeatherSnapshotRecord,
 };
@@ -121,6 +121,22 @@ pub async fn get_hourly_heatmap(
     s.get_hourly_heatmap(query).await.map_err(|e| e.to_string())
 }
 
+/// What `[start_ms, end_ms]` holds, counted without computing anything from
+/// it: the DB History panel's Browse step, before Load runs the analytics.
+pub async fn get_range_preview(
+    storage: &SharedStorage,
+    start_ms: i64,
+    end_ms: i64,
+) -> Result<RangePreview, String> {
+    let guard = storage.read().await;
+    let s = guard
+        .as_ref()
+        .ok_or_else(|| STORAGE_UNAVAILABLE.to_string())?;
+    s.get_range_preview(start_ms, end_ms)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Query user-created events of interest.
 pub async fn get_events_of_interest(
     storage: &SharedStorage,
@@ -218,6 +234,24 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(err, STORAGE_UNAVAILABLE);
+    }
+
+    #[tokio::test]
+    async fn range_preview_unavailable_when_none() {
+        let err = get_range_preview(&empty_storage(), 0, 60_000)
+            .await
+            .unwrap_err();
+        assert_eq!(err, STORAGE_UNAVAILABLE);
+    }
+
+    #[tokio::test]
+    async fn range_preview_against_real_storage() {
+        let handle =
+            adsb_data_engine::StorageHandle::open(adsb_data_engine::StorageConfig::default())
+                .expect("open in-memory storage");
+        let storage: SharedStorage = Arc::new(RwLock::new(Some(handle)));
+        let preview = get_range_preview(&storage, 0, 60_000).await.unwrap();
+        assert_eq!(preview, RangePreview::default());
     }
 
     #[tokio::test]

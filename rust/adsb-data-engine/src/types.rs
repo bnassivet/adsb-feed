@@ -855,6 +855,36 @@ pub struct FlightSummaryQuery {
     pub end_ms: Option<i64>,
 }
 
+/// What a time range holds, counted without computing anything from it: the
+/// DB History panel's Browse step, shown before Load runs the analytics.
+///
+/// Flights use the flight list's overlap rule, so `flight_count` is the length
+/// of the list Load returns; every other count is rows whose time is inside
+/// the range.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RangePreview {
+    /// Distinct aircraft among the overlapping flights.
+    pub aircraft_count: u64,
+    /// Receiver flights overlapping the range (`flights` table).
+    pub flight_count: u64,
+    /// Receiver positions inside the range.
+    pub position_count: u64,
+    /// Raw SBS-1 lines inside the range.
+    pub raw_message_count: u64,
+    /// OpenSky state vectors whose position time is inside the range.
+    #[serde(default)]
+    pub opensky_state_count: u64,
+    /// OpenSky `/tracks` flights overlapping the range.
+    #[serde(default)]
+    pub opensky_track_count: u64,
+    /// Waypoints those tracks carry (sum of their `waypoint_count`).
+    #[serde(default)]
+    pub opensky_track_position_count: u64,
+    /// First and last receiver position inside the range; `None` when empty.
+    pub first_ms: Option<i64>,
+    pub last_ms: Option<i64>,
+}
+
 /// Category of status event.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

@@ -261,6 +261,7 @@ The stored value is always UTC epoch milliseconds regardless of input timezone.
 | `query_raw_messages` | `RawMessageQuery` | `Vec<RawSbsRecord>` | Raw SBS-1 lines for a specific aircraft and time window (limit 10 000). |
 | `get_raw_messages_arrow` | `RawMessageQuery` | `Vec<u8>` (IPC) | Same as `query_raw_messages` but returns Arrow IPC bytes. |
 | `get_raw_message_count` | `start_ms?, end_ms?` | `u64` | Count raw messages in optional time window. |
+| `get_range_preview` | `start_ms, end_ms` | `RangePreview` | What a range holds, counted only: flights overlapping it (the flight list's rule) and distinct aircraft among them, positions with first/last time, raw messages, OpenSky states, tracks and the waypoints those tracks carry (0 without those tables). Each `COUNT(*)` costs what its `WHERE` scans: row groups outside the range are skipped by their zone maps (min/max), not by the ART indexes, which DuckDB never uses for ranges. One `COUNT` statement per table, since in remote mode several Quack-backed views in one statement fail with *"Multiple streaming scans"*. `storage/range_preview.rs`; the desktop DB History panel's Browse step. |
 | `checkpoint` | — | `()` | Flush the WAL to disk (`CHECKPOINT`). Called before releasing the connection or exporting. |
 | `export_database` | `target_path: PathBuf` | `()` | Copy both tables to a new DuckDB file via `ATTACH` + `CREATE TABLE AS` + `DETACH`. Runs within the active connection — recording continues uninterrupted. Overwrites target if it exists; creates parent directories as needed. |
 
@@ -468,6 +469,7 @@ dump1090 TCP stream (SBS-1 text)
     get_hourly_heatmap                  get_time_distribution
     get_aircraft_summary                get_stats / prune
     get_flight_summary                  checkpoint / export_database
+    get_range_preview
     *_arrow variants (IPC bytes)        move_database_to_snapshot
           │
           ▼
@@ -645,6 +647,22 @@ one (HTTP 500). Measured with `examples/quack_serve_probe.rs` against
 
 The views are why remote mode still cannot join two observed tables: a query
 that wants the pushdown must name the remote catalog itself.
+
+**Two queries do: `get_detection_range` and `get_hourly_heatmap`.** The first
+joins `positions`, `receiver_locations` and `flights`, the second `positions`,
+`raw_messages` and `flights`. Through the views both failed, and the desktop's
+radar and heatmap were silently empty in remote mode. They now take their table
+names from `observed_tables(is_remote)` (`edge.` remote, nothing embedded), so
+the server runs each whole and only the aggregated rows travel (30 days on the
+real recorder: 138 ms and 53 ms).
+
+**A pushed-down statement drops its bound parameters** (*"Values were not
+provided for the following parameters"*). Both queries therefore write their
+values into the SQL: times as integers, the fallback position checked finite,
+the receiver id quoted (`receivers::sql_text`). Tests pin the quoting and the
+refusal of a non-finite position, and `a_remote_client_gets_detection_range_and_heatmap_over_quack`
+compares remote with embedded. `examples/load_timing_probe.rs` times every
+DB History Load query over Quack.
 
 ### Quack: closing
 
