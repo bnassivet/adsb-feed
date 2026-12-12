@@ -14,6 +14,7 @@ import type {
   WeatherServiceView,
 } from "@/lib/weather";
 import type { WeatherHistoryView } from "@/lib/weather-history";
+import type { MapTheme } from "@/lib/colors";
 
 const TONE_CLASS: Record<ServiceTone, string> = {
   ok: "text-slate-500",
@@ -37,6 +38,14 @@ export interface WeatherControlsProps {
   /** The wind speed as a colour field under the particles. */
   showField: boolean;
   onToggleField: () => void;
+  /** The map theme the opacities below belong to: each theme keeps its own. */
+  theme?: MapTheme;
+  /** Opacity of the particles, 0 to 1. */
+  particlesOpacity: number;
+  onParticlesOpacityChange: (opacity: number) => void;
+  /** Opacity of the speed field, 0 to 1. */
+  fieldOpacity: number;
+  onFieldOpacityChange: (opacity: number) => void;
   /** Pressure levels in the held snapshot, lowest altitude first. */
   levels: number[];
   availability: WeatherAvailability;
@@ -62,6 +71,35 @@ export interface WeatherControlsProps {
    * whichever value happens to be non-null.
    */
   history?: WeatherHistoryView;
+}
+
+/** One representation's opacity, in percent steps of 5, as the other layers' sliders. */
+function OpacitySlider({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  onChange: (opacity: number) => void;
+}) {
+  const percent = Math.round(value * 100);
+  return (
+    <label className="flex items-center gap-2 text-[11px] text-slate-500">
+      <span className="w-20 shrink-0">{label}</span>
+      <input
+        type="range"
+        min={0}
+        max={100}
+        step={5}
+        value={percent}
+        onChange={(e) => onChange(Number(e.target.value) / 100)}
+        aria-label={`${label} opacity`}
+        className="flex-1 accent-sky-500"
+      />
+      <span className="w-8 text-right tabular-nums">{percent}%</span>
+    </label>
+  );
 }
 
 /** What the layer is showing, for a recorded hour rather than the live one. */
@@ -109,6 +147,11 @@ export function WeatherControls({
   onToggleParticles,
   showField,
   onToggleField,
+  theme,
+  particlesOpacity,
+  onParticlesOpacityChange,
+  fieldOpacity,
+  onFieldOpacityChange,
   levels,
   availability,
   validTimeMs,
@@ -235,6 +278,18 @@ export function WeatherControls({
               <span>Speed field</span>
             </label>
           </div>
+
+          {(showParticles || showField) && (
+            <div className="flex flex-col gap-1">
+              {showParticles && (
+                <OpacitySlider label="Particles" value={particlesOpacity} onChange={onParticlesOpacityChange} />
+              )}
+              {showField && (
+                <OpacitySlider label="Speed field" value={fieldOpacity} onChange={onFieldOpacityChange} />
+              )}
+              {theme && <p className="text-[10px] text-slate-600">For the {theme} map</p>}
+            </div>
+          )}
 
           {/* `describeValidity` measures against the wall clock, which says
               nothing useful about a week-old hour — and "valid 6 d ago" would

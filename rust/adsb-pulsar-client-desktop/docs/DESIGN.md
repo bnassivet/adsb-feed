@@ -5589,7 +5589,7 @@ last browsed window. The weather then describes the page's window, not the panel
 | `hooks/useWeatherSnapshot.ts` | Hydrate, `adsb:weather`, re-check availability on `adsb:status`; the service view from `adsb:weather-service`, and the pending enable/disable request |
 | `lib/weather-history.ts` | Reading *recorded* weather: payload validation, nearest recorded hour, the analysis span, `weatherTimesFor`, the two mode selectors, the bounded LRU |
 | `hooks/useHistoricalWeather.ts` | Two instants in, two slots out. A sibling of `useWeatherSnapshot`, never an extension: pull-by-time versus push, and the consumer needs two weathers at once |
-| `components/WeatherControls.tsx` | Toggle, level picker, Barbs / Particles / Speed field display toggles, validity, stale badge, credit; the *Fetch weather* switch and service status |
+| `components/WeatherControls.tsx` | Toggle, level picker, Barbs / Particles / Speed field display toggles, Particles / Speed field opacity sliders, validity, stale badge, credit; the *Fetch weather* switch and service status |
 | `lib/map-gl/layers/weather.ts` `windBarbData` / `windBarbLayer` | One barb per grid point at the level's altitude, MSL pressure tooltip |
 | `lib/wind-particles.ts` | Field sampler, particle simulation, speed buckets and colours — pure, unit-tested |
 | `lib/map-gl/layers/weather.ts` `WindTrails` / `windParticleLayer` / `screenSpawner` | Particle trails as a binary deck.gl `LineLayer`, rewritten every frame (MapGlInner → *Wind particles*) |
@@ -5657,8 +5657,8 @@ Known limit: view bounds that cross the antimeridian are not handled; a ±300 NM
 reach it in practice.
 
 **Speed field.** The Windy look: the wind speed as a colour field under the particles, which
-then turn one neutral colour per theme (`PARTICLE_NEUTRAL`), because the field carries the
-speed and the particles only the flow. Off by default (`adsb-weather-field`).
+then turn one neutral colour, white (`PARTICLE_NEUTRAL`), because the field carries the
+speed and the particles only the flow. Off by default (`adsb-weather-field`, per map theme: see below).
 
 - **Built once per snapshot and level**, in a `useMemo`, never per frame. `windFieldLayer` keeps
   one `ImageData` per raster in a `WeakMap`: the deck layers are rebuilt on every bearing or
@@ -5676,9 +5676,42 @@ speed and the particles only the flow. Off by default (`adsb-weather-field`).
   is an experimental prop.)
 - **Ramp**: 0–120 kt in 20 kt stops, the particle buckets' hues plus a purple jet core, shared
   by the image and the legend (`WIND_SPEED_RAMP`), and the same for both themes; the layer's
-  opacity (0.55) lets the base map through.
+  opacity (default 0.55, `WIND_FIELD_OPACITY`) lets the base map through.
 - **At the level's altitude**, like the barbs and particles: four 3D corners and the shared
   `modelMatrix`. It is the last ground layer, so the particles are slotted in right above it.
+
+**Particle colours are the same on both maps** (`PARTICLE_COLORS`, `PARTICLE_NEUTRAL`: light
+blues to red by speed, white over the field). The light map once had a dark scheme of its own
+(slate, near-black neutral), on the rule "dark ink on a light map". It failed over the speed
+field, which looks the same on both themes: near-black trails over its saturated colours.
+What differs between the maps is the strength, which is each theme's own slider value.
+
+**Particles and speed field are switched per map theme**, as their opacities are: turning
+particles on in the light map leaves the dark map as it was, and switching theme shows that
+theme's choice. Barbs stay one switch for both. Persisted as `{ dark, light }` booleans
+(`ThemeSetting<boolean>`, `flagFor` / `withFlag`) under the same keys as before,
+`adsb-weather-particles` and `adsb-weather-field`; a bare boolean from an older build reads as
+both themes' value. The chat's `setWeatherLayer` switches particles for the theme shown.
+
+**Intensity sliders.** Particles and the speed field each have an opacity slider (0-100 %,
+step 5) under the display toggles, shown only while that representation is drawn; barbs have
+none. **Each map theme keeps its own value**: the caption under the sliders says which map
+they apply to, and switching theme moves them to that theme's values. Persisted as a
+`{ dark, light }` object (`ThemeOpacity`, `lib/theme-settings.ts`) under
+`adsb-weather-particles-opacity` (default 1, `DEFAULT_WIND_PARTICLE_OPACITY`, the look before
+the slider) and `adsb-weather-field-opacity` (default 0.55). `opacityFor` reads a bare number,
+the format before per-theme values, as the value of both themes, and falls back to the
+default for anything unusable; `withOpacity` writes one theme and keeps the other.
+
+- The particles' opacity is deck.gl's layer `opacity`, which scales each segment's own alpha,
+  so the fade along a trail keeps its shape when dimmed.
+- **The particle loop reads it through a ref** (`particlesOpacityRef` in `MapGlInner`), never
+  as a dependency of the animation effect: that effect rebuilds the field and reseeds every
+  particle when a dependency changes, so a dependency would restart the animation on each
+  slider step.
+- The field's opacity is a dependency of the deck layer list, which is cheap: the image is
+  cached per raster, so only a uniform changes.
+- The legend stays at full strength: it is a key, not the layer.
 
 **The data is the limit, not the drawing.** The grid is 1° (about 11 x 17 points within
 300 NM); Windy draws ~9 km model output. The field shows the regional pattern (where the jet
@@ -6587,7 +6620,7 @@ section (`Filters.tsx`, `Section nested`):
 
 | Nested section | Switches | Persisted as |
 |---|---|---|
-| Weather | layer, level, wind barbs, particles (see Weather Layer) | `adsb-show-weather`, `adsb-weather-level`, `adsb-weather-barbs`, `adsb-weather-particles` |
+| Weather | layer, level, wind barbs; per map theme: particles, speed field and their opacities (see Weather Layer) | `adsb-show-weather`, `adsb-weather-level`, `adsb-weather-barbs`, `adsb-weather-particles`, `adsb-weather-field`, `adsb-weather-particles-opacity`, `adsb-weather-field-opacity` |
 | Rain radar | layer, opacity, *Animate last hour* | `adsb-show-radar`, `adsb-radar-opacity`, `adsb-radar-animate` |
 | Clouds | layer, product (*Cloud cover* / *Cloud-top height*), opacity | `adsb-show-clouds`, `adsb-clouds-product`, `adsb-clouds-opacity` |
 | METAR | layer, opacity, hover info, categories, transition altitude | `adsb-show-metar`, `adsb-metar-*`, `adsb-transition-altitude-ft` |

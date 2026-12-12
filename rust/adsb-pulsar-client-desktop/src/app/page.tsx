@@ -57,6 +57,12 @@ import { DEFAULT_CLOUD_PRODUCT, DEFAULT_CLOUDS_OPACITY, type CloudProduct } from
 import { useFrameAnimation, useRadarFrames } from "@/hooks/useRadarFrames";
 import { RadarTimeline } from "@/components/RadarTimeline";
 import { animationView, DEFAULT_RADAR_OPACITY, latestView } from "@/lib/radar";
+import { DEFAULT_WIND_PARTICLE_OPACITY, WIND_FIELD_OPACITY } from "@/lib/map-gl/layers/weather";
+import { flagFor, opacityFor, withFlag, withOpacity, type ThemeOpacity, type ThemeSetting } from "@/lib/theme-settings";
+
+const PARTICLES_OPACITY_DEFAULTS: ThemeOpacity = { dark: DEFAULT_WIND_PARTICLE_OPACITY, light: DEFAULT_WIND_PARTICLE_OPACITY };
+const FIELD_OPACITY_DEFAULTS: ThemeOpacity = { dark: WIND_FIELD_OPACITY, light: WIND_FIELD_OPACITY };
+const WIND_LAYER_OFF: ThemeSetting<boolean> = { dark: false, light: false };
 import { DEFAULT_DEPTH_OPACITY, DEFAULT_SEAMARK_OPACITY, type SeaSettings } from "@/lib/sea";
 import { useSeamarks } from "@/hooks/useSeamarks";
 import { DEFAULT_RELIEF_OPACITY } from "@/lib/relief";
@@ -229,8 +235,25 @@ export default function Dashboard() {
   const [weatherLevel, setWeatherLevel] = useLocalStorage<WeatherLevel>("adsb-weather-level", 250);
   // Particles are a continuous animation, so they are opt-in.
   const [showWeatherBarbs, setShowWeatherBarbs] = useLocalStorage<boolean>("adsb-weather-barbs", true);
-  const [showWeatherParticles, setShowWeatherParticles] = useLocalStorage<boolean>("adsb-weather-particles", false);
-  const [showWeatherField, setShowWeatherField] = useLocalStorage<boolean>("adsb-weather-field", false);
+  // Particles and speed field are switched per map theme. `unknown`: an older build stored one boolean, which `flagFor` reads.
+  const [storedWeatherParticles, setStoredWeatherParticles] = useLocalStorage<unknown>("adsb-weather-particles", WIND_LAYER_OFF);
+  const [storedWeatherField, setStoredWeatherField] = useLocalStorage<unknown>("adsb-weather-field", WIND_LAYER_OFF);
+  const showWeatherParticles = flagFor(storedWeatherParticles, mapTheme, WIND_LAYER_OFF);
+  const showWeatherField = flagFor(storedWeatherField, mapTheme, WIND_LAYER_OFF);
+  /** Switches particles for the map theme shown now (the chat tool's setter too). */
+  const setShowWeatherParticles = useCallback(
+    (on: boolean) => setStoredWeatherParticles((prev: unknown) => withFlag(prev, mapTheme, on, WIND_LAYER_OFF)),
+    [mapTheme, setStoredWeatherParticles],
+  );
+  const setShowWeatherField = useCallback(
+    (on: boolean) => setStoredWeatherField((prev: unknown) => withFlag(prev, mapTheme, on, WIND_LAYER_OFF)),
+    [mapTheme, setStoredWeatherField],
+  );
+  // One opacity per map theme. `unknown`: an older build stored a bare number, which `opacityFor` reads.
+  const [storedParticlesOpacity, setStoredParticlesOpacity] = useLocalStorage<unknown>("adsb-weather-particles-opacity", PARTICLES_OPACITY_DEFAULTS);
+  const [storedFieldOpacity, setStoredFieldOpacity] = useLocalStorage<unknown>("adsb-weather-field-opacity", FIELD_OPACITY_DEFAULTS);
+  const weatherParticlesOpacity = opacityFor(storedParticlesOpacity, mapTheme, PARTICLES_OPACITY_DEFAULTS);
+  const weatherFieldOpacity = opacityFor(storedFieldOpacity, mapTheme, FIELD_OPACITY_DEFAULTS);
   const weather = useWeatherSnapshot();
   // OpenSky gap filling: off by default, as it spends an account's credits.
   const [showOpenSky, setShowOpenSky] = useLocalStorage<boolean>("adsb-show-opensky", false);
@@ -2204,9 +2227,16 @@ export default function Dashboard() {
             showBarbs: showWeatherBarbs,
             onToggleBarbs: () => setShowWeatherBarbs((prev: boolean) => !prev),
             showParticles: showWeatherParticles,
-            onToggleParticles: () => setShowWeatherParticles((prev: boolean) => !prev),
+            onToggleParticles: () => setShowWeatherParticles(!showWeatherParticles),
             showField: showWeatherField,
-            onToggleField: () => setShowWeatherField((prev: boolean) => !prev),
+            onToggleField: () => setShowWeatherField(!showWeatherField),
+            theme: mapTheme,
+            particlesOpacity: weatherParticlesOpacity,
+            onParticlesOpacityChange: (v: number) =>
+              setStoredParticlesOpacity((prev: unknown) => withOpacity(prev, mapTheme, v, PARTICLES_OPACITY_DEFAULTS)),
+            fieldOpacity: weatherFieldOpacity,
+            onFieldOpacityChange: (v: number) =>
+              setStoredFieldOpacity((prev: unknown) => withOpacity(prev, mapTheme, v, FIELD_OPACITY_DEFAULTS)),
             /* Levels and the credit line describe the snapshot actually drawn,
                which in history mode is a recorded hour rather than the live one. */
             levels: mapWeather.snapshot ? availableLevels(mapWeather.snapshot) : [],
@@ -2352,7 +2382,7 @@ export default function Dashboard() {
                   />
                 </div>
               )}
-              <Profiler id="map" onRender={onPerfRender}><AircraftMap airspaces={visibleAirspaces} airspaceOpacity={airspaceOpacity} airspaceHoverInfo={airspaceHoverInfo} metars={visibleMetars} metarOpacity={metarOpacity} metarHoverInfo={metarHoverInfo} metarNowMs={weatherClockMs} radar={radarView} radarOpacity={radarOpacity} clouds={cloudsView} sea={sea} relief={relief} buildings={buildings} seamarkItems={seamarkDetails.items} onSeamarkCells={seamarkDescriptions ? setSeamarkCells : undefined} tracks={mapTracks} historyTracks={mapHistory} importedTracks={mapImported} dbHistoryTracks={mapDbHistory} mapTheme={mapTheme} onToggleTheme={handleToggleTheme} trajectoryStyle={trajectoryStyle} showPositions={showPositions} showLabels={showLabels} rangeLineOrigin={receiverLocation} tileCacheOrigin={receiverLocation} rangeLineTargets={selectedRangeLineTargets} showRangeLines={showRangeLines} onToggleRangeLines={handleToggleRangeLines} densityTracks={densityTracks} densityMetric={densityMetric} densityAltitudeMin={densityAltitudeMin} densityAltitudeMax={densityAltitudeMax} densityTooltipMode={densityTooltipMode} densityIntensity={densityIntensity} densityResolutions={densityResolutions} onZoomEnd={setMapZoom} showDensity={showDensity} liveColorMode={liveColorMode} historyColorMode={historyColorMode} selectedHexIdents={selectedHexIdents} onSelectTrack={handleSelectTrack} receiverLocation={showReceiver ? receiverLocation : undefined} otherReceivers={showReceiver ? otherReceivers : undefined} simulatedRoutes={visibleRoutes} flightPath={showFlightPath ? selectedFlightPath : null} flightPathShown={showFlightPath} onToggleFlightPath={handleToggleFlightPath} eventsOfInterest={filteredEvents} rejectedPositions={rejectedOnMap} onContextMenu={handleMapContextMenu} mapPickingMode={mapPickingMode} onMapPickComplete={handleMapPickComplete} onMapPickCancel={handleMapPickCancel} onFlyToReady={(fn) => { flyToRef.current = fn; }} weather={mapWeather.snapshot} weatherLevel={weatherLevel} weatherBarbs={showWeatherBarbs} weatherParticles={showWeatherParticles} weatherField={showWeatherField} openSky={openSkyMap} openSkyNowMs={openSkyWatch.now} openSkyMode={openSkyMode} onTrackContextMenu={handleTrackContextMenu} ships={mapShips} shipTracks={mapShipTracks} selectedMmsi={selectedMmsi} shipsNowMs={aisClockMs} shipLabels={showShipLabels} shipSails={showShipSails} onSelectVessel={setSelectedMmsi} /></Profiler>
+              <Profiler id="map" onRender={onPerfRender}><AircraftMap airspaces={visibleAirspaces} airspaceOpacity={airspaceOpacity} airspaceHoverInfo={airspaceHoverInfo} metars={visibleMetars} metarOpacity={metarOpacity} metarHoverInfo={metarHoverInfo} metarNowMs={weatherClockMs} radar={radarView} radarOpacity={radarOpacity} clouds={cloudsView} sea={sea} relief={relief} buildings={buildings} seamarkItems={seamarkDetails.items} onSeamarkCells={seamarkDescriptions ? setSeamarkCells : undefined} tracks={mapTracks} historyTracks={mapHistory} importedTracks={mapImported} dbHistoryTracks={mapDbHistory} mapTheme={mapTheme} onToggleTheme={handleToggleTheme} trajectoryStyle={trajectoryStyle} showPositions={showPositions} showLabels={showLabels} rangeLineOrigin={receiverLocation} tileCacheOrigin={receiverLocation} rangeLineTargets={selectedRangeLineTargets} showRangeLines={showRangeLines} onToggleRangeLines={handleToggleRangeLines} densityTracks={densityTracks} densityMetric={densityMetric} densityAltitudeMin={densityAltitudeMin} densityAltitudeMax={densityAltitudeMax} densityTooltipMode={densityTooltipMode} densityIntensity={densityIntensity} densityResolutions={densityResolutions} onZoomEnd={setMapZoom} showDensity={showDensity} liveColorMode={liveColorMode} historyColorMode={historyColorMode} selectedHexIdents={selectedHexIdents} onSelectTrack={handleSelectTrack} receiverLocation={showReceiver ? receiverLocation : undefined} otherReceivers={showReceiver ? otherReceivers : undefined} simulatedRoutes={visibleRoutes} flightPath={showFlightPath ? selectedFlightPath : null} flightPathShown={showFlightPath} onToggleFlightPath={handleToggleFlightPath} eventsOfInterest={filteredEvents} rejectedPositions={rejectedOnMap} onContextMenu={handleMapContextMenu} mapPickingMode={mapPickingMode} onMapPickComplete={handleMapPickComplete} onMapPickCancel={handleMapPickCancel} onFlyToReady={(fn) => { flyToRef.current = fn; }} weather={mapWeather.snapshot} weatherLevel={weatherLevel} weatherBarbs={showWeatherBarbs} weatherParticles={showWeatherParticles} weatherField={showWeatherField} weatherParticlesOpacity={weatherParticlesOpacity} weatherFieldOpacity={weatherFieldOpacity} openSky={openSkyMap} openSkyNowMs={openSkyWatch.now} openSkyMode={openSkyMode} onTrackContextMenu={handleTrackContextMenu} ships={mapShips} shipTracks={mapShipTracks} selectedMmsi={selectedMmsi} shipsNowMs={aisClockMs} shipLabels={showShipLabels} shipSails={showShipSails} onSelectVessel={setSelectedMmsi} /></Profiler>
               {selectedVessel && (
                 // Right of MapLibre's navigation buttons, above the map.
                 <div className="absolute left-12 top-2 z-[1000]">

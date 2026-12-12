@@ -40,7 +40,7 @@ import { drawBadgeAtlas, openSkyLayers } from "@/lib/map-gl/layers/opensky";
 import { EMPTY_OPENSKY_MAP, type OpenSkyMode } from "@/lib/opensky";
 import { receiverTimesByHex, recordedOpenSkyItems, splitOpenSkyTracks } from "@/lib/opensky-history-tracks";
 import { MapPicker, pickerLayer, type Ring } from "@/lib/map-gl/picker";
-import { levelAltitudeM, screenSpawner, windBarbData, windBarbLayer, windFieldLayer, windParticleLayer, WindTrails } from "@/lib/map-gl/layers/weather";
+import { DEFAULT_WIND_PARTICLE_OPACITY, levelAltitudeM, screenSpawner, WIND_FIELD_OPACITY, windBarbData, windBarbLayer, windFieldLayer, windParticleLayer, WindTrails } from "@/lib/map-gl/layers/weather";
 import { rasterizeWindField } from "@/lib/wind-field-raster";
 import { unprojector } from "@/lib/map-gl/viewport";
 import {
@@ -192,6 +192,8 @@ export function MapGlInner(props: MapProps) {
     weatherBarbs = true,
     weatherParticles = false,
     weatherField = false,
+    weatherParticlesOpacity = DEFAULT_WIND_PARTICLE_OPACITY,
+    weatherFieldOpacity = WIND_FIELD_OPACITY,
   } = props;
 
   // OpenSky's recorded flights (history, DB History) leave the history layers
@@ -393,7 +395,7 @@ export function MapGlInner(props: MapProps) {
       ...(metarDots.length > 0 ? [metarLayer(metarDots)] : []),
       ...(density.length > 0 ? [densityLayer(density)] : []),
       // Last of the ground: the particles are slotted in right above it.
-      ...(fieldRaster ? [windFieldLayer(fieldRaster, { level: weatherLevel, modelMatrix })] : []),
+      ...(fieldRaster ? [windFieldLayer(fieldRaster, { level: weatherLevel, opacity: weatherFieldOpacity, modelMatrix })] : []),
     ];
     const layers: Layer[] = [
       ...ground,
@@ -424,7 +426,7 @@ export function MapGlInner(props: MapProps) {
     ];
     if (band) layers.push(pickerLayer(band));
     return { layers, particleSlot: ground.length };
-  }, [band, openSky, openSkyNowMs, badgeAtlas, barbs, dots, dotSetList, legLayers, selectedHexIdents, mapTheme, modelMatrix, historyPaths, dbHistoryPaths, importedPaths, livePaths, aircraft, atlas, bearing, pitch, labels, labelAtlas, simRoutes, flightPathOverlay, receivers, receiverAtlas, shipTracks, selectedMmsi, shipDots, shipAtlas, shipMpp, shipZoom, shipLabels, shipSails, rangeLines, density, airspaceShapes, metarDots, events, rejected, fieldRaster, weatherLevel]);
+  }, [band, openSky, openSkyNowMs, badgeAtlas, barbs, dots, dotSetList, legLayers, selectedHexIdents, mapTheme, modelMatrix, historyPaths, dbHistoryPaths, importedPaths, livePaths, aircraft, atlas, bearing, pitch, labels, labelAtlas, simRoutes, flightPathOverlay, receivers, receiverAtlas, shipTracks, selectedMmsi, shipDots, shipAtlas, shipMpp, shipZoom, shipLabels, shipSails, rangeLines, density, airspaceShapes, metarDots, events, rejected, fieldRaster, weatherLevel, weatherFieldOpacity]);
 
   // Hover: one deck.gl pick per animation frame, shown in one DOM tooltip.
   const [hover, setHover] = useState<{ html: string; point: { x: number; y: number }; width: number } | null>(null);
@@ -645,10 +647,13 @@ export function MapGlInner(props: MapProps) {
   // the map instead of smearing, and the loop runs on through a pan.
   const modelMatrixRef = useRef(modelMatrix);
   const exaggerationRef = useRef(exaggeration);
+  // Read each frame, never a dependency of the loop: a slider step must not reseed the particles.
+  const particlesOpacityRef = useRef(weatherParticlesOpacity);
   useEffect(() => {
     modelMatrixRef.current = modelMatrix;
     exaggerationRef.current = exaggeration;
-  }, [modelMatrix, exaggeration]);
+    particlesOpacityRef.current = weatherParticlesOpacity;
+  }, [modelMatrix, exaggeration, weatherParticlesOpacity]);
   useEffect(() => {
     const map = mapRef.current;
     if (!ready || !map || !weather || !weatherParticles) return;
@@ -707,7 +712,10 @@ export function MapGlInner(props: MapProps) {
       lastMs = nowMs;
       const degPerPx = degreesPerPixel(toAppZoom(map.getZoom()));
       stepParticles(p, field, bounds, { dtS, pxPerKtS: PARTICLE_PX_PER_KT_S, degPerPx, spawn });
-      particleLayerRef.current = windParticleLayer(trails.record(p, z, mapTheme, { palette, degPerPx }), { modelMatrix: modelMatrixRef.current });
+      particleLayerRef.current = windParticleLayer(trails.record(p, z, mapTheme, { palette, degPerPx }), {
+        modelMatrix: modelMatrixRef.current,
+        opacity: particlesOpacityRef.current,
+      });
       pushLayers();
     };
 

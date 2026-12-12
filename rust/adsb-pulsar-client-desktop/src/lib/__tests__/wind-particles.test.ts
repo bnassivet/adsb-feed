@@ -13,6 +13,7 @@ import {
   MIN_PARTICLES,
   MIN_PARTICLE_AGE_S,
   PARTICLE_COLORS,
+  PARTICLE_NEUTRAL,
   particleCount,
   speedBucketLabel,
   SPEED_BUCKETS_KT,
@@ -173,6 +174,13 @@ describe("speed buckets for display", () => {
   it("has one colour per bucket in each theme", () => {
     expect(PARTICLE_COLORS.dark).toHaveLength(SPEED_BUCKETS_KT.length + 1);
     expect(PARTICLE_COLORS.light).toHaveLength(SPEED_BUCKETS_KT.length + 1);
+  });
+
+  it("draws the light map's particles in the dark map's colours", () => {
+    // The particles sit on the speed field or on the base map; dark ink on the
+    // field's saturated colours read as black smudges, so one scheme serves both.
+    expect(PARTICLE_COLORS.light).toEqual(PARTICLE_COLORS.dark);
+    expect(PARTICLE_NEUTRAL.light).toBe(PARTICLE_NEUTRAL.dark);
   });
 
   it("labels each bucket by its speed range", () => {

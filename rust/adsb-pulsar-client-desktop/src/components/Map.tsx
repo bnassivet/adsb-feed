@@ -131,6 +131,10 @@ export interface MapProps {
   weatherParticles?: boolean;
   /** Draw the wind speed as a colour field under the particles. */
   weatherField?: boolean;
+  /** Opacity of the wind particles, 0 to 1. */
+  weatherParticlesOpacity?: number;
+  /** Opacity of the wind speed field, 0 to 1. */
+  weatherFieldOpacity?: number;
   /** Rejected positions to draw: point, label and H3 cell. */
   rejectedPositions?: RejectedPosition[];
 }
