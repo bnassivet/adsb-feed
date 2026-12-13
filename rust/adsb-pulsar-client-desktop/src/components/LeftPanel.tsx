@@ -41,6 +41,7 @@ interface LeftPanelProps {
   onDensityAltitudeChange: (min: number, max: number) => void;
   densityTooltipMode: DensityTooltipMode;
   onDensityTooltipModeChange: (mode: DensityTooltipMode) => void;
+  trackIntensity?: import("./TrackIntensityControls").TrackIntensityControlsProps;
   densityIntensity?: number;
   onDensityIntensityChange?: (intensity: number) => void;
   liveColorMode: AltitudeColorMode;

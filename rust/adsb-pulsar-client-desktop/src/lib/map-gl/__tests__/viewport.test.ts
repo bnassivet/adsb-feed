@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { projector, type Camera, unprojector } from "../viewport";
+import { groundCenterFor, projector, type Camera, unprojector } from "../viewport";
 
 const flat: Camera = { width: 800, height: 600, longitude: -73, latitude: 45, zoom: 7, pitch: 0, bearing: 0 };
 
@@ -33,5 +33,51 @@ describe("unprojector", () => {
     expect(Math.hypot(x2 - x, y2 - y)).toBeLessThan(0.1);
     expect(lng).toBeCloseTo(-1.2, 2);
     expect(lat).toBeCloseTo(47.3, 2);
+  });
+});
+
+describe("groundCenterFor", () => {
+  const tilted: Camera = { ...flat, zoom: 9, pitch: 60, bearing: 30 };
+
+  it("is the point itself on a flat map or at ground level", () => {
+    expect(groundCenterFor(flat, -72.5, 45.2, 10_000)).toEqual([-72.5, 45.2]);
+    const [lng, lat] = groundCenterFor(tilted, -72.5, 45.2, 0);
+    expect(lng).toBeCloseTo(-72.5, 9);
+    expect(lat).toBeCloseTo(45.2, 9);
+  });
+
+  it("puts a raised point in the middle of a tilted map", () => {
+    const z = 11_000 * 5; // 36,000 ft at 5x exaggeration, as drawn
+    const [lng, lat] = groundCenterFor(tilted, -72.5, 45.2, z);
+    expect(Math.hypot(lng + 72.5, lat - 45.2)).toBeGreaterThan(0.01); // it did move
+    const [x, y] = projector({ ...tilted, longitude: lng, latitude: lat })(-72.5, 45.2, z);
+    expect(Math.abs(x - 400)).toBeLessThan(1);
+    expect(Math.abs(y - 300)).toBeLessThan(1);
+  });
+
+  it.each([
+    [30, 0, 9, 1_000],
+    [45, 135, 11, 3_000 * 5],
+    [70, 200, 8, 12_000 * 5],
+    [85, 290, 10, 12_000 * 10],
+  ])("converges at pitch %i, bearing %i, zoom %i, drawn %i m", (pitch, bearing, zoom, z) => {
+    const cam: Camera = { ...flat, pitch, bearing, zoom };
+    const [lng, lat] = groundCenterFor(cam, 2.3, 48.8, z);
+    const [x, y] = projector({ ...cam, longitude: lng, latitude: lat })(2.3, 48.8, z);
+    expect(Math.hypot(x - 400, y - 300)).toBeLessThan(1);
+  });
+
+  it.each([
+    [0, 0, 9, 0],
+    [0, 40, 9, 10_000],
+    [30, 0, 9, 1_000],
+    [60, 135, 11, 3_000 * 5],
+    [85, 290, 10, 12_000 * 10],
+  ])("lands the drawn point on a target below the centre at pitch %i, bearing %i, zoom %i, drawn %i m", (pitch, bearing, zoom, z) => {
+    const cam: Camera = { ...flat, pitch, bearing, zoom };
+    const target: [number, number] = [400, 372];
+    const [lng, lat] = groundCenterFor(cam, 2.3, 48.8, z, 6, target);
+    const [x, y] = projector({ ...cam, longitude: lng, latitude: lat })(2.3, 48.8, z);
+    expect(Math.hypot(x - target[0], y - target[1])).toBeLessThan(1);
   });
 });

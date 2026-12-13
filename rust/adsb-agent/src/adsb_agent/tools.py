@@ -147,8 +147,9 @@ _CLIENT_TOOLS: list[dict] = [
         "function": {
             "name": "panMapTo",
             "description": (
-                "Pan and zoom the map to a specific location. Use to navigate to "
-                "coordinates, an aircraft position, or a point of interest."
+                "Pan and zoom the map to explicit coordinates (latitude, longitude) "
+                "the user gives or you looked up. To bring something already on the "
+                "map back into view, use centerMapOn instead."
             ),
             "parameters": {
                 "type": "object",
@@ -167,6 +168,80 @@ _CLIENT_TOOLS: list[dict] = [
                     },
                 },
                 "required": ["latitude", "longitude"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "centerMapOn",
+            "description": (
+                "Center on / recenter the map on something it shows, keeping the zoom "
+                "(it zooms out only if needed to show every target): the selected "
+                "aircraft (several selected = their barycentre), one aircraft by hex or "
+                "callsign, a ship by MMSI, or a receiver antenna. Use when the user asks "
+                "to center on, recenter on, find or bring back into view the selected "
+                "aircraft, an aircraft, a ship or the antenna."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "target": {
+                        "type": "string",
+                        "enum": ["selection", "track", "vessel", "receiver"],
+                        "description": (
+                            "selection = the selected aircraft and ship; track = one "
+                            "aircraft; vessel = one ship; receiver = an antenna"
+                        ),
+                    },
+                    "id": {
+                        "type": "string",
+                        "description": (
+                            "track: hex ident or callsign; vessel: MMSI; receiver: source "
+                            "id (omit for the receiver shown). Omit for selection."
+                        ),
+                    },
+                },
+                "required": ["target"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "setCameraMode",
+            "description": (
+                "Camera modes for one aircraft, which stay on until stopped. follow = "
+                "chase it with the camera (on a tilted map from behind and above it); "
+                "focus = keep it in view with its trail, nearby traffic and the antenna "
+                "framed, the rest of the traffic dimmed; stop = end either. Use when the "
+                "user asks to follow or chase an aircraft with the camera, keep an "
+                "aircraft in view, focus on it, or stop following. This is not OpenSky "
+                "following (fetching an aircraft the receiver lost), and not a one-off "
+                "recentre, which is centerMapOn. add / remove = add an aircraft to the "
+                "focus while it runs (kept in view and at full strength with it, up to 4 "
+                "others), or take it out again."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "mode": {
+                        "type": "string",
+                        "enum": ["focus", "follow", "stop", "add", "remove"],
+                        "description": (
+                            "focus, follow, stop the running mode, or add / remove an "
+                            "aircraft to / from the running focus"
+                        ),
+                    },
+                    "id": {
+                        "type": "string",
+                        "description": (
+                            "The aircraft: hex ident or callsign. Omit for the selected "
+                            "aircraft, and for stop."
+                        ),
+                    },
+                },
+                "required": ["mode"],
             },
         },
     },

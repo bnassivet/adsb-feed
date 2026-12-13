@@ -39,6 +39,8 @@
 36. [Relief (hillshade)](#relief-hillshade)
 37. [Buildings (3D)](#buildings-3d)
 38. [What's here? and height above ground](#whats-here-and-height-above-ground)
+38b. [Center on (bring an object back into view)](#center-on-bring-an-object-back-into-view)
+38c. [Focus and Follow (camera modes)](#focus-and-follow-camera-modes)
 39. [Observability (Prometheus)](#observability-prometheus)
 40. [Track Table (DataGrid)](#track-table-datagrid)
 41. [Message Rate History & Statistics](#message-rate-history--statistics)
@@ -7342,6 +7344,212 @@ are pictures and cannot give a value at a point; the data behind them can.
   cruising aircraft costs a lookup in memory, and a new tile download about
   every 45 s.
 - No CSP change: Rust makes the requests.
+
+## Center on (bring an object back into view)
+
+Panning and zooming lose the aircraft being watched, and a selection made from
+the table or the chat can be off-screen. *Center on* moves the map back to it.
+One track is centred on its current position. Several are centred on their
+**barycentre at the moment of the action**: a snapshot, not a follow mode.
+
+**Entry points.**
+
+| Where | Acts on |
+|-------|---------|
+| Crosshair button beside *Center on antenna* (`CenterOnSelectionButton`, `top-11 right-12`) | the selection; greyed out when nothing selected has a position |
+| `C` key (`useCenterOnShortcut`) | the selection. Ignored while typing (`isTypingTarget`), with a modifier (Cmd+C is copy), on key repeat and in map-picking mode |
+| Track context menu, first item (`TrackContextMenu` `actions`) | the whole selection (*Center on selection (n)*) when the right-clicked track is part of a multiple selection, else that track |
+| Aircraft details header, crosshair icon (`onCenterOn`) | that aircraft |
+| Chat: `centerMapOn({ target, id? })` | `selection`, `track` (hex or callsign, `trackRefById`), `vessel` (MMSI), `receiver` (source id; omitted = the receiver shown) |
+| *Center on antenna* | the receiver, at the fixed default zoom, as before |
+
+**One mechanism for every kind of entity.** `lib/center-on.ts`:
+
+```
+EntityRef ──locator──▶ GeoPoint[] ──geoBarycenter──▶ centre
+                                  └─symmetricBounds──▶ fit zoom (zoom out only)
+```
+
+An `EntityRef` is `track` (by `trackKey`, any section), `vessel` or
+`receiver`. `page.tsx` builds the locator (`makeLocator`) from what it holds:
+tracks from the map (a hidden track is still found, as its table row has a
+menu), ships by `vesselPoint` (live position, else the end of the loaded
+track, the rule the AIS tables' fly-to also uses), and receivers. A new kind of
+entity (an event of interest, an AIS station) needs one `EntityRef` variant and
+one locator; the map only ever receives points. The selection is the selected
+tracks **drawn on the map** (the range-line rule, so hidden tracks drop out)
+plus the selected ship.
+
+**Camera policy.** The zoom, pitch and bearing are the user's. With several
+targets the map zooms **out** just enough to show them all and never zooms in
+(`centerPlan`). Two details make that work:
+
+- `geoBarycenter` averages unit vectors, not degrees, so two aircraft either
+  side of ±180° are not centred on the far side of the globe.
+- `symmetricBounds` is the smallest box **centred on the barycentre** (in Web
+  Mercator, as the screen is) that holds every target. `cameraForBounds` centres
+  the box it is given, so fitting the targets' own bounding box would put the
+  box's middle, not the barycentre, at the centre of the screen.
+
+**The aircraft as drawn, not its ground position.** On a tilted map an aircraft
+is drawn at its altitude × `altitudeFactor(pitch, exaggeration)`, above and in
+front of its ground position. Centring on the ground point leaves it high on the
+screen (at 60° and 5× exaggeration, hundreds of pixels). `groundCenterFor`
+(`lib/map-gl/viewport.ts`) returns the ground centre that puts the *drawn*
+point mid-screen, using the same projection as deck.gl:
+
+- **Start:** the optical axis. A point at height h on it lies h·tan(pitch)
+  before the axis meets the ground, so the centre starts that far beyond the
+  aircraft along the bearing.
+- **Refine:** Newton steps with a numerical Jacobian remove the residual.
+  Starting from the ground point instead, or correcting by the ground offset
+  under the residual, diverges. A raised point is nearer the camera than the
+  ground, so it moves the "wrong" way as the camera advances.
+- **Why not MapLibre's camera `elevation`:** `centerClampedToGround` resets it to
+  the ground.
+
+**Agent.** `centerMapOn` is a client tool. `panMapTo` is narrowed to explicit
+coordinates and points to `centerMapOn`, so one tool owns each verb (the
+`toggleDemoFlights` lesson); `useCopilotTools.test.ts` and the agent's
+`test_center_map_tool.py` pin the split. It is mirrored in `tools.py` for
+frontend-less runs. It is **not** a fast-path direct tool, whose gate threshold is
+fitted to its current tool set (rust/CLAUDE.md → Fast path).
+
+## Focus and Follow (camera modes)
+
+*Center on* moves the map once. Studying one aircraft needs more: keep it in
+view, see what is around it and, on a tilted map, look from behind it. Two
+**camera modes**, each bound to one aircraft, stay on until stopped
+(`lib/camera-mode.ts`, plan `docs/plans/2026-12-12-focus-follow-design.md`).
+
+| Mode | On start | On each position update | Dims the rest |
+|------|----------|-------------------------|---------------|
+| **Focus on track** | Frames the aircraft, its trail (last 10 min, else last 30 fixes), up to 8 live neighbours within 25 NM and the antenna if within 60 NM (`focusPoints`), between app zoom 7 and 13. Tilted: the bearing turns to the heading, so the camera looks along the track | Moves only when the drawn aircraft enters the outer 15 % of the view (`nearEdge`), re-centring at the current zoom, pitch and bearing | Yes |
+| **Follow with camera** | Raises pitch to at least 50° and starts no closer than app zoom 9 (`chaseStart`): wide enough to see the traffic around, not only the aircraft (app 11 was found too close). Bearing = heading | `easeTo` over 500 ms (about the flush interval, linear, so it does not stop between fixes), the drawn aircraft at 62 % of the height (`groundCenterFor` with a target pixel), bearing = heading + the user's offset | No |
+
+The antenna rule is the "unless it contradicts" clause: farther than 60 NM,
+framing it would shrink the aircraft and its surroundings, which Focus is for.
+"Follow with camera" is never shortened to "Follow": *Follow on OpenSky* is
+another feature, and the chat tool's description says so too.
+
+**Add to focus.** While Focus runs, any other aircraft can join it, up to
+`FOCUS_MAX_ADDED` = 4 others, from its context menu (*Add to focus*, *Remove
+from focus* once added, disabled at the limit), the details panel header
+(focus icon with + / −), the `A` key (the selected aircraft, in or out) or the
+chat (`setCameraMode` `add` / `remove`). All four read `addFocusState`
+(add / remove / full / not applicable). Added
+aircraft are drawn at full strength with the focused one, the pill counts
+them (*Focus on AFR123 +2*), and any focused aircraft reaching the edge
+re-frames on all of them with Center on's rule (current zoom unless they do
+not fit). One that leaves the map drops out; the mode goes on. Starting Focus
+on another aircraft starts with none added.
+
+**The band's list.** Under Focus the band's text is also a toggle (▾) that
+opens the list of the aircraft it holds (`focusMembers`): the focused one
+first, tagged *focused*, then those added, each with its altitude. The band
+keeps its look; Follow, with one aircraft, has no list. Each row's checkbox is
+its place in the **map selection** (a tick is a Ctrl+click), not a state of its
+own, so ticking several is the app's ordinary multi-selection, and *Select all*
+selects every one. A click on the name goes to that aircraft by selecting it
+alone (details panel, highlight). The camera does not move: Focus already keeps
+every member in frame, and a Center on would fight its re-framing (and stop
+it). × takes an added aircraft out of the focus. `Esc` with the list open closes
+the list only: the band catches it on `window` in the capture phase, before the
+shortcut hook's bubble-phase listener; the next `Esc` stops Focus. A press
+outside the list closes it too.
+
+**One reducer** (`cameraModeReducer`, in `page.tsx` via `useReducer`): `start`,
+`toggle` (same mode on the same aircraft stops), `stop`, `userDrag`,
+`trackGone`. The page derives a `CameraTarget` (point, heading, name, the focus
+frame) from `allMapTracksMap` each flush; the map's effects read it through a
+ref. A track that leaves the map ends the mode (render-phase dispatch, no
+effect). Changing the selection does not: the mode stays on its aircraft.
+
+**Entry points.**
+
+| Where | Acts on |
+|-------|---------|
+| Map buttons beside *Center on selection* (`CameraModeButton`, `top-11`, right 86 / 124 px) | the selected aircraft; pressed while that mode runs, stops it |
+| `F` / `Shift+F` / `Esc` (`useCameraModeShortcuts`) | as the buttons; Esc only stops, and only when a mode runs. Ignored while typing, with Cmd/Ctrl/Alt, on repeat, in map picking and while the track menu is open |
+| Track context menu, after *Center on* (`cameraModeMenuItems`) | that track; reads *Stop focus* / *Stop following* on the aircraft whose mode runs |
+| Details panel header, beside the crosshair | the shown aircraft |
+| Status pill, top centre (`CameraModePill`) | its × stops |
+| Chat: `setCameraMode` (focus / follow / stop, `id` = hex or callsign, none = the selection) | mirrored in `adsb-agent` `tools.py`; not on the fast path |
+
+**The user's hand.** Zoom, tilt and rotate by hand are kept: Follow reads zoom
+and pitch from the map at every step, skips a step while a gesture runs
+(`zoomstart`/`rotatestart`/`pitchstart` with an `originalEvent`), and a rotate by
+hand sets the offset from the heading (`bearingOffset`). A **drag** stops
+Follow (MapLibre's `dragstart` fires for a drag-pan by hand only, never for
+`easeTo`) but **not Focus**, which ends only when the user asks (Esc, the pill's
+×, a Stop button or menu item, the chat): a click on the map that moves a few
+pixels is a drag to MapLibre, so tying Focus to drags ended it on ordinary
+clicks. While a drag runs Focus does not re-frame; after it, the next position
+re-frames if the aircraft is near the edge. *Center on* and *Center on antenna* stop a running mode first, since
+the mode would undo them. The starting move gets 800 ms before updates resume.
+
+**Dimming** (`lib/map-gl/focus-dim.ts`). Rather than teach every layer builder
+about focus, Focus multiplies the opacity of every *traffic* layer, recognised
+by id (dot sets and their legs `history-` / `live-` / `imported-` / `dbHistory-`,
+`tracks-`, `aircraft`, `labels-`, `opensky-` except its drawn areas,
+`sim-routes`) by `FOCUS_DIM` = 0.05 by default (the *Out of focus* slider, see
+Track intensity below), and history, DB history and imported
+tracks (dots, legs, lines) by `FOCUS_DIM_HISTORY` = 0.001 (practically hidden), a ratio the slider keeps: they are the densest
+layers and none of them is the traffic around the aircraft now. A layer's opacity is a uniform: no buffer is
+re-uploaded. The focused aircraft's path, icon and label (and those of the aircraft added
+to the focus), and the selected dots, are rebuilt alone on top
+(`asFocusOverlay`), renamed `focus-…`. Their position dots come from a second
+`DotLayerBuilder` over `focusDotSets` (the dot sets restricted to the focused
+keys), renamed `focus-dots-…`: under `focus-` they would collide with the main
+builder's `-selected` layers, and the prefix tells the hover code which
+builder owns a picked dot.
+`FOCUS_PICK_DIMMED` (false) decides who answers the pointer: off, the dimmed
+traffic is not pickable (no tooltip, no selection on a faded aircraft) and the
+overlay is, the pick code mapping its ids back with `pickedLayerId` (an overlay
+dot layer shares its data with the original, so `dots.pick` indexes still hold);
+on, the dimmed copy answers and the overlay does not.
+
+### Track intensity (selected / not selected, on focus / out of focus)
+
+Plan: `docs/plans/2026-12-13-track-intensity.md`. Display Layers → *Track
+intensity* is a fold of its own, closed by default like the other nested
+sections, holding four sliders (`TrackIntensityControls`), stored per mode
+(`useTrackIntensity`, localStorage `adsb-track-intensity-<live|analysis>`):
+
+| Slider | Applies to | Default |
+|---|---|---|
+| Selected / Not selected | the selection and the rest, when something is selected and Focus is not running | 100% / 100% |
+| On focus / Out of focus | the focused (and added) aircraft and the rest, while Focus runs | 100% / 26% |
+
+- **Fade only** (the user's choice): 100% is the unfaded look, so contrast comes
+  from lowering the other group. Brightening above it would mean scaling colour
+  alpha inside every builder and rebuilding buffers while a slider moves.
+- **Perceived opacity.** deck.gl draws a layer's opacity as `opacity^(1/2.2)`
+  (`layer-uniforms.js`), so raw 0.05 looks like 26%. A slider value `v` becomes
+  layer opacity `v^2.2` (`toLayerOpacity`) and reads linearly; 26% is exactly
+  today's `FOCUS_DIM`.
+- **One mechanism** (`emphasisPlan`, then `MapGlInner`'s `deckLayers` memo).
+  Focus, when it runs, takes the focus pair; otherwise a selection takes the
+  selection pair; at 100% / 100% or with nothing selected the plan is null and the
+  layer list is untouched. With a plan, the paths, aircraft icons and labels of
+  the tracks of interest leave the faded copy and are drawn on top at their own
+  opacity, so their slider alone sets their look. Layers holding only tracks of
+  interest move too: under a selection every `isSelectionLayer` (`<type>-selected`
+  dots, `-leg-selected`, `-leg-marker-selected`, `-leg-ground-track`); under Focus
+  the selected dots, as before.
+- The big dot layers (`<type>-c<n>`, `-hot`) still contain the selected tracks'
+  dots, faded underneath the `-selected` layer. Taking them out would rebuild the
+  200k-point buffers on every selection change.
+- **Faded layers do not write depth** (`depthWriteEnabled: false` once their factor
+  is below 1; their own depth test is kept, so the ground still hides them). In 3D
+  the dots have altitude: a nearly invisible faded dot nearer the camera wrote
+  depth and masked the full-strength dots of interest drawn after it. Unfaded
+  layers keep writing depth, so ordinary occlusion is unchanged.
+- Under a selection the faded traffic stays pickable (that is how another
+  aircraft gets selected) unless faded to 0; under Focus `FOCUS_PICK_DIMMED`
+  still decides.
+- `FOCUS_DIM` / `FOCUS_DIM_HISTORY` live in `lib/track-intensity.ts` (re-exported
+  by `focus-dim.ts`) so the sidebar reads them without importing deck.gl.
 
 ## Flight info from the web (adsbdb, hexdb)
 

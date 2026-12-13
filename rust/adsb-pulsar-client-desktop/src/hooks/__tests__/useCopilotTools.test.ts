@@ -143,11 +143,11 @@ describe("useCopilotTools — display control tools", () => {
     renderHook(() => useCopilotTools(config));
   });
 
-  it("registers all 31 client tools", () => {
-    // 20 display/query tools + 9 simulation-scenario tools + 2 weather tools.
+  it("registers all 32 client tools", () => {
+    // 21 display/query tools + 9 simulation-scenario tools + 2 weather tools.
     // The 7 backend tools the app used to declare now live in the agent
     // (server_tools.py) — see "backend tools are the agent's, not the app's".
-    expect(registeredTools.size).toBe(31);
+    expect(registeredTools.size).toBe(33);
   });
 
   describe("weather tools", () => {
@@ -826,6 +826,138 @@ describe("useCopilotTools — display control tools", () => {
       );
       expect(result.zoom).toBe(12);
       expect(config.flyTo).toHaveBeenCalledWith(51.5, -0.1, 12);
+    });
+  });
+
+  describe("centerMapOn", () => {
+    const ok = { centered: true as const, count: 1, latitude: 48.8, longitude: 2.3, zoom: 9 };
+
+    it("centers on the selection", async () => {
+      const centerOnSelection = vi.fn(() => ({ ...ok, count: 2 }));
+      registeredTools.clear();
+      renderHook(() => useCopilotTools(makeConfig({ centerOnSelection, centerOn: vi.fn() })));
+      const result = JSON.parse(await getHandler("centerMapOn")({ target: "selection" }) as string);
+      expect(centerOnSelection).toHaveBeenCalled();
+      expect(result).toEqual({ ...ok, count: 2 });
+    });
+
+    it("finds a track by callsign and centers on its key", async () => {
+      const centerOn = vi.fn(() => ok);
+      registeredTools.clear();
+      renderHook(() => useCopilotTools(makeConfig({ centerOn, centerOnSelection: vi.fn() })));
+      const result = JSON.parse(await getHandler("centerMapOn")({ target: "track", id: "baw456" }) as string);
+      expect(centerOn).toHaveBeenCalledWith([{ kind: "track", key: "D4E5F6" }]);
+      expect(result.centered).toBe(true);
+    });
+
+    it("says so, without centering, for an unknown aircraft", async () => {
+      const centerOn = vi.fn(() => ok);
+      registeredTools.clear();
+      renderHook(() => useCopilotTools(makeConfig({ centerOn, centerOnSelection: vi.fn() })));
+      const result = JSON.parse(await getHandler("centerMapOn")({ target: "track", id: "NOPE" }) as string);
+      expect(centerOn).not.toHaveBeenCalled();
+      expect(result.centered).toBe(false);
+      expect(result.reason).toMatch(/NOPE/);
+    });
+
+    it("passes vessels by MMSI and receivers by id (none = the receiver shown)", async () => {
+      const centerOn = vi.fn(() => ok);
+      registeredTools.clear();
+      renderHook(() => useCopilotTools(makeConfig({ centerOn, centerOnSelection: vi.fn() })));
+      await getHandler("centerMapOn")({ target: "vessel", id: "227000001" });
+      await getHandler("centerMapOn")({ target: "receiver" });
+      await getHandler("centerMapOn")({ target: "receiver", id: "pi-north" });
+      expect(centerOn).toHaveBeenNthCalledWith(1, [{ kind: "vessel", mmsi: 227000001 }]);
+      expect(centerOn).toHaveBeenNthCalledWith(2, [{ kind: "receiver", id: undefined }]);
+      expect(centerOn).toHaveBeenNthCalledWith(3, [{ kind: "receiver", id: "pi-north" }]);
+    });
+
+    it("rejects a vessel id that is not an MMSI", async () => {
+      const centerOn = vi.fn(() => ok);
+      registeredTools.clear();
+      renderHook(() => useCopilotTools(makeConfig({ centerOn, centerOnSelection: vi.fn() })));
+      const result = JSON.parse(await getHandler("centerMapOn")({ target: "vessel", id: "Belle Ile" }) as string);
+      expect(centerOn).not.toHaveBeenCalled();
+      expect(result.centered).toBe(false);
+    });
+
+    it("reports when the map cannot center", async () => {
+      const result = JSON.parse(await getHandler("centerMapOn")({ target: "selection" }) as string);
+      expect(result).toEqual({ centered: false, reason: expect.any(String) });
+    });
+
+    it("owns centering on objects; panMapTo keeps explicit coordinates", () => {
+      const center = registeredTools.get("centerMapOn")?.description ?? "";
+      const pan = registeredTools.get("panMapTo")?.description ?? "";
+      expect(center).toMatch(/selected aircraft/i);
+      expect(center).toMatch(/recenter|center on/i);
+      expect(pan).toMatch(/coordinates/i);
+      expect(pan).not.toMatch(/aircraft/i);
+      expect(pan).toMatch(/centerMapOn/);
+    });
+  });
+
+  describe("setCameraMode", () => {
+    const ok = { changed: true as const, mode: "follow" as const, aircraft: "BAW456" };
+
+    it("follows an aircraft found by callsign, by its key", async () => {
+      const setCameraMode = vi.fn(() => ok);
+      registeredTools.clear();
+      renderHook(() => useCopilotTools(makeConfig({ setCameraMode })));
+      const result = JSON.parse(await getHandler("setCameraMode")({ mode: "follow", id: "baw456" }) as string);
+      expect(setCameraMode).toHaveBeenCalledWith("follow", "D4E5F6");
+      expect(result).toEqual(ok);
+    });
+
+    it("uses the selected aircraft without an id, and stops", async () => {
+      const setCameraMode = vi.fn(() => ok);
+      registeredTools.clear();
+      renderHook(() => useCopilotTools(makeConfig({ setCameraMode })));
+      await getHandler("setCameraMode")({ mode: "focus" });
+      await getHandler("setCameraMode")({ mode: "stop" });
+      expect(setCameraMode).toHaveBeenNthCalledWith(1, "focus", null);
+      expect(setCameraMode).toHaveBeenNthCalledWith(2, "stop", null);
+    });
+
+    it("says so, without changing anything, for an unknown aircraft", async () => {
+      const setCameraMode = vi.fn(() => ok);
+      registeredTools.clear();
+      renderHook(() => useCopilotTools(makeConfig({ setCameraMode })));
+      const result = JSON.parse(await getHandler("setCameraMode")({ mode: "follow", id: "NOPE" }) as string);
+      expect(setCameraMode).not.toHaveBeenCalled();
+      expect(result).toEqual({ changed: false, reason: expect.stringMatching(/NOPE/) });
+    });
+
+    it("adds an aircraft to the running focus, and removes it", async () => {
+      const setCameraMode = vi.fn(() => ({ changed: true as const, mode: "add" as const, aircraft: "BAW456" }));
+      registeredTools.clear();
+      renderHook(() => useCopilotTools(makeConfig({ setCameraMode })));
+      await getHandler("setCameraMode")({ mode: "add", id: "BAW456" });
+      await getHandler("setCameraMode")({ mode: "remove", id: "baw456" });
+      await getHandler("setCameraMode")({ mode: "add" });
+      expect(setCameraMode).toHaveBeenNthCalledWith(1, "add", "D4E5F6");
+      expect(setCameraMode).toHaveBeenNthCalledWith(2, "remove", "D4E5F6");
+      expect(setCameraMode).toHaveBeenNthCalledWith(3, "add", null);
+    });
+
+    it("tells how to add to the focus", () => {
+      expect(registeredTools.get("setCameraMode")?.description ?? "").toMatch(/add .*to (the )?focus/i);
+    });
+
+    it("reports when the map has no camera modes", async () => {
+      const result = JSON.parse(await getHandler("setCameraMode")({ mode: "focus" }) as string);
+      expect(result).toEqual({ changed: false, reason: expect.any(String) });
+    });
+
+    it("owns the camera's follow and focus; not OpenSky, not a one-off recentre", () => {
+      const cam = registeredTools.get("setCameraMode")?.description ?? "";
+      const center = registeredTools.get("centerMapOn")?.description ?? "";
+      expect(cam).toMatch(/follow/i);
+      expect(cam).toMatch(/keep .* in view/i);
+      expect(cam).toMatch(/stop/i);
+      expect(cam).toMatch(/not .*OpenSky/i);
+      expect(cam).toMatch(/centerMapOn/);
+      expect(center).not.toMatch(/follow/i);
     });
   });
 
