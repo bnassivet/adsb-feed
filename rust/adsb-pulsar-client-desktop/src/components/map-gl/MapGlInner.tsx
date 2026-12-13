@@ -43,7 +43,11 @@ import { receiverTimesByHex, recordedOpenSkyItems, splitOpenSkyTracks } from "@/
 import { MapPicker, pickerLayer, type Ring } from "@/lib/map-gl/picker";
 import { DEFAULT_WIND_PARTICLE_OPACITY, levelAltitudeM, screenSpawner, WIND_FIELD_OPACITY, windBarbData, windBarbLayer, windFieldLayer, windParticleLayer, WindTrails } from "@/lib/map-gl/layers/weather";
 import { rasterizeWindField } from "@/lib/wind-field-raster";
-import { unprojector } from "@/lib/map-gl/viewport";
+import { groundCenterFor, projector, unprojector } from "@/lib/map-gl/viewport";
+import { asFocusOverlay, dimTrafficLayers, focusDotSets, isSelectionLayer, pickedLayerId, FOCUS_DOTS_PREFIX, FOCUS_PICK_DIMMED } from "@/lib/map-gl/focus-dim";
+import { DEFAULT_TRACK_INTENSITY, emphasisPlan } from "@/lib/track-intensity";
+import { bearingOffset, chaseBearing, chaseStart, nearEdge } from "@/lib/camera-mode";
+import { CameraModeButton, CameraModePill } from "../CameraModeControls";
 import {
   createParticles,
   createWindField,
@@ -67,7 +71,7 @@ import type { Camera } from "@/lib/map-gl/viewport";
 import { altitudeFactor, altitudeMatrix } from "@/lib/map-gl/altitude";
 import { useAltitudeExaggeration } from "@/hooks/useAltitudeExaggeration";
 import { useTrackLegs } from "@/hooks/useTrackLegs";
-import type { MapProps } from "../Map";
+import type { CenterOnFn, MapProps } from "../Map";
 import { CARTO_API_KEY, tileConfig } from "@/lib/basemap";
 import { DEFAULT_CENTER, DEFAULT_ZOOM } from "@/lib/map-defaults";
 import { exposeTransform } from "@/lib/map-gl/maplibre-compat";
@@ -85,6 +89,8 @@ import { isRetina } from "@/lib/tile-cache/retina";
 import { useTileCacheContext } from "@/hooks/useTileCacheContext";
 import { MapTileToggle } from "../MapTileToggle";
 import { CenterOnAntennaButton } from "../CenterOnAntennaButton";
+import { CenterOnSelectionButton } from "../CenterOnSelectionButton";
+import { centerPlan, geoBarycenter, symmetricBounds } from "@/lib/center-on";
 import { RangeLineButton } from "../RangeLineButton";
 import { FlightPathButton } from "../FlightPathButton";
 import { AltitudeLegend } from "../AltitudeLegend";
@@ -96,6 +102,13 @@ const MAX_PITCH = 85;
 
 /** Pick tolerance around the pointer, as on the Leaflet map. */
 const PICK_RADIUS_PX = 3;
+/** Focus frames between these app zooms: never a continent, never a runway. */
+const FOCUS_MIN_ZOOM = 7;
+const FOCUS_MAX_ZOOM = 13;
+/** Follow keeps the aircraft this far down the screen, to show more ahead of it. */
+const FOLLOW_TARGET_Y = 0.62;
+/** One chase step: about the feed's flush interval, so the camera moves without stopping. */
+const FOLLOW_STEP_MS = 500;
 
 /** How close the cursor must be to a seamark to describe it (as on Leaflet). */
 const SEAMARK_PICK_PX = 12;
@@ -185,6 +198,15 @@ export function MapGlInner(props: MapProps) {
     onContextMenu,
     onTrackContextMenu,
     onFlyToReady,
+    onCenterOnReady,
+    onCenterOnSelection,
+    centerOnSelectionCount = 0,
+    cameraTarget = null,
+    trackIntensity = DEFAULT_TRACK_INTENSITY,
+    onCameraUserDrag,
+    onStopCameraMode,
+    focusList,
+    cameraModeButtons,
     rangeLineOrigin,
     rangeLineTargets = [],
     showRangeLines = false,
@@ -392,6 +414,11 @@ export function MapGlInner(props: MapProps) {
 
   // Bottom to top, as Leaflet's panes stacked them: lines, dots, aircraft.
   // `particleSlot`: where the animated wind particles go, above the ground layers.
+  // Every aircraft held by Focus: the focused one and those added to it.
+  const focusKeysSig = cameraTarget?.kind === "focus" ? [cameraTarget.key, ...(cameraTarget.others ?? []).map((o) => o.key)].join("\n") : "";
+  // Their position dots, from a builder of their own, drawn over the faded ones.
+  const [focusDots] = useState(() => new DotLayerBuilder({ withAltitude: true, billboard: true }));
+  const focusDotSetList = useMemo(() => focusDotSets(dotSetList, new Set(focusKeysSig ? focusKeysSig.split("\n") : [])), [dotSetList, focusKeysSig]);
   const { layers: deckLayers, particleSlot } = useMemo(() => {
     const opts = { modelMatrix };
     const paths: [Parameters<typeof trackPathLayer>[0], TrackPath[]][] = [
@@ -400,6 +427,13 @@ export function MapGlInner(props: MapProps) {
       ["imported", importedPaths],
       ["live", livePaths],
     ];
+    // Track intensity (lib/track-intensity.ts): while Focus runs, or with a
+    // selection and its sliders moved, the traffic fades and the tracks of
+    // interest are drawn again on top at their own opacity. Their paths, icons
+    // and labels leave the faded copy, so their slider alone sets their look.
+    const plan = emphasisPlan(trackIntensity, { focusing: focusKeysSig !== "", selectedCount: selectedHexIdents.size });
+    const keys: ReadonlySet<string> = plan?.kind === "focus" ? new Set(focusKeysSig.split("\n")) : selectedHexIdents;
+    const rest = (k: string) => !plan || !keys.has(k);
     const ground: Layer[] = [
       ...(airspaceShapes.length > 0 ? [airspaceLayer(airspaceShapes)] : []),
       ...(metarDots.length > 0 ? [metarLayer(metarDots)] : []),
@@ -411,7 +445,10 @@ export function MapGlInner(props: MapProps) {
       ...ground,
       // Legs under the tracks they hang from.
       ...legLayers,
-      ...paths.filter(([, p]) => p.length > 0).map(([kind, p]) => trackPathLayer(kind, p, opts)),
+      ...paths.flatMap(([kind, p]) => {
+        const shown = plan ? p.filter((x) => rest(x.key)) : p;
+        return shown.length > 0 ? [trackPathLayer(kind, shown, opts)] : [];
+      }),
       ...(simRoutes.length > 0 ? [simRouteLayer(simRoutes, opts)] : []),
       ...flightPathOverlay,
       ...(receivers.length > 0 ? [receiverLayer(receivers, receiverAtlas)] : []),
@@ -433,12 +470,46 @@ export function MapGlInner(props: MapProps) {
       ...(openSky ? openSkyLayers(openSky, selectedHexIdents, mapTheme, openSkyNowMs, { atlas, badgeAtlas, camera: { bearing, pitch }, modelMatrix }) : []),
       ...(barbs.length > 0 ? [windBarbLayer(barbs, { ...opts, camera: { bearing, pitch } })] : []),
       ...(rangeLines.length > 0 ? rangeLineLayers(rangeLines, labelAtlas, mapTheme, opts) : []),
-      ...aircraftLayers(aircraft, atlas, { ...opts, camera: { bearing, pitch } }),
-      ...(labels.length > 0 ? labelLayers(labels, labelAtlas, opts) : []),
+      ...aircraftLayers(plan ? aircraft.filter((d) => rest(d.key)) : aircraft, atlas, { ...opts, camera: { bearing, pitch } }),
+      ...(labels.some((d) => rest(d.key)) ? labelLayers(plan ? labels.filter((d) => rest(d.key)) : labels, labelAtlas, opts) : []),
     ];
     if (band) layers.push(pickerLayer(band));
-    return { layers, particleSlot: ground.length };
-  }, [band, openSky, openSkyNowMs, badgeAtlas, barbs, dots, dotSetList, legLayers, selectedHexIdents, mapTheme, modelMatrix, historyPaths, dbHistoryPaths, importedPaths, livePaths, aircraft, atlas, bearing, pitch, labels, labelAtlas, simRoutes, flightPathOverlay, receivers, receiverAtlas, shipTracks, selectedMmsi, shipDots, shipAtlas, stationDots, stationAtlas, shipMpp, shipZoom, shipLabels, shipSails, rangeLines, density, airspaceShapes, metarDots, events, rejected, fieldRaster, weatherLevel, weatherFieldOpacity]);
+    if (!plan) return { layers, particleSlot: ground.length };
+    // Layers holding only tracks of interest leave the faded copy for the
+    // overlay: under Focus the selected dots (as before), under a selection
+    // every selection-only layer (dots, legs, ground track).
+    const moves = (id: string) => (plan.kind === "focus" ? /^(history|live|imported|dbHistory)-selected$/.test(id) : isSelectionLayer(id));
+    const faded = layers.filter((l) => !moves(l.id));
+    const ofInterest = [
+      ...layers.filter((l) => moves(l.id)),
+      ...paths.flatMap(([kind, p]) => {
+        const mine = p.filter((x) => keys.has(x.key));
+        return mine.length > 0 ? [trackPathLayer(kind, mine, opts)] : [];
+      }),
+      ...aircraftLayers(aircraft.filter((d) => keys.has(d.key)), atlas, { ...opts, camera: { bearing, pitch } }),
+      ...(labels.some((d) => keys.has(d.key)) ? labelLayers(labels.filter((d) => keys.has(d.key)), labelAtlas, opts) : []),
+    ];
+    // Which copy answers the pointer: under Focus, FOCUS_PICK_DIMMED's call;
+    // under a selection the faded traffic stays clickable (that is how another
+    // aircraft gets selected) unless faded to nothing, and the overlay too.
+    const fadedPickable = plan.kind === "focus" ? FOCUS_PICK_DIMMED : plan.pickable;
+    const overlayPickable = plan.kind === "focus" ? !FOCUS_PICK_DIMMED : true;
+    const overlay = [
+      // The focused aircraft's dots first, under their lines and icons.
+      ...(plan.kind === "focus"
+        ? asFocusOverlay(focusDots.build(focusDotSetList, selectedHexIdents, mapTheme, { modelMatrix }), {
+            prefix: FOCUS_DOTS_PREFIX,
+            opacity: plan.inOpacity,
+            pickable: overlayPickable,
+          })
+        : []),
+      ...asFocusOverlay(ofInterest, { opacity: plan.inOpacity, pickable: overlayPickable }),
+    ];
+    return {
+      layers: [...dimTrafficLayers(faded, { live: plan.live, history: plan.history, pickable: fadedPickable }), ...overlay],
+      particleSlot: ground.length,
+    };
+  }, [trackIntensity, focusKeysSig, focusDots, focusDotSetList, band, openSky, openSkyNowMs, badgeAtlas, barbs, dots, dotSetList, legLayers, selectedHexIdents, mapTheme, modelMatrix, historyPaths, dbHistoryPaths, importedPaths, livePaths, aircraft, atlas, bearing, pitch, labels, labelAtlas, simRoutes, flightPathOverlay, receivers, receiverAtlas, shipTracks, selectedMmsi, shipDots, shipAtlas, stationDots, stationAtlas, shipMpp, shipZoom, shipLabels, shipSails, rangeLines, density, airspaceShapes, metarDots, events, rejected, fieldRaster, weatherLevel, weatherFieldOpacity]);
 
   // Hover: one deck.gl pick per animation frame, shown in one DOM tooltip.
   const [hover, setHover] = useState<{ html: string; point: { x: number; y: number }; width: number } | null>(null);
@@ -538,10 +609,13 @@ export function MapGlInner(props: MapProps) {
       setAirspaceStack((prev) => (sameStack(prev, stack) ? prev : stack));
       setMetarPick(aero.metars.length > 0 ? nearestMetar(aero.metars, last, (m) => map.project([m.lng, m.lat]), METAR_PICK_PX) : null);
       const info = pickAt(last);
-      const layerId = info?.layer?.id;
+      const rawId = info?.layer?.id;
+      const layerId = pickedLayerId(rawId);
+      // The focused aircraft's own dots belong to their own builder.
+      const dotOwner = rawId?.startsWith(FOCUS_DOTS_PREFIX) ? focusDots : dots;
       let html: string | null = null;
       let hit = false;
-      const dot = layerId && info ? dots.pick(layerId, info.index) : null;
+      const dot = layerId && info ? dotOwner.pick(layerId, info.index) : null;
       if (dot) {
         hit = true;
         html = dotTooltipHtml(dot.type, dot.dot.track, dot.dot.alt, dot.dot.isLast, dot.dot.time);
@@ -590,10 +664,10 @@ export function MapGlInner(props: MapProps) {
       }
       const info = pickAt(e.point);
       // A ship takes the click; anywhere else deselects the ship too.
-      const mmsi = shipMmsiOfPick(info?.layer?.id, info?.object);
+      const mmsi = shipMmsiOfPick(pickedLayerId(info?.layer?.id), info?.object);
       handlers.current.onSelectVessel?.(mmsi);
       if (mmsi != null) return;
-      handlers.current.onSelectTrack(trackKeyOfPick(info?.layer?.id, info?.object));
+      handlers.current.onSelectTrack(trackKeyOfPick(pickedLayerId(info?.layer?.id), info?.object));
     });
 
     // Right button (or Ctrl + click on a Mac): a drag rotates and tilts; only
@@ -615,7 +689,7 @@ export function MapGlInner(props: MapProps) {
       rightDown = null;
       if (!isClick(down, e.point)) return;
       const info = pickAt(e.point);
-      const key = trackKeyOfPick(info?.layer?.id, info?.object);
+      const key = trackKeyOfPick(pickedLayerId(info?.layer?.id), info?.object);
       const h = handlers.current;
       if (key && h.onTrackContextMenu) h.onTrackContextMenu(key, e.originalEvent.clientX, e.originalEvent.clientY);
       // No map menu while picking, as on Leaflet.
@@ -633,7 +707,7 @@ export function MapGlInner(props: MapProps) {
       mapRef.current = null;
       map.remove();
     };
-  }, [cacheContext, dots]);
+  }, [cacheContext, dots, focusDots]);
 
   // The ground: diffed, so a theme change swaps the base map's tiles only.
   useEffect(() => {
@@ -778,9 +852,185 @@ export function MapGlInner(props: MapProps) {
   useEffect(() => {
     onFlyToReady?.(flyTo);
   }, [onFlyToReady, flyTo]);
+  // "Center on" (lib/center-on.ts): the barycentre of the points, at the
+  // current zoom unless they need it lower; the point as DRAWN (at its
+  // exaggerated altitude) lands mid-screen on a tilted map.
+  const centerOn = useCallback<CenterOnFn>((points, opts) => {
+    const map = mapRef.current;
+    const c = geoBarycenter(points);
+    if (!map || !c) return null;
+    const pitch = map.getPitch();
+    const bearing = map.getBearing();
+    let zoom: number;
+    if (opts?.zoom != null) {
+      zoom = fromAppZoom(opts.zoom);
+    } else {
+      const fit = points.length > 1 ? map.cameraForBounds(symmetricBounds(c, points), { padding: 60, bearing, pitch })?.zoom : undefined;
+      zoom = centerPlan(c, map.getZoom(), fit ?? null).zoom;
+    }
+    const { clientWidth: width, clientHeight: height } = map.getContainer();
+    const drawnZ = (c.altM ?? 0) * altitudeFactor(pitch, exaggerationRef.current);
+    const center = groundCenterFor({ width, height, longitude: c.lng, latitude: c.lat, zoom, pitch, bearing }, c.lng, c.lat, drawnZ);
+    if (opts?.zoom != null) map.flyTo({ center, zoom });
+    else map.easeTo({ center, zoom, duration: 600 });
+    return { zoom: toAppZoom(zoom) };
+  }, []);
+  useEffect(() => {
+    onCenterOnReady?.(centerOn);
+  }, [onCenterOnReady, centerOn]);
   const handleCenterOnAntenna = useCallback(() => {
-    if (receiverLocation) flyTo(receiverLocation.lat, receiverLocation.lng, DEFAULT_ZOOM);
-  }, [receiverLocation, flyTo]);
+    if (!receiverLocation) return;
+    // A deliberate move elsewhere: a running camera mode would undo it.
+    onStopCameraMode?.();
+    centerOn([{ lat: receiverLocation.lat, lng: receiverLocation.lng, altM: 0 }], { zoom: DEFAULT_ZOOM });
+  }, [receiverLocation, centerOn, onStopCameraMode]);
+
+  // Camera modes (lib/camera-mode.ts). The target arrives on every flush;
+  // the effects read it through a ref and run on what changed.
+  const cameraTargetRef = useRef(cameraTarget);
+  const onCameraUserDragRef = useRef(onCameraUserDrag);
+  useEffect(() => {
+    cameraTargetRef.current = cameraTarget;
+    onCameraUserDragRef.current = onCameraUserDrag;
+  }, [cameraTarget, onCameraUserDrag]);
+  // The user's turn of the chase camera off the heading, kept while following.
+  const followOffset = useRef(0);
+  // A zoom, rotate or pitch by hand is in progress: the camera does not fight it.
+  const userGesture = useRef(false);
+  // Until then the starting move runs; updates wait for it.
+  const settlingUntil = useRef(0);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!ready || !map) return;
+    type Ev = { originalEvent?: Event };
+    // dragstart is a drag-pan by hand only, never an easeTo. It ends Follow;
+    // Focus carries on and only waits for the hand to let go.
+    const onDrag = () => {
+      userGesture.current = true;
+      if (cameraTargetRef.current) onCameraUserDragRef.current?.();
+    };
+    const onDragEnd = () => {
+      userGesture.current = false;
+    };
+    const start = (e: Ev) => {
+      if (e.originalEvent) userGesture.current = true;
+    };
+    const end = (e: Ev) => {
+      if (e.originalEvent) userGesture.current = false;
+    };
+    const rotated = (e: Ev) => {
+      const t = cameraTargetRef.current;
+      if (e.originalEvent && t?.kind === "follow" && t.heading != null) followOffset.current = bearingOffset(map.getBearing(), t.heading);
+    };
+    map.on("dragstart", onDrag);
+    map.on("dragend", onDragEnd);
+    for (const ev of ["zoomstart", "rotatestart", "pitchstart"] as const) map.on(ev, start);
+    for (const ev of ["zoomend", "rotateend", "pitchend"] as const) map.on(ev, end);
+    map.on("rotateend", rotated);
+    return () => {
+      map.off("dragstart", onDrag);
+      map.off("dragend", onDragEnd);
+      for (const ev of ["zoomstart", "rotatestart", "pitchstart"] as const) map.off(ev, start);
+      for (const ev of ["zoomend", "rotateend", "pitchend"] as const) map.off(ev, end);
+      map.off("rotateend", rotated);
+    };
+  }, [ready]);
+
+  // Starting a mode places the camera once.
+  const cameraModeId = cameraTarget ? `${cameraTarget.kind}:${cameraTarget.key}` : null;
+  useEffect(() => {
+    const map = mapRef.current;
+    const t = cameraTargetRef.current;
+    if (!ready || !map || !t) return;
+    followOffset.current = 0;
+    userGesture.current = false;
+    const { clientWidth: width, clientHeight: height } = map.getContainer();
+    const duration = 800;
+    settlingUntil.current = performance.now() + duration;
+    if (t.kind === "focus") {
+      const pitch = map.getPitch();
+      // Tilted: look along the track, its trail in the foreground.
+      const bearing = pitch > 0 ? chaseBearing(t.heading, 0, map.getBearing()) : map.getBearing();
+      const frame = t.frame ?? [t.point];
+      let center: [number, number] = [t.point.lng, t.point.lat];
+      let zoom = map.getZoom();
+      if (frame.length > 1) {
+        const lngs = frame.map((p) => p.lng);
+        const lats = frame.map((p) => p.lat);
+        const cam = map.cameraForBounds(
+          [
+            [Math.min(...lngs), Math.min(...lats)],
+            [Math.max(...lngs), Math.max(...lats)],
+          ],
+          { padding: 80, bearing, pitch },
+        );
+        if (cam?.zoom != null) zoom = Math.min(fromAppZoom(FOCUS_MAX_ZOOM), Math.max(fromAppZoom(FOCUS_MIN_ZOOM), cam.zoom));
+        if (cam?.center) {
+          const c = cam.center as { lng: number; lat: number };
+          center = [c.lng, c.lat];
+        }
+      }
+      map.easeTo({ center, zoom, bearing, duration });
+    } else {
+      const s = chaseStart({ pitch: map.getPitch(), zoom: toAppZoom(map.getZoom()) });
+      const zoom = fromAppZoom(s.zoom);
+      const bearing = chaseBearing(t.heading, 0, map.getBearing());
+      const drawnZ = (t.point.altM ?? 0) * altitudeFactor(s.pitch, exaggerationRef.current);
+      const center = groundCenterFor(
+        { width, height, longitude: t.point.lng, latitude: t.point.lat, zoom, pitch: s.pitch, bearing },
+        t.point.lng,
+        t.point.lat,
+        drawnZ,
+        6,
+        [width / 2, height * FOLLOW_TARGET_Y],
+      );
+      map.easeTo({ center, zoom, pitch: s.pitch, bearing, duration });
+    }
+  }, [ready, cameraModeId]);
+
+  // Each new position: Follow moves with it; Focus only when it nears the edge.
+  const targetLat = cameraTarget?.point.lat;
+  const targetLng = cameraTarget?.point.lng;
+  const targetHeading = cameraTarget?.heading;
+  const othersSig = cameraTarget?.others?.map((o) => `${o.key}@${o.point.lat},${o.point.lng}`).join(";") ?? "";
+  useEffect(() => {
+    const map = mapRef.current;
+    const t = cameraTargetRef.current;
+    if (!ready || !map || !t) return;
+    if (userGesture.current || performance.now() < settlingUntil.current) return;
+    const { clientWidth: width, clientHeight: height } = map.getContainer();
+    const pitch = map.getPitch();
+    const zoom = map.getZoom();
+    const drawnZ = (t.point.altM ?? 0) * altitudeFactor(pitch, exaggerationRef.current);
+    if (t.kind === "follow") {
+      const bearing = pitch > 0 ? chaseBearing(t.heading, followOffset.current, map.getBearing()) : map.getBearing();
+      const center = groundCenterFor(
+        { width, height, longitude: t.point.lng, latitude: t.point.lat, zoom, pitch, bearing },
+        t.point.lng,
+        t.point.lat,
+        drawnZ,
+        6,
+        [width / 2, height * FOLLOW_TARGET_Y],
+      );
+      map.easeTo({ center, bearing, duration: FOLLOW_STEP_MS, easing: (x) => x });
+      return;
+    }
+    // Focus: the focused aircraft and those added to it. Any of them at the
+    // edge re-frames on all of them, at the current zoom unless they do not
+    // fit (Center on's rule), the drawn aircraft mid-screen.
+    const c = map.getCenter();
+    const bearing = map.getBearing();
+    const project = projector({ width, height, longitude: c.lng, latitude: c.lat, zoom, pitch, bearing });
+    const points = [t.point, ...(t.others ?? []).map((o) => o.point)];
+    const k = altitudeFactor(pitch, exaggerationRef.current);
+    const atEdge = points.some((p) => {
+      const [x, y] = project(p.lng, p.lat, (p.altM ?? 0) * k);
+      return nearEdge(x, y, width, height);
+    });
+    if (!atEdge) return;
+    settlingUntil.current = performance.now() + 800;
+    centerOn(points);
+  }, [ready, targetLat, targetLng, targetHeading, othersSig, centerOn]);
 
   return (
     <div className="h-full w-full relative">
@@ -794,6 +1044,18 @@ export function MapGlInner(props: MapProps) {
       )}
       <MapTileToggle theme={mapTheme} onToggle={onToggleTheme} />
       <CenterOnAntennaButton onClick={handleCenterOnAntenna} disabled={!receiverLocation} />
+      {onCenterOnSelection && <CenterOnSelectionButton onClick={onCenterOnSelection} count={centerOnSelectionCount} />}
+      {cameraModeButtons &&
+        (["focus", "follow"] as const).map((kind) => (
+          <CameraModeButton
+            key={kind}
+            kind={kind}
+            active={cameraModeButtons.active === kind}
+            disabled={cameraModeButtons.disabled}
+            onClick={() => cameraModeButtons.onToggle(kind)}
+          />
+        ))}
+      {cameraTarget && onStopCameraMode && <CameraModePill kind={cameraTarget.kind} name={cameraTarget.name} added={cameraTarget.others?.length ?? 0} onStop={onStopCameraMode} list={focusList} />}
       {onToggleRangeLines && (
         <RangeLineButton
           active={showRangeLines}

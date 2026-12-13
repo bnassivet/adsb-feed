@@ -580,6 +580,8 @@ Requires `adsb-agent` (:8000) and `adsb-simulation-agent` (:8300) running; witho
   - deck.gl 9.4.1 reads `map.transform`, gone in MapLibre 6: `exposeTransform` restores it, and `deck-compat-canary.test.ts` fails when it is no longer needed.
   - On a Mac, Ctrl + click is a *left* press with `ctrlKey`, which MapLibre also uses to rotate: menus open on a secondary press released in place (`isSecondaryPress`, `isClick`).
   - `maxPitch: 85` is set explicitly; MapLibre's default 60 silently clamps camera placement.
+  - **A faded layer must stop writing depth** (`depthWriteEnabled: false`, keep its depth test). In 3D a nearly invisible faded dot nearer the camera still masked the full-strength dots drawn after it; 2D showed nothing wrong (`dimTrafficLayers`).
+  - deck.gl draws a layer's `opacity` as `opacity^(1/2.2)`: raw 0.05 looks like 26%. Convert a user-facing value with `toLayerOpacity` (`lib/track-intensity.ts`).
   - The old map's layer code is gone; the bench's `deckgl` and `canvas` variants still use Leaflet (devDependency), with `src/lib/deck-leaflet/` and `canvas-dots-layer.ts`.
 - **Import `@/test/mocks/tauri` before the component under test.** Its `vi.mock("@tauri-apps/api/core")` is registered when that module is imported, not hoisted like a `vi.mock` written in the test file. If the component's module graph loads first, the real `invoke` runs and fails with *"Cannot read properties of undefined (reading 'invoke')"*. A hook usually swallows that as an ordinary error, so the test sees empty data rather than a crash.
 - Root `.gitignore` has `lib/` which silently ignores `src/lib/`. Negated with `!**/src/lib/`

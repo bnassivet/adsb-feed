@@ -54,6 +54,8 @@ import { trackKey } from "@/lib/types";
 import { historyWindowToSlider } from "@/lib/history-time-filter";
 import { compileCallsignQuery } from "@/lib/callsign-match";
 import { applySavedFilter, combinedMatcher, findSavedFilter, type SavedFilter } from "@/lib/saved-filters";
+import { trackRefById, type CenterResult, type EntityRef } from "@/lib/center-on";
+import type { CameraModeRequest, CameraModeResult } from "@/lib/camera-mode";
 
 /** Shared by `searchLiveFlights` and `setFilters`, so both tools describe regex mode the same way. */
 const CALLSIGN_REGEX_PARAM =
@@ -235,6 +237,15 @@ export interface DisplayToolsConfig {
   /** Saved regex filters (defaults + the user's), applied by name. */
   savedFilters?: SavedFilter[];
   flyTo: (lat: number, lng: number, zoom: number) => void;
+  /** Centers the map on entities (lib/center-on.ts); the tool says it cannot without it. */
+  centerOn?: (refs: EntityRef[]) => CenterResult;
+  /** Centers the map on the current selection. */
+  centerOnSelection?: () => CenterResult;
+  /**
+   * Starts or stops a camera mode (lib/camera-mode.ts) on a track key, or on
+   * the selected aircraft with null. The tool says it cannot without it.
+   */
+  setCameraMode?: (mode: CameraModeRequest, key: string | null) => CameraModeResult;
   /** Saved simulation scenarios. Absent when the scenario layer is not mounted. */
   scenarios?: ScenarioToolsConfig;
   /** The weather layer. Absent when the page does not provide one. */
@@ -678,7 +689,8 @@ export function useCopilotTools(config: DisplayToolsConfig) {
   useSafeFrontendTool({
     name: "panMapTo",
     description:
-      "Pan and zoom the map to a specific location. Use to navigate to coordinates, an aircraft position, or a point of interest.",
+      "Pan and zoom the map to explicit coordinates (latitude, longitude) the user gives or you looked up. " +
+      "To bring something already on the map back into view, use centerMapOn instead.",
     parameters: z.object({
       latitude: z.number().describe("Target latitude in degrees"),
       longitude: z.number().describe("Target longitude in degrees"),
@@ -696,6 +708,88 @@ export function useCopilotTools(config: DisplayToolsConfig) {
     render: (props) =>
       createElement(DisplaySettingCard, {
         setting: "Map Navigation",
+        status: toCardStatus(props.status),
+        result: props.result,
+      }),
+  });
+
+  useSafeFrontendTool({
+    name: "centerMapOn",
+    description:
+      "Center on / recenter the map on something it shows, keeping the zoom (it zooms out only if needed to show " +
+      "every target): the selected aircraft (several selected = their barycentre), one aircraft by hex or " +
+      "callsign, a ship by MMSI, or a receiver antenna. Use when the user asks to center on, recenter on, " +
+      "find or bring back into view the selected aircraft, an aircraft, a ship or the antenna.",
+    parameters: z.object({
+      target: z
+        .enum(["selection", "track", "vessel", "receiver"])
+        .describe("selection = the selected aircraft and ship; track = one aircraft; vessel = one ship; receiver = an antenna"),
+      id: z
+        .string()
+        .optional()
+        .describe("track: hex ident or callsign; vessel: MMSI; receiver: source id (omit for the receiver shown). Omit for selection."),
+    }),
+    handler: async (args: { target: "selection" | "track" | "vessel" | "receiver"; id?: string }) => {
+      const cfg = configRef.current;
+      const reply = (r: CenterResult) => JSON.stringify(r);
+      if (!cfg.centerOn || !cfg.centerOnSelection) {
+        return reply({ centered: false, reason: "The map is not available." });
+      }
+      switch (args.target) {
+        case "selection":
+          return reply(cfg.centerOnSelection());
+        case "track": {
+          const ref = trackRefById(cfg.tracks, args.id ?? "");
+          if (!ref) return reply({ centered: false, reason: `No aircraft "${args.id ?? ""}" on the map.` });
+          return reply(cfg.centerOn([ref]));
+        }
+        case "vessel": {
+          const mmsi = Number(args.id);
+          if (!args.id || !Number.isInteger(mmsi) || mmsi <= 0) {
+            return reply({ centered: false, reason: `"${args.id ?? ""}" is not an MMSI.` });
+          }
+          return reply(cfg.centerOn([{ kind: "vessel", mmsi }]));
+        }
+        case "receiver":
+          return reply(cfg.centerOn([{ kind: "receiver", id: args.id || undefined }]));
+      }
+    },
+    render: (props) =>
+      createElement(DisplaySettingCard, {
+        setting: "Map Navigation",
+        status: toCardStatus(props.status),
+        result: props.result,
+      }),
+  });
+
+  useSafeFrontendTool({
+    name: "setCameraMode",
+    description:
+      "Camera modes for one aircraft, which stay on until stopped. follow = chase it with the camera " +
+      "(on a tilted map from behind and above it); focus = keep it in view with its trail, nearby traffic " +
+      "and the antenna framed, the rest of the traffic dimmed; stop = end either. Use when the user asks to " +
+      "follow or chase an aircraft with the camera, keep an aircraft in view, focus on it, or stop following. " +
+      "This is not OpenSky following (fetching an aircraft the receiver lost), and not a one-off recentre, " +
+      "which is centerMapOn. add / remove = add an aircraft to the focus while it runs (kept in view and at full " +
+      "strength with it, up to 4 others), or take it out again.",
+    parameters: z.object({
+      mode: z
+        .enum(["focus", "follow", "stop", "add", "remove"])
+        .describe("focus, follow, stop the running mode, or add / remove an aircraft to / from the running focus"),
+      id: z.string().optional().describe("The aircraft: hex ident or callsign. Omit for the selected aircraft, and for stop."),
+    }),
+    handler: async (args: { mode: CameraModeRequest; id?: string }) => {
+      const cfg = configRef.current;
+      const reply = (r: CameraModeResult) => JSON.stringify(r);
+      if (!cfg.setCameraMode) return reply({ changed: false, reason: "The map is not available." });
+      if (args.mode === "stop" || !args.id) return reply(cfg.setCameraMode(args.mode, null));
+      const ref = trackRefById(cfg.tracks, args.id);
+      if (ref?.kind !== "track") return reply({ changed: false, reason: `No aircraft "${args.id}" on the map.` });
+      return reply(cfg.setCameraMode(args.mode, ref.key));
+    },
+    render: (props) =>
+      createElement(DisplaySettingCard, {
+        setting: "Map Camera",
         status: toCardStatus(props.status),
         result: props.result,
       }),

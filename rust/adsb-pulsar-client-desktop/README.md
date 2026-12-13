@@ -20,6 +20,8 @@ Connects to a [dump1090](https://github.com/flightaware/dump1090) receiver — d
 - Live aircraft positions on a MapLibre GL + deck.gl map with altitude-based color coding
 - Tilt and rotate the map: aircraft, trails and labels are drawn at their altitude (exaggeration adjustable; ground legs as lines or markers, with adjustable opacity)
 - Heading-rotated aircraft, line trails, and GPU dot rendering for hundreds of thousands of points
+- **Center on**: bring the selected aircraft back into view (the barycentre of several, zooming out only if they do not fit) from the map button, the `C` key, a track's right-click menu, the details panel or the chat; the aircraft as drawn at altitude lands mid-screen on a tilted map
+- **Focus on track / Follow with camera**: keep one aircraft framed with its trail, nearby traffic and the antenna while the rest of the traffic is dimmed (`F`), with up to 4 more added (`A`, their right-click menu, the details panel or the chat), or chase it from behind and above on a tilted map (`Shift+F`); both run until stopped (`Esc`, the status pill or the chat); the Focus band drops down the list of the aircraft in focus, to select them (one, several or all) or remove one; a drag of the map also ends Follow, while Focus keeps running. Display Layers → *Track intensity* sets, per mode, how strongly selected and not-selected tracks, and tracks on and out of focus, are drawn
 - Configurable filters: callsign search, altitude range, ground speed range
 - Metrics dashboard: messages/sec, throughput, queue depth, error rate, uptime
 
@@ -62,7 +64,7 @@ Optional. Ships heard by a second RTL-SDR reach the app over MQTT through `ais-c
 
 ### AI Assistant (AG-UI)
 - **Natural-language chat** to query live and historical traffic and drive the UI
-  ("show AFR123's trajectory", "pan to LFPG", "filter above 30,000 ft")
+  ("show AFR123's trajectory", "pan to LFPG", "center on the selected aircraft", "follow AFR123 with the camera", "filter above 30,000 ft")
 - Backed by a local **LangGraph ReAct agent** (CopilotKit / AG-UI) with a server/client
   tool-plane split: read-only DuckDB queries run server-side in-loop, UI actions stay
   user-in-the-loop on the frontend

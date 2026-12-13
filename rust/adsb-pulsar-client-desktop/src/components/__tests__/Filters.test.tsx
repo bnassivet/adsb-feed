@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { FiltersPanel } from "../Filters";
 import { DEFAULT_FILTERS } from "@/lib/types";
 import { BUILTIN_FILTERS, allSavedFilters } from "@/lib/saved-filters";
+import { DEFAULT_TRACK_INTENSITY } from "@/lib/track-intensity";
 
 // HistoryBrowser has its own tests; mock it here to avoid Tauri/DuckDB side effects
 vi.mock("@/components/HistoryBrowser", () => ({
@@ -495,6 +496,41 @@ describe("events of interest toggle", () => {
     const allInputs = document.querySelectorAll('input[type="datetime-local"]');
     expect(allInputs.length).toBe(0);
   });
+  describe("track intensity", () => {
+    const value = { ...DEFAULT_TRACK_INTENSITY, unselected: 0.3 };
+
+    it("shows four sliders under Display Layers, as percentages", () => {
+      renderFilters({ trackIntensity: { value, onChange: vi.fn() } });
+      expect((screen.getByLabelText("Selected tracks intensity") as HTMLInputElement).value).toBe("100");
+      expect((screen.getByLabelText("Not selected tracks intensity") as HTMLInputElement).value).toBe("30");
+      expect((screen.getByLabelText("On focus tracks intensity") as HTMLInputElement).value).toBe("100");
+      expect((screen.getByLabelText("Out of focus tracks intensity") as HTMLInputElement).value).toBe(
+        String(Math.round(DEFAULT_TRACK_INTENSITY.unfocused * 100)),
+      );
+      expect(screen.getByLabelText("Not selected tracks intensity").closest("label")).toHaveTextContent("30%");
+    });
+
+    it("sits in its own fold under Display Layers, closed until opened", () => {
+      renderFilters({ trackIntensity: { value, onChange: vi.fn() } });
+      const fold = screen.getByLabelText("Selected tracks intensity").closest("details")!;
+      expect(fold.querySelector(":scope > summary")).toHaveTextContent("Track intensity");
+      expect(fold.open).toBe(false);
+      expect(fold.parentElement!.closest("details")!.querySelector(":scope > summary")).toHaveTextContent("Display Layers");
+    });
+
+    it("reports the changed field alone, as a 0..1 value", () => {
+      const onChange = vi.fn();
+      renderFilters({ trackIntensity: { value, onChange } });
+      fireEvent.change(screen.getByLabelText("Out of focus tracks intensity"), { target: { value: "12" } });
+      expect(onChange).toHaveBeenCalledWith({ unfocused: 0.12 });
+    });
+
+    it("is absent without a handler", () => {
+      renderFilters();
+      expect(screen.queryByLabelText("Selected tracks intensity")).toBeNull();
+    });
+  });
+
   describe("density intensity", () => {
     it("shows the current intensity as a percentage", () => {
       renderFilters({ showDensity: true, densityIntensity: 2, onDensityIntensityChange: vi.fn() });

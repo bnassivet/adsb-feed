@@ -1,6 +1,6 @@
 "use client";
-import { Profiler, useState, useCallback, useMemo, useEffect, useRef } from "react";
-import { Map as AircraftMap } from "@/components/Map";
+import { Profiler, useState, useCallback, useMemo, useEffect, useReducer, useRef } from "react";
+import { Map as AircraftMap, type CameraTarget, type CenterOnFn } from "@/components/Map";
 import { AircraftTable } from "@/components/AircraftTable";
 import { MetricsBar } from "@/components/MetricsBar";
 import { PerfOverlay, PERF_OVERLAY_DEFAULT_ON } from "@/components/PerfOverlay";
@@ -10,6 +10,7 @@ import { ConnectionStatusIndicator } from "@/components/ConnectionStatus";
 import { ResizeHandle } from "@/components/ResizeHandle";
 import { LeftPanel } from "@/components/LeftPanel";
 import { useDensityIntensity } from "@/hooks/useDensityIntensity";
+import { useTrackIntensity } from "@/hooks/useTrackIntensity";
 import { selectDensityTracks } from "@/lib/density-tracks";
 import { DEFAULT_RESOLUTION_TABLE, normalizeResolutionTable, withResolution } from "@/lib/h3-zoom-resolution";
 import { AircraftDetailsPanel } from "@/components/AircraftDetailsPanel";
@@ -20,7 +21,7 @@ import { useAisStations } from "@/hooks/useAisStations";
 import { useOpenSkyWatch } from "@/hooks/useOpenSkyWatch";
 import { useOpenSkyHistory } from "@/hooks/useOpenSkyHistory";
 import { useOpenSkyFollow } from "@/hooks/useOpenSkyFollow";
-import { openSkyMenuItems } from "@/lib/opensky-menu";
+import { openSkyMenuItems, type MenuItem } from "@/lib/opensky-menu";
 import { TrackContextMenu } from "@/components/TrackContextMenu";
 import type { OpenSkyDetails } from "@/components/OpenSkyGapSection";
 import type { OpenSkyHistoryDetails } from "@/components/OpenSkyHistorySection";
@@ -142,8 +143,22 @@ import { listen } from "@tauri-apps/api/event";
 import { ask, message, save, open } from "@tauri-apps/plugin-dialog";
 import { filterHistoryByTimeRange, sliderToHistoryWindow } from "@/lib/history-time-filter";
 import { DEFAULT_FILTERS, trackKey } from "@/lib/types";
+import {
+  geoBarycenter,
+  makeLocator,
+  resolveTargets,
+  trackPoint,
+  vesselPoint,
+  type CenterResult,
+  type EntityRef,
+  type GeoPoint,
+} from "@/lib/center-on";
+import { useCenterOnShortcut } from "@/hooks/useCenterOnShortcut";
+import { addFocusState, cameraModeMenuItems, cameraModeReducer, focusMembers, focusPoints, type CameraModeKind, type CameraModeRequest, type CameraModeResult } from "@/lib/camera-mode";
+import { useCameraModeShortcuts } from "@/hooks/useCameraModeShortcuts";
 import type { AircraftTrack, ActiveMode, Config, Filters, DensityMetric, DensityTooltipMode, AltitudeColorMode, TrackSection, StorageAvailability, ShareStatus, CreateEventOfInterest, UpdateEventOfInterest, EventOfInterest, EventFilterMode, MapPickResult, RejectedPosition } from "@/lib/types";
 import type { SelectEvent } from "@/components/AircraftTable";
+import type { FocusList } from "@/components/CameraModeControls";
 import { ModeTabs, type AisTab } from "@/components/ModeTabs";
 import { LiveAisContent } from "@/components/ais/LiveAisContent";
 import { VesselInfo } from "@/components/ais/VesselInfo";
@@ -179,6 +194,8 @@ export default function Dashboard() {
   const [error, setError] = useState<string | null>(null);
   const [mapTheme, setMapTheme] = useLocalStorage<"light" | "dark">("adsb-map-theme", "dark");
   const [densityIntensity, setDensityIntensity] = useDensityIntensity(mapTheme);
+  // Selection / Focus contrast, one setting per mode (Display Layers).
+  const [trackIntensity, setTrackIntensity] = useTrackIntensity(activeMode);
   const [tableHeight, setTableHeight] = useLocalStorage<number>("adsb-table-height", 256);
   const [sidebarOpen, setSidebarOpen] = useLocalStorage<boolean>("adsb-sidebar-open", true);
   const [sidebarWidth, setSidebarWidth] = useLocalStorage<number>("adsb-sidebar-width", 224);
@@ -858,12 +875,10 @@ export default function Dashboard() {
     (mmsi: number | null) => {
       setSelectedMmsi(mmsi);
       if (mmsi == null) return;
-      const v = aisVessels.get(mmsi);
-      const end = aisTracks.find((t) => t.mmsi === mmsi)?.path.at(-1);
-      const at = v?.latitude != null && v.longitude != null ? [v.latitude, v.longitude] : end ? [end[1], end[0]] : null;
-      if (at) flyTo(at[0], at[1], Math.max(mapZoom ?? 0, 11));
+      const at = vesselPoint(aisVessels.get(mmsi), aisTracks.find((t) => t.mmsi === mmsi)?.path);
+      if (at) flyTo(at.lat, at.lng, Math.max(mapZoom ?? 0, 11));
     },
-    [aisVessels, aisTracks, flyTo, mapZoom],
+    [aisVessels, aisTracks, flyTo, mapZoom, setSelectedMmsi],
   );
 
   // CopilotKit registration lives below, after the weather derivation: the
@@ -1257,6 +1272,138 @@ export default function Dashboard() {
     [showRangeLines, selectedHexIdents, allMapTracksMap, EMPTY_TRACKS],
   );
 
+  // "Center on" (lib/center-on.ts): any entity, by reference. The map hands
+  // over its centerOn; the page knows where each kind of entity is.
+  const centerOnRef = useRef<CenterOnFn | null>(null);
+  const locate = useMemo(
+    () =>
+      makeLocator({
+        // A hidden track is still found (its table row has a menu), as menuTrack does.
+        track: (key) => {
+          const t =
+            allMapTracksMap.get(key) ??
+            [...allLive, ...history, ...dbHistory, ...allAnalysis].find((x) => trackKey(x) === key);
+          return t ? trackPoint(t) : null;
+        },
+        vessel: (mmsi) => vesselPoint(aisVessels.get(mmsi), aisTracks.find((t) => t.mmsi === mmsi)?.path),
+        receiver: (id) => {
+          if (id === undefined || id === resolvedReceiver.sourceId) {
+            return receiverLocation ? { lat: receiverLocation.lat, lng: receiverLocation.lng, altM: 0 } : null;
+          }
+          const r = otherReceivers.find((o) => o.id === id);
+          return r ? { lat: r.lat, lng: r.lng, altM: 0 } : null;
+        },
+      }),
+    [allMapTracksMap, allLive, history, dbHistory, allAnalysis, aisVessels, aisTracks, resolvedReceiver.sourceId, receiverLocation, otherReceivers],
+  );
+  // Focus on track / Follow with camera (lib/camera-mode.ts), bound to one aircraft.
+  const [cameraMode, dispatchCamera] = useReducer(cameraModeReducer, null);
+  const cameraTrack = cameraMode ? allMapTracksMap.get(cameraMode.key) : undefined;
+  // The aircraft left the map: the mode ends, or an added one drops out
+  // (render-phase adjust, no effect).
+  const goneKey = cameraMode ? [cameraMode.key, ...(cameraMode.added ?? [])].find((k) => !allMapTracksMap.has(k)) : undefined;
+  if (goneKey !== undefined) dispatchCamera({ type: "trackGone", key: goneKey });
+  const cameraTarget = useMemo<CameraTarget | null>(() => {
+    if (!cameraMode || !cameraTrack) return null;
+    const point = trackPoint(cameraTrack);
+    if (!point) return null;
+    // Neighbours are the live traffic: a history track's last fix may be hours old.
+    const frame = cameraMode.kind === "focus" ? focusPoints(cameraTrack, mapTracks, receiverLocation ?? null)?.points : undefined;
+    const others: { key: string; point: GeoPoint }[] = [];
+    for (const key of cameraMode.added ?? []) {
+      const t = allMapTracksMap.get(key);
+      const p = t ? trackPoint(t) : null;
+      if (p) others.push({ key, point: p });
+    }
+    return {
+      kind: cameraMode.kind,
+      key: cameraMode.key,
+      name: cameraTrack.callsign?.trim() || cameraTrack.hex_ident,
+      point,
+      heading: cameraTrack.track,
+      frame,
+      others,
+    };
+  }, [cameraMode, cameraTrack, mapTracks, receiverLocation, allMapTracksMap]);
+  const selectedHasPosition = selectedTrack != null && trackPoint(selectedTrack) != null;
+  // A map button or key: starts the mode on the selected aircraft; pressed
+  // while that mode runs (on any aircraft), stops it.
+  const toggleCameraMode = useCallback(
+    (kind: CameraModeKind) => {
+      if (cameraMode?.kind === kind) dispatchCamera({ type: "stop" });
+      else if (selectedTrack && trackPoint(selectedTrack)) dispatchCamera({ type: "start", kind, key: trackKey(selectedTrack) });
+    },
+    [cameraMode, selectedTrack, dispatchCamera],
+  );
+  const stopCameraMode = useCallback(() => dispatchCamera({ type: "stop" }), [dispatchCamera]);
+  // "Add to focus" on one aircraft: in if out, out if in (nothing when full or not applicable).
+  const toggleFocusMember = useCallback(
+    (key: string) => {
+      const state = addFocusState(cameraMode, key);
+      if (state === "add") dispatchCamera({ type: "addFocus", key });
+      else if (state === "remove") dispatchCamera({ type: "removeFocus", key });
+    },
+    [cameraMode, dispatchCamera],
+  );
+  const onCameraUserDrag = useCallback(() => dispatchCamera({ type: "userDrag" }), [dispatchCamera]);
+  useCameraModeShortcuts(!mapPickingMode && !trackMenu, {
+    onFocus: () => toggleCameraMode("focus"),
+    onFollow: () => toggleCameraMode("follow"),
+    onStop: stopCameraMode,
+    onAddFocus: () => {
+      if (selectedTrack) toggleFocusMember(trackKey(selectedTrack));
+    },
+    active: cameraMode != null,
+  });
+  // The agent's setCameraMode: a track key, or the selected aircraft with null.
+  const setCameraModeForAgent = useCallback(
+    (mode: CameraModeRequest, key: string | null): CameraModeResult => {
+      if (mode === "stop") {
+        dispatchCamera({ type: "stop" });
+        return { changed: true, mode };
+      }
+      const t = key ? allMapTracksMap.get(key) : selectedTrack;
+      if (!t || !trackPoint(t)) {
+        return { changed: false, reason: key ? "That aircraft has no position on the map." : "No selected aircraft on the map." };
+      }
+      if (mode === "add" || mode === "remove") {
+        const state = addFocusState(cameraMode, trackKey(t));
+        if (state === null) return { changed: false, reason: "Focus is not running on another aircraft: start Focus first." };
+        if (mode === "add" && state === "full") return { changed: false, reason: "The focus already holds the most aircraft it can; remove one first." };
+        if ((mode === "add") !== (state === "add")) return { changed: false, reason: mode === "add" ? "Already in the focus." : "Not in the focus." };
+        dispatchCamera({ type: mode === "add" ? "addFocus" : "removeFocus", key: trackKey(t) });
+        return { changed: true, mode, aircraft: t.callsign?.trim() || t.hex_ident };
+      }
+      dispatchCamera({ type: "start", kind: mode, key: trackKey(t) });
+      return { changed: true, mode, aircraft: t.callsign?.trim() || t.hex_ident };
+    },
+    [allMapTracksMap, selectedTrack, cameraMode, dispatchCamera],
+  );
+
+  const centerOn = useCallback(
+    (refs: EntityRef[]): CenterResult => {
+      // A deliberate move elsewhere: a running camera mode would undo it.
+      dispatchCamera({ type: "stop" });
+      const points = resolveTargets(refs, locate);
+      const c = geoBarycenter(points);
+      if (!c) return { centered: false, reason: "Nothing to center on has a position." };
+      const moved = centerOnRef.current?.(points);
+      if (!moved) return { centered: false, reason: "The map is not ready." };
+      return { centered: true, count: points.length, latitude: c.lat, longitude: c.lng, zoom: moved.zoom };
+    },
+    [locate, dispatchCamera],
+  );
+  // The selection: selected tracks drawn on the map (as for range lines,
+  // hidden ones drop out) and the selected ship.
+  const selectionRefs = useMemo<EntityRef[]>(() => {
+    const refs: EntityRef[] = [...selectedHexIdents].filter((k) => allMapTracksMap.has(k)).map((key) => ({ kind: "track", key }));
+    if (selectedMmsi != null) refs.push({ kind: "vessel", mmsi: selectedMmsi });
+    return refs;
+  }, [selectedHexIdents, allMapTracksMap, selectedMmsi]);
+  const selectionTargetCount = useMemo(() => resolveTargets(selectionRefs, locate).length, [selectionRefs, locate]);
+  const centerOnSelection = useCallback(() => centerOn(selectionRefs), [centerOn, selectionRefs]);
+  useCenterOnShortcut(!mapPickingMode, centerOnSelection);
+
 
   // Multi-select handler: plain click = single, ctrl/cmd = toggle, shift = range
   const handleSelectTrack = useCallback((hexIdent: string | null, event?: SelectEvent) => {
@@ -1301,6 +1448,21 @@ export default function Dashboard() {
       setLastSelectedHexIdent(hexIdent);
     }
   }, [lastSelectedHexIdent]);
+  // The Focus band's list: going to an aircraft selects it (Focus keeps every
+  // one of them in frame, so the camera does not move), a tick adds it.
+  const focusList = useMemo<FocusList | undefined>(() => {
+    const members = focusMembers(cameraMode, allMapTracksMap, selectedHexIdents);
+    if (members.length === 0) return undefined;
+    return {
+      members,
+      onSelect: (key, additive) => handleSelectTrack(key, additive ? { ctrlKey: true, metaKey: false, shiftKey: false } : undefined),
+      onSelectAll: () => {
+        setSelectedHexIdents(new Set(members.map((m) => m.key)));
+        setLastSelectedHexIdent(members[0].key);
+      },
+      onRemove: (key) => dispatchCamera({ type: "removeFocus", key }),
+    };
+  }, [cameraMode, allMapTracksMap, selectedHexIdents, handleSelectTrack, dispatchCamera]);
 
   // Auto-deselect when selected tracks disappear from current mode. Uses the React "adjust state
   // during render" pattern (guarded so it only fires when something actually disappeared) instead
@@ -1457,6 +1619,24 @@ export default function Dashboard() {
       [...allLive, ...history, ...dbHistory, ...allAnalysis].find((t) => trackKey(t) === trackMenu.key) ??
       null
     : null;
+  // Center on: the whole selection when the right-clicked track is part of a
+  // multiple selection, else that track alone. Offered only with a position.
+  // Then the camera modes, on that track alone.
+  const menuActions = useMemo<MenuItem[]>(() => {
+    if (!menuTrack || !trackPoint(menuTrack)) return [];
+    const key = trackKey(menuTrack);
+    const center: MenuItem =
+      selectedHexIdents.has(key) && selectionTargetCount > 1
+        ? { label: `Center on selection (${selectionTargetCount})`, onSelect: () => centerOnSelection() }
+        : { label: "Center on", onSelect: () => centerOn([{ kind: "track", key }]) };
+    return [
+      center,
+      ...cameraModeMenuItems(cameraMode, key, (kind) => dispatchCamera({ type: "toggle", kind, key }), {
+        add: () => dispatchCamera({ type: "addFocus", key }),
+        remove: () => dispatchCamera({ type: "removeFocus", key }),
+      }),
+    ];
+  }, [menuTrack, selectedHexIdents, selectionTargetCount, centerOnSelection, centerOn, cameraMode, dispatchCamera]);
   const menuItems = menuTrack
     ? openSkyMenuItems({
         gap: openSkyGapFor(menuTrack) ?? null,
@@ -1574,6 +1754,9 @@ export default function Dashboard() {
     activeFilters,
     setActiveFilters,
     flyTo,
+    centerOn,
+    centerOnSelection,
+    setCameraMode: setCameraModeForAgent,
     weather: {
       // The weather the view is ABOUT, not the one drawn: the chat tools keep
       // answering wind questions with the layer switched off.
@@ -2151,6 +2334,7 @@ export default function Dashboard() {
           onDensityTooltipModeChange={setDensityTooltipMode}
           densityIntensity={densityIntensity}
           onDensityIntensityChange={setDensityIntensity}
+          trackIntensity={{ value: trackIntensity, onChange: setTrackIntensity }}
           liveColorMode={liveColorMode}
           onLiveColorModeChange={setLiveColorMode}
           historyColorMode={historyColorMode}
@@ -2400,7 +2584,7 @@ export default function Dashboard() {
                   />
                 </div>
               )}
-              <Profiler id="map" onRender={onPerfRender}><AircraftMap airspaces={visibleAirspaces} airspaceOpacity={airspaceOpacity} airspaceHoverInfo={airspaceHoverInfo} metars={visibleMetars} metarOpacity={metarOpacity} metarHoverInfo={metarHoverInfo} metarNowMs={weatherClockMs} radar={radarView} radarOpacity={radarOpacity} clouds={cloudsView} sea={sea} relief={relief} buildings={buildings} seamarkItems={seamarkDetails.items} onSeamarkCells={seamarkDescriptions ? setSeamarkCells : undefined} tracks={mapTracks} historyTracks={mapHistory} importedTracks={mapImported} dbHistoryTracks={mapDbHistory} mapTheme={mapTheme} onToggleTheme={handleToggleTheme} trajectoryStyle={trajectoryStyle} showPositions={showPositions} showLabels={showLabels} rangeLineOrigin={receiverLocation} tileCacheOrigin={receiverLocation} rangeLineTargets={selectedRangeLineTargets} showRangeLines={showRangeLines} onToggleRangeLines={handleToggleRangeLines} densityTracks={densityTracks} densityMetric={densityMetric} densityAltitudeMin={densityAltitudeMin} densityAltitudeMax={densityAltitudeMax} densityTooltipMode={densityTooltipMode} densityIntensity={densityIntensity} densityResolutions={densityResolutions} onZoomEnd={setMapZoom} showDensity={showDensity} liveColorMode={liveColorMode} historyColorMode={historyColorMode} selectedHexIdents={selectedHexIdents} onSelectTrack={handleSelectTrack} receiverLocation={showReceiver ? receiverLocation : undefined} otherReceivers={showReceiver ? otherReceivers : undefined} simulatedRoutes={visibleRoutes} flightPath={showFlightPath ? selectedFlightPath : null} flightPathShown={showFlightPath} onToggleFlightPath={handleToggleFlightPath} eventsOfInterest={filteredEvents} rejectedPositions={rejectedOnMap} onContextMenu={handleMapContextMenu} mapPickingMode={mapPickingMode} onMapPickComplete={handleMapPickComplete} onMapPickCancel={handleMapPickCancel} onFlyToReady={(fn) => { flyToRef.current = fn; }} weather={mapWeather.snapshot} weatherLevel={weatherLevel} weatherBarbs={showWeatherBarbs} weatherParticles={showWeatherParticles} weatherField={showWeatherField} weatherParticlesOpacity={weatherParticlesOpacity} weatherFieldOpacity={weatherFieldOpacity} openSky={openSkyMap} openSkyNowMs={openSkyWatch.now} openSkyMode={openSkyMode} onTrackContextMenu={handleTrackContextMenu} ships={mapShips} shipTracks={mapShipTracks} selectedMmsi={selectedMmsi} shipsNowMs={aisClockMs} shipLabels={showShipLabels} shipSails={showShipSails} aisStations={aisStationList} aisStationKinds={aisStationKinds} onSelectVessel={setSelectedMmsi} /></Profiler>
+              <Profiler id="map" onRender={onPerfRender}><AircraftMap airspaces={visibleAirspaces} airspaceOpacity={airspaceOpacity} airspaceHoverInfo={airspaceHoverInfo} metars={visibleMetars} metarOpacity={metarOpacity} metarHoverInfo={metarHoverInfo} metarNowMs={weatherClockMs} radar={radarView} radarOpacity={radarOpacity} clouds={cloudsView} sea={sea} relief={relief} buildings={buildings} seamarkItems={seamarkDetails.items} onSeamarkCells={seamarkDescriptions ? setSeamarkCells : undefined} tracks={mapTracks} historyTracks={mapHistory} importedTracks={mapImported} dbHistoryTracks={mapDbHistory} mapTheme={mapTheme} onToggleTheme={handleToggleTheme} trajectoryStyle={trajectoryStyle} showPositions={showPositions} showLabels={showLabels} rangeLineOrigin={receiverLocation} tileCacheOrigin={receiverLocation} rangeLineTargets={selectedRangeLineTargets} showRangeLines={showRangeLines} onToggleRangeLines={handleToggleRangeLines} densityTracks={densityTracks} densityMetric={densityMetric} densityAltitudeMin={densityAltitudeMin} densityAltitudeMax={densityAltitudeMax} densityTooltipMode={densityTooltipMode} densityIntensity={densityIntensity} densityResolutions={densityResolutions} onZoomEnd={setMapZoom} showDensity={showDensity} liveColorMode={liveColorMode} historyColorMode={historyColorMode} selectedHexIdents={selectedHexIdents} onSelectTrack={handleSelectTrack} receiverLocation={showReceiver ? receiverLocation : undefined} otherReceivers={showReceiver ? otherReceivers : undefined} simulatedRoutes={visibleRoutes} flightPath={showFlightPath ? selectedFlightPath : null} flightPathShown={showFlightPath} onToggleFlightPath={handleToggleFlightPath} eventsOfInterest={filteredEvents} rejectedPositions={rejectedOnMap} onContextMenu={handleMapContextMenu} mapPickingMode={mapPickingMode} onMapPickComplete={handleMapPickComplete} onMapPickCancel={handleMapPickCancel} onFlyToReady={(fn) => { flyToRef.current = fn; }} onCenterOnReady={(fn) => { centerOnRef.current = fn; }} onCenterOnSelection={centerOnSelection} centerOnSelectionCount={selectionTargetCount} cameraTarget={cameraTarget} trackIntensity={trackIntensity} onCameraUserDrag={onCameraUserDrag} onStopCameraMode={stopCameraMode} focusList={focusList} cameraModeButtons={{ active: cameraMode?.kind ?? null, disabled: !selectedHasPosition, onToggle: toggleCameraMode }} weather={mapWeather.snapshot} weatherLevel={weatherLevel} weatherBarbs={showWeatherBarbs} weatherParticles={showWeatherParticles} weatherField={showWeatherField} weatherParticlesOpacity={weatherParticlesOpacity} weatherFieldOpacity={weatherFieldOpacity} openSky={openSkyMap} openSkyNowMs={openSkyWatch.now} openSkyMode={openSkyMode} onTrackContextMenu={handleTrackContextMenu} ships={mapShips} shipTracks={mapShipTracks} selectedMmsi={selectedMmsi} shipsNowMs={aisClockMs} shipLabels={showShipLabels} shipSails={showShipSails} aisStations={aisStationList} aisStationKinds={aisStationKinds} onSelectVessel={setSelectedMmsi} /></Profiler>
               {selectedVessel && (
                 // Right of MapLibre's navigation buttons, above the map.
                 <div className="absolute left-12 top-2 z-[1000]">
@@ -2411,6 +2595,11 @@ export default function Dashboard() {
             {selectedTrack && (
               <AircraftDetailsPanel
                 track={selectedTrack}
+                onCenterOn={selectedTrack ? () => centerOn([{ kind: "track", key: trackKey(selectedTrack) }]) : undefined}
+                cameraMode={cameraMode?.key === trackKey(selectedTrack) ? cameraMode.kind : null}
+                onCameraMode={(kind) => dispatchCamera({ type: "toggle", kind, key: trackKey(selectedTrack) })}
+                addFocus={addFocusState(cameraMode, trackKey(selectedTrack))}
+                onToggleFocusMember={() => toggleFocusMember(trackKey(selectedTrack))}
                 isOpen={detailsPanelOpen}
                 width={detailsPanelWidth}
                 onToggle={() => setDetailsPanelOpen((p: boolean) => !p)}
@@ -2802,6 +2991,7 @@ export default function Dashboard() {
           x={trackMenu.x}
           y={trackMenu.y}
           title={`${menuTrack.callsign?.trim() || menuTrack.hex_ident} · ${menuTrack.hex_ident}`}
+          actions={menuActions}
           items={menuItems}
           onClose={handleCloseTrackMenu}
         />

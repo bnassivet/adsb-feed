@@ -2,6 +2,8 @@
 import { OpenSkyGapSection, type OpenSkyDetails } from "./OpenSkyGapSection";
 import { OpenSkyHistorySection, type OpenSkyHistoryDetails } from "./OpenSkyHistorySection";
 import { useCallback } from "react";
+import { ADD_FOCUS_TEXT, CAMERA_MODE_TEXT, type CameraModeKind } from "@/lib/camera-mode";
+import { FocusIcon, FollowIcon } from "./CameraModeControls";
 import type { AircraftTrack } from "@/lib/types";
 import {
   verticalTendency,
@@ -90,6 +92,15 @@ interface Props {
   openSky?: OpenSkyDetails;
   /** OpenSky's version of this recorded flight; the section is omitted without it. */
   openSkyHistory?: OpenSkyHistoryDetails;
+  /** Centers the map on this aircraft (lib/center-on.ts); no button without it. */
+  onCenterOn?: () => void;
+  /** The camera mode running on THIS aircraft (lib/camera-mode.ts), if any. */
+  cameraMode?: CameraModeKind | null;
+  /** Starts or stops a camera mode on this aircraft; no buttons without it. */
+  onCameraMode?: (kind: CameraModeKind) => void;
+  /** "Add to focus" for this aircraft while Focus runs on another (`addFocusState`); no button when null. */
+  addFocus?: "add" | "remove" | "full" | null;
+  onToggleFocusMember?: () => void;
 }
 
 export function AircraftDetailsPanel({
@@ -115,6 +126,11 @@ export function AircraftDetailsPanel({
   onToggleFlightPath,
   openSky,
   openSkyHistory,
+  onCenterOn,
+  cameraMode = null,
+  onCameraMode,
+  addFocus = null,
+  onToggleFocusMember,
 }: Props) {
   if (track === null) return null;
 
@@ -138,6 +154,11 @@ export function AircraftDetailsPanel({
       flightInfo={flightInfo}
       isSimulated={isSimulated}
       flightPathShown={flightPathShown}
+      onCenterOn={onCenterOn}
+      cameraMode={cameraMode}
+      onCameraMode={onCameraMode}
+      addFocus={addFocus}
+      onToggleFocusMember={onToggleFocusMember}
       onToggleFlightPath={onToggleFlightPath}
       openSky={openSky}
       openSkyHistory={openSkyHistory}
@@ -186,6 +207,11 @@ function ExpandedPanel({
   onToggleFlightPath,
   openSky,
   openSkyHistory,
+  onCenterOn,
+  cameraMode = null,
+  onCameraMode,
+  addFocus = null,
+  onToggleFocusMember,
 }: {
   track: AircraftTrack;
   width: number;
@@ -208,6 +234,11 @@ function ExpandedPanel({
   onToggleFlightPath?: () => void;
   openSky?: OpenSkyDetails;
   openSkyHistory?: OpenSkyHistoryDetails;
+  onCenterOn?: () => void;
+  cameraMode?: CameraModeKind | null;
+  onCameraMode?: (kind: CameraModeKind) => void;
+  addFocus?: "add" | "remove" | "full" | null;
+  onToggleFocusMember?: () => void;
 }) {
   const { resolvedTzName } = useDisplayTz();
   const sections = useDetailsSections();
@@ -294,13 +325,72 @@ function ExpandedPanel({
               </span>
             )}
           </div>
-          <button
-            onClick={onToggle}
-            title="Fold panel"
-            className="p-1 text-slate-400 hover:text-slate-200 hover:bg-slate-700 rounded transition text-xs font-mono"
-          >
-            {">>"}
-          </button>
+          <div className="flex items-center gap-1">
+            {onCenterOn && (
+              <button
+                onClick={onCenterOn}
+                disabled={track.latitude == null || track.longitude == null}
+                title={track.latitude == null || track.longitude == null ? "No position to center on" : "Center map on this aircraft"}
+                aria-label="Center map on this aircraft"
+                className="p-1 text-slate-400 hover:text-slate-200 hover:bg-slate-700 rounded transition disabled:opacity-40 disabled:hover:bg-transparent"
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="6" />
+                  <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
+                  <line x1="12" y1="2" x2="12" y2="5" />
+                  <line x1="12" y1="19" x2="12" y2="22" />
+                  <line x1="2" y1="12" x2="5" y2="12" />
+                  <line x1="19" y1="12" x2="22" y2="12" />
+                </svg>
+              </button>
+            )}
+            {addFocus && onToggleFocusMember && (
+              <button
+                onClick={onToggleFocusMember}
+                disabled={addFocus === "full"}
+                aria-pressed={addFocus === "remove"}
+                aria-label={ADD_FOCUS_TEXT[addFocus].label}
+                title={ADD_FOCUS_TEXT[addFocus].title}
+                className={`p-1 rounded transition disabled:opacity-40 disabled:hover:bg-transparent flex items-center ${
+                  addFocus === "remove" ? "text-blue-400 bg-slate-700" : "text-slate-400 hover:text-slate-200 hover:bg-slate-700"
+                }`}
+              >
+                <FocusIcon color="currentColor" size={14} />
+                <span className="text-[10px] font-bold leading-none" aria-hidden>
+                  {addFocus === "remove" ? "−" : "+"}
+                </span>
+              </button>
+            )}
+            {onCameraMode &&
+              (["focus", "follow"] as const).map((kind) => {
+                const text = CAMERA_MODE_TEXT[kind];
+                const on = cameraMode === kind;
+                const noPos = track.latitude == null || track.longitude == null;
+                const Icon = kind === "focus" ? FocusIcon : FollowIcon;
+                return (
+                  <button
+                    key={kind}
+                    onClick={() => onCameraMode(kind)}
+                    disabled={noPos && !on}
+                    aria-pressed={on}
+                    aria-label={text.start}
+                    title={on ? `${text.stop} (${text.key} or Esc)` : noPos ? "No position to follow" : `${text.start} (${text.key})`}
+                    className={`p-1 rounded transition disabled:opacity-40 disabled:hover:bg-transparent ${
+                      on ? "text-blue-400 bg-slate-700" : "text-slate-400 hover:text-slate-200 hover:bg-slate-700"
+                    }`}
+                  >
+                    <Icon color="currentColor" size={14} />
+                  </button>
+                );
+              })}
+            <button
+              onClick={onToggle}
+              title="Fold panel"
+              className="p-1 text-slate-400 hover:text-slate-200 hover:bg-slate-700 rounded transition text-xs font-mono"
+            >
+              {">>"}
+            </button>
+          </div>
         </div>
 
         {/* Identity */}

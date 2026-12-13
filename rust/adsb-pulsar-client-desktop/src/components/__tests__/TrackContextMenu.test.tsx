@@ -37,6 +37,32 @@ describe("TrackContextMenu", () => {
     expect(screen.getByText("No OpenSky action for this track")).toBeInTheDocument();
   });
 
+  it("lists the track actions before the OpenSky section, and runs them", async () => {
+    const center = vi.fn();
+    const onClose = vi.fn();
+    render(
+      <TrackContextMenu
+        x={0}
+        y={0}
+        title="X"
+        actions={[{ label: "Center on", onSelect: center }]}
+        items={[{ label: "Follow on OpenSky", onSelect: vi.fn() }]}
+        onClose={onClose}
+      />,
+    );
+    const items = screen.getAllByRole("menuitem").map((b) => b.textContent);
+    expect(items).toEqual(["Center on", "Follow on OpenSky"]);
+    await userEvent.click(screen.getByRole("menuitem", { name: "Center on" }));
+    expect(center).toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("keeps the OpenSky section when it has actions and no OpenSky item", () => {
+    render(<TrackContextMenu x={0} y={0} title="X" actions={[{ label: "Center on", onSelect: vi.fn() }]} items={[]} onClose={vi.fn()} />);
+    expect(screen.getByRole("menuitem", { name: "Center on" })).toBeInTheDocument();
+    expect(screen.getByText("No OpenSky action for this track")).toBeInTheDocument();
+  });
+
   it("closes on Escape and on a click outside", async () => {
     const onClose = vi.fn();
     render(

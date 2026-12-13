@@ -14,6 +14,8 @@ import type { Seamark } from "@/lib/seamark";
 import type { FlightPath } from "@/lib/flight-info";
 import type { Station, Vessel } from "@/lib/ais";
 import type { AisTrack } from "@/lib/ais-analysis";
+import type { GeoPoint } from "@/lib/center-on";
+import type { CameraModeKind } from "@/lib/camera-mode";
 
 const loading = () => (
   <div className="h-full w-full flex items-center justify-center bg-slate-900 text-slate-500">
@@ -33,6 +35,34 @@ export interface OtherReceiver {
 
 /** Opens the track menu for `key` at a viewport point. */
 export type TrackMenuOpener = (key: string, x: number, y: number) => void;
+
+/** Center the map on points; `zoom` (app unit) flies there at that zoom, else the zoom is kept (zoomed out to fit). */
+export type CenterOnFn = (points: GeoPoint[], opts?: { zoom?: number }) => { zoom: number } | null;
+
+/** The aircraft a camera mode (lib/camera-mode.ts) is bound to, as the map needs it. */
+export interface CameraTarget {
+  kind: CameraModeKind;
+  key: string;
+  /** Callsign, else hex: for the status pill. */
+  name: string;
+  point: GeoPoint;
+  /** True heading, degrees; null when unknown. */
+  heading: number | null;
+  /** Focus: what to frame when it starts (aircraft first). */
+  frame?: GeoPoint[];
+  /** Focus: the aircraft added to it ("Add to focus"), kept in the frame and at full strength. */
+  others?: { key: string; point: GeoPoint }[];
+}
+
+/** The map's Focus / Follow buttons; omitted without it. */
+export interface CameraModeButtons {
+  /** The mode running, for whichever aircraft. */
+  active: CameraModeKind | null;
+  /** No selected aircraft with a position. */
+  disabled: boolean;
+  /** Starts the mode on the selected aircraft, or stops it when running. */
+  onToggle: (kind: CameraModeKind) => void;
+}
 
 export interface MapProps {
   /** OpenAIP airspaces to draw; empty or absent while the layer is off. */
@@ -126,6 +156,23 @@ export interface MapProps {
   onMapPickComplete?: (result: MapPickResult) => void;
   onMapPickCancel?: () => void;
   onFlyToReady?: (fn: (lat: number, lng: number, zoom: number) => void) => void;
+  /** Hands the page the map's Center on (lib/center-on.ts): points in, the app zoom it went to out (null: nothing to center on). */
+  onCenterOnReady?: (fn: CenterOnFn) => void;
+  /** Centers on the selection; the map button is omitted without it. */
+  onCenterOnSelection?: () => void;
+  /** Selected objects with a position; 0 greys the button out. */
+  centerOnSelectionCount?: number;
+  /** The running camera mode's aircraft (lib/camera-mode.ts), or none. */
+  cameraTarget?: CameraTarget | null;
+  /** Selected / not selected / on focus / out of focus intensity (lib/track-intensity.ts). */
+  trackIntensity?: import("@/lib/track-intensity").TrackIntensity;
+  /** The user dragged the map while a camera mode ran: it stops. */
+  onCameraUserDrag?: () => void;
+  /** Stop from the status pill. */
+  onStopCameraMode?: () => void;
+  /** Focus: the band's list of the aircraft it holds. */
+  focusList?: import("./CameraModeControls").FocusList;
+  cameraModeButtons?: CameraModeButtons;
   /** Weather snapshot to draw, or null to draw none. */
   weather?: WeatherSnapshot | null;
   weatherLevel?: WeatherLevel;

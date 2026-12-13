@@ -491,3 +491,74 @@ describe("AircraftDetailsPanel OpenSky flight history", () => {
     expect(screen.getByTestId("opensky-history-section")).toBeInTheDocument();
   });
 });
+
+describe("AircraftDetailsPanel center on", () => {
+  const base = { isOpen: true, width: 280, onToggle: vi.fn(), onWidthChange: vi.fn() };
+
+  it("has no center button without onCenterOn", () => {
+    render(<AircraftDetailsPanel track={makeTrack()} {...base} />);
+    expect(screen.queryByRole("button", { name: /center map on this aircraft/i })).not.toBeInTheDocument();
+  });
+
+  it("centers on the aircraft when clicked", async () => {
+    const onCenterOn = vi.fn();
+    render(<AircraftDetailsPanel track={makeTrack()} {...base} onCenterOn={onCenterOn} />);
+    await userEvent.click(screen.getByRole("button", { name: /center map on this aircraft/i }));
+    expect(onCenterOn).toHaveBeenCalledTimes(1);
+  });
+
+  it("is disabled for an aircraft with no position", () => {
+    render(<AircraftDetailsPanel track={makeTrack({ latitude: null, longitude: null })} {...base} onCenterOn={vi.fn()} />);
+    expect(screen.getByRole("button", { name: /center map on this aircraft/i })).toBeDisabled();
+  });
+});
+
+describe("AircraftDetailsPanel camera modes", () => {
+  const base = { isOpen: true, width: 280, onToggle: vi.fn(), onWidthChange: vi.fn() };
+
+  it("has no camera buttons without onCameraMode", () => {
+    render(<AircraftDetailsPanel track={makeTrack()} {...base} />);
+    expect(screen.queryByRole("button", { name: "Focus on track" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Follow with camera" })).not.toBeInTheDocument();
+  });
+
+  it("starts a mode on this aircraft", async () => {
+    const onCameraMode = vi.fn();
+    render(<AircraftDetailsPanel track={makeTrack()} {...base} cameraMode={null} onCameraMode={onCameraMode} />);
+    await userEvent.click(screen.getByRole("button", { name: "Follow with camera" }));
+    expect(onCameraMode).toHaveBeenCalledWith("follow");
+  });
+
+  it("shows the running mode pressed, titled Stop", () => {
+    render(<AircraftDetailsPanel track={makeTrack()} {...base} cameraMode="focus" onCameraMode={vi.fn()} />);
+    const b = screen.getByRole("button", { name: "Focus on track" });
+    expect(b).toHaveAttribute("aria-pressed", "true");
+    expect(b).toHaveAttribute("title", expect.stringMatching(/^Stop focus/));
+    expect(screen.getByRole("button", { name: "Follow with camera" })).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("is disabled for an aircraft with no position", () => {
+    render(<AircraftDetailsPanel track={makeTrack({ latitude: null, longitude: null })} {...base} cameraMode={null} onCameraMode={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Focus on track" })).toBeDisabled();
+  });
+});
+
+describe("AircraftDetailsPanel add to focus", () => {
+  const base = { isOpen: true, width: 280, onToggle: vi.fn(), onWidthChange: vi.fn(), cameraMode: null, onCameraMode: vi.fn() };
+
+  it("has no add button without a running focus on another aircraft", () => {
+    render(<AircraftDetailsPanel track={makeTrack()} {...base} />);
+    expect(screen.queryByRole("button", { name: /to focus|from focus/i })).not.toBeInTheDocument();
+  });
+
+  it("adds, removes, and is disabled at the limit", async () => {
+    const onToggleFocusMember = vi.fn();
+    const { rerender } = render(<AircraftDetailsPanel track={makeTrack()} {...base} addFocus="add" onToggleFocusMember={onToggleFocusMember} />);
+    await userEvent.click(screen.getByRole("button", { name: "Add to focus" }));
+    expect(onToggleFocusMember).toHaveBeenCalledTimes(1);
+    rerender(<AircraftDetailsPanel track={makeTrack()} {...base} addFocus="remove" onToggleFocusMember={onToggleFocusMember} />);
+    expect(screen.getByRole("button", { name: "Remove from focus" })).toBeEnabled();
+    rerender(<AircraftDetailsPanel track={makeTrack()} {...base} addFocus="full" onToggleFocusMember={onToggleFocusMember} />);
+    expect(screen.getByRole("button", { name: /Add to focus \(max/ })).toBeDisabled();
+  });
+});

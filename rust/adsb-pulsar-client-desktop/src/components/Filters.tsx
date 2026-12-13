@@ -14,6 +14,7 @@ import { CloudControls, type CloudControlsProps } from "./CloudControls";
 import { SeaControls, type SeaControlsProps } from "./SeaControls";
 import { AltitudeExaggerationControl } from "./AltitudeExaggerationControl";
 import { TrackLegsControl } from "./TrackLegsControl";
+import { TrackIntensityControls, type TrackIntensityControlsProps } from "./TrackIntensityControls";
 import { ReliefControls, type ReliefControlsProps } from "./ReliefControls";
 import { BuildingsControls, type BuildingsControlsProps } from "./BuildingsControls";
 import type { ReactNode } from "react";
@@ -82,6 +83,8 @@ interface Props {
   /** `HEX/CALLSIGN` labels beside live aircraft, auto-placed to avoid overlap. */
   showLabels: boolean;
   onToggleLabels: () => void;
+  /** Selected / not selected / on focus / out of focus intensity of the current mode; no sliders without it. */
+  trackIntensity?: TrackIntensityControlsProps;
   historySliderMin: number;
   historySliderMax: number;
   historySliderRange: number;
@@ -156,7 +159,7 @@ const SOURCE_OPTIONS: { value: TrackSource; label: string; title: string }[] = [
   { value: "opensky", label: "OpenSky", title: "Only OpenSky tracks and positions, live and history" },
 ];
 
-export function FiltersPanel({ filters, onChange, trackCount, totalCount, showHistory, onToggleHistory, includeOpenSkyHistory, onToggleIncludeOpenSkyHistory, historyCount, historyWindowCount, showDensity, onToggleDensity, densityMetric, onDensityMetricChange, densityAltitudeMin, densityAltitudeMax, onDensityAltitudeChange, densityTooltipMode, onDensityTooltipModeChange, densityIntensity = DEFAULT_DENSITY_INTENSITY, onDensityIntensityChange, liveColorMode, onLiveColorModeChange, historyColorMode, onHistoryColorModeChange, importedCount, showImported, onToggleImported, onClearImported, includeImportedInDensity, onToggleIncludeImportedInDensity, includeOpenSkyInDensity, onToggleIncludeOpenSkyInDensity, densityResolutions = DEFAULT_RESOLUTION_TABLE, densityResolutionZoom, onDensityResolutionChange, onDensityResolutionReset, showReceiver, onToggleReceiver, hasReceiverLocation, showPositions, onTogglePositions, showLabels, onToggleLabels, historySliderMin, historySliderMax, historySliderRange, onHistoryTimeChange, showEvents, onToggleEvents, eventsCount, eventFilterMode, onEventFilterModeChange, eventUpcomingDays, onEventUpcomingDaysChange, eventTimeRangeStart, eventTimeRangeEnd, onEventTimeRangeChange, weather, openSky, airspaces, metar, radar, clouds, sea, relief, buildings, savedFilters }: Props) {
+export function FiltersPanel({ filters, onChange, trackCount, totalCount, showHistory, onToggleHistory, includeOpenSkyHistory, onToggleIncludeOpenSkyHistory, historyCount, historyWindowCount, showDensity, onToggleDensity, densityMetric, onDensityMetricChange, densityAltitudeMin, densityAltitudeMax, onDensityAltitudeChange, densityTooltipMode, onDensityTooltipModeChange, densityIntensity = DEFAULT_DENSITY_INTENSITY, onDensityIntensityChange, liveColorMode, onLiveColorModeChange, historyColorMode, onHistoryColorModeChange, importedCount, showImported, onToggleImported, onClearImported, includeImportedInDensity, onToggleIncludeImportedInDensity, includeOpenSkyInDensity, onToggleIncludeOpenSkyInDensity, densityResolutions = DEFAULT_RESOLUTION_TABLE, densityResolutionZoom, onDensityResolutionChange, onDensityResolutionReset, showReceiver, onToggleReceiver, hasReceiverLocation, showPositions, onTogglePositions, showLabels, onToggleLabels, trackIntensity, historySliderMin, historySliderMax, historySliderRange, onHistoryTimeChange, showEvents, onToggleEvents, eventsCount, eventFilterMode, onEventFilterModeChange, eventUpcomingDays, onEventUpcomingDaysChange, eventTimeRangeStart, eventTimeRangeEnd, onEventTimeRangeChange, weather, openSky, airspaces, metar, radar, clouds, sea, relief, buildings, savedFilters }: Props) {
   const callsignError = filters.callsignRegex
     ? compileCallsignQuery(filters.callsign, true).error
     : null;
@@ -351,6 +354,12 @@ export function FiltersPanel({ filters, onChange, trackCount, totalCount, showHi
             <span>Show track labels</span>
           </label>
         </div>
+
+        {trackIntensity && (
+          <Section title="Track intensity" nested>
+            <TrackIntensityControls {...trackIntensity} />
+          </Section>
+        )}
 
         <div>
           <label className="flex items-center gap-2 text-xs text-slate-400 cursor-pointer select-none">
