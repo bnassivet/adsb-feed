@@ -11,9 +11,6 @@ import type { OpenSkyStateRow, RawSbsRecord } from "@/lib/types";
 import type { OpenSkyState } from "@/lib/opensky";
 import { formatTrackTime } from "@/lib/aircraft-details";
 
-/** The most rows the table holds; past it the oldest are dropped. */
-export const MESSAGE_CAP = 5000;
-
 export type MessageSource = "receiver" | "opensky";
 
 export interface SbsMessageRow {
@@ -157,14 +154,11 @@ export function messageKey(row: SbsMessageRow): string {
 
 /**
  * Adds `incoming` to `existing` (time-ordered, oldest first): duplicates are
- * dropped, order is kept and only the newest `cap` rows survive. Returns
- * `existing` itself when nothing is added, so a state setter can bail out.
+ * dropped and order is kept. Every row is kept, with no cap: the table lists a
+ * whole flight. Returns `existing` itself when nothing is added, so a state
+ * setter can bail out.
  */
-export function mergeMessages(
-  existing: readonly SbsMessageRow[],
-  incoming: readonly SbsMessageRow[],
-  cap: number = MESSAGE_CAP,
-): SbsMessageRow[] {
+export function mergeMessages(existing: readonly SbsMessageRow[], incoming: readonly SbsMessageRow[]): SbsMessageRow[] {
   if (incoming.length === 0) return existing as SbsMessageRow[];
   const seen = new Set(existing.map(messageKey));
   const fresh: SbsMessageRow[] = [];
@@ -179,10 +173,7 @@ export function mergeMessages(
   const last = existing.length > 0 ? existing[existing.length - 1].timeMs : -Infinity;
   const inOrder = fresh.every((r, i) => r.timeMs >= (i === 0 ? last : fresh[i - 1].timeMs));
   // Live lines arrive in order: append. A backfill lands under them: sort (stable).
-  const merged = inOrder
-    ? [...existing, ...fresh]
-    : [...existing, ...fresh].sort((a, b) => a.timeMs - b.timeMs);
-  return merged.length > cap ? merged.slice(merged.length - cap) : merged;
+  return inOrder ? [...existing, ...fresh] : [...existing, ...fresh].sort((a, b) => a.timeMs - b.timeMs);
 }
 
 /** HH:MM:SS.mmm in the display zone: several messages share each second. */

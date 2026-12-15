@@ -33,7 +33,7 @@ import { DetailsSection } from "@/components/DetailsSection";
 import { AircraftMessagesTable } from "@/components/AircraftMessagesTable";
 import { useDetailsSections } from "@/hooks/useDetailsSections";
 import { useAircraftMessages } from "@/hooks/useAircraftMessages";
-import { MESSAGE_CAP, countBySource } from "@/lib/aircraft-messages";
+import { countBySource } from "@/lib/aircraft-messages";
 
 const STATUS_STYLE: Record<VerticalStatusKind, string> = {
   inside: "bg-indigo-700/70 text-indigo-100",
@@ -746,7 +746,6 @@ function MessagesList({ track, live, tzName }: { track: AircraftTrack; live: boo
       </div>
       <div className="text-[10px] text-slate-500">
         <span>{`${plural(counts.receiver, "receiver line")} · ${plural(counts.opensky, "OpenSky state")}`}</span>
-        {rows.length >= MESSAGE_CAP && <span> (newest {MESSAGE_CAP.toLocaleString("en-US")})</span>}
       </div>
       {error && (
         <div className="text-[10px] text-amber-400" title={error}>
