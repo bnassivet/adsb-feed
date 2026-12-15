@@ -84,9 +84,12 @@ describe("mergeMessages", () => {
     expect(merged.map((r) => r.timeMs)).toEqual([10, 20, 30]);
   });
 
-  it("keeps the newest rows past the cap", () => {
-    const merged = mergeMessages([row(MSG3, 1), row(MSG4, 2)], [row(MSG1, 3)], 2);
-    expect(merged.map((r) => r.timeMs)).toEqual([2, 3]);
+  it("keeps every row of a long flight: no cap drops the oldest", () => {
+    const backfill = Array.from({ length: 12_000 }, (_, i) => row(MSG3, i));
+    const merged = mergeMessages(backfill.slice(0, 8_000), backfill.slice(8_000));
+    expect(merged).toHaveLength(12_000);
+    expect(merged[0].timeMs).toBe(0);
+    expect(merged[merged.length - 1].timeMs).toBe(11_999);
   });
 
   it("returns the same array when nothing is new", () => {

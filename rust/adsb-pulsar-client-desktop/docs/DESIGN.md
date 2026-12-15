@@ -1418,7 +1418,7 @@ prefix, so a rotated CARTO key keeps its tiles.
    - **Streaming only while open.** The list is mounted only inside the open section. While mounted for a live selection it holds the backend's single raw watch (`set_raw_watch(hex)`) and releases it (`null`) on fold, deselection or unmount. A folded section costs nothing.
    - **The track's count is not the table's.** A live track's `message_count` is the MSG1–7 lines merged into it since this session first saw it ("Merged messages"). A recorded track's is its stored positions ("Recorded positions": `arrowToTracks` sets it to the flight's row count, at most one per 500 ms flush, each merged from several lines). The table lists every raw line, MSG8 included, so it lists several times more. Both are labelled, and the table header counts what it lists per source ("4,331 receiver lines · 83 OpenSky states") under the window it covers: "Flight HH:MM:SS – HH:MM:SS" for a recorded track (one `flight_id` segment), "Since HH:MM:SS" for a live one.
    - **OpenSky rows**: the aircraft's recorded states (`get_opensky_aircraft_states` → `opensky_states`, at their position time), then, for a live selection, this aircraft's states in each `adsb:opensky` poll. **Every poll that reported the aircraft counts**, whatever triggered it: followed, gap filling or a drawn area, from any desktop or stack (the recorder keeps every poll on the bus). A state's `matched` still says why it was polled (Raw column). A followed-polls-only filter was tried and dropped: the table is the flight's information, and an area poll over an airfield is as much about the aircraft as a follow. An unreadable OpenSky store is not an error (OpenSky may never have been recorded). An OpenSky row's identity is its position time alone (`messageKey`): OpenSky repeats a frozen position across polls, and the stored and polled copies of one state differ in their fields. Its Raw cell is the state vector as JSON.
-   - Rows are joined by `mergeMessages` (`lib/aircraft-messages.ts`): deduplicated on time + line (backfill and stream overlap), time-ordered, capped at `MESSAGE_CAP` = 5,000 newest. A simulated aircraft has no messages and shows a note instead.
+   - Rows are joined by `mergeMessages` (`lib/aircraft-messages.ts`): deduplicated on time + line (backfill and stream overlap), time-ordered, with no cap: the table lists every message of the flight (the table is virtualized, so the row count costs no DOM; neither the frontend nor `get_raw_messages` truncates, which once kept 5,000 newest rows on top of a backend `LIMIT 10000` that kept the oldest). A simulated aircraft has no messages and shows a note instead.
 
 **Resize Behavior**:
 - Left edge: 1px `col-resize` draggable strip (tracks `clientX` delta; moving left = expanding)
@@ -2058,7 +2058,7 @@ All query commands below:
 
 ##### `get_raw_messages(query: RawMessageQuery) -> Result<Vec<RawSbsRecord>, String>`
 - Queries raw SBS-1 messages by `hex_ident` and time range (`start_ms`, `end_ms`)
-- Returns up to 10,000 records ordered by `timestamp_ms`
+- Returns every matching record ordered by `timestamp_ms` (no row cap)
 - Each `RawSbsRecord` contains the original CSV line plus indexed key fields
 
 ##### `get_raw_messages_arrow(query: RawMessageQuery) -> Result<Vec<u8>, String>`
@@ -3303,7 +3303,7 @@ The `raw_messages` table stores every valid MSG line at full granularity (hybrid
 | `get_storage_stats` | — | `StorageStats` | Row count, DB size, flight count, raw msg count, age |
 | `get_time_distribution` | `TimeDistributionQuery` | `Vec<TimeDistributionBucket>` | Bucketed message counts over time range |
 | `get_detection_range` | `DetectionRangeQuery` | `Vec<DetectionRangeSector>` | Max detection distance per 10-degree azimuth sector |
-| `query_raw_messages` | `RawMessageQuery` | `Vec<RawSbsRecord>` | Raw SBS lines by hex_ident + time range (limit 10k) |
+| `query_raw_messages` | `RawMessageQuery` | `Vec<RawSbsRecord>` | Raw SBS lines by hex_ident + time range, oldest first, every match (no row cap) |
 | `get_raw_messages_arrow` | `RawMessageQuery` | `Vec<u8>` (IPC) | Same as `query_raw_messages` but returns Arrow IPC bytes |
 | `insert_status_event` | `StatusEvent` | — | Persist a single status lifecycle event (low-frequency `execute`, not Appender) |
 | `query_status_events` | `StatusEventQuery` | `Vec<StatusEvent>` | Query events with optional time/type filters, DESC order, default limit 500 |

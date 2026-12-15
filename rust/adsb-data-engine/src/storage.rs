@@ -2580,7 +2580,9 @@ impl StorageHandle {
         Ok(())
     }
 
-    /// Query raw messages by hex_ident and time range (synchronous).
+    /// Query raw messages by hex_ident and time range (synchronous): every
+    /// matching line, oldest first, with no row cap. The details panel lists
+    /// a whole flight; the hex and time filters bound the result.
     pub fn query_raw_messages_sync(
         &self,
         query: RawMessageQuery,
@@ -2594,8 +2596,7 @@ impl StorageHandle {
                           raw_message, source_id
                    FROM raw_messages
                    WHERE hex_ident = ? AND timestamp_ms BETWEEN ? AND ?
-                   ORDER BY timestamp_ms
-                   LIMIT 10000";
+                   ORDER BY timestamp_ms";
 
         let mut stmt = storage.conn.prepare(sql)?;
         let rows = stmt
@@ -2633,8 +2634,7 @@ impl StorageHandle {
                           raw_message, source_id
                    FROM raw_messages
                    WHERE hex_ident = ? AND timestamp_ms BETWEEN ? AND ?
-                   ORDER BY timestamp_ms
-                   LIMIT 10000";
+                   ORDER BY timestamp_ms";
 
         let mut stmt = storage.conn.prepare(sql)?;
         let params: Vec<Box<dyn duckdb::ToSql>> = vec![
@@ -7554,6 +7554,65 @@ mod tests {
             .unwrap();
         assert_eq!(results.len(), 2);
         assert!(results.iter().all(|r| r.hex_ident == "A1B2C3"));
+    }
+
+    /// `n` lines for one aircraft, 10 ms apart: more than any former row cap.
+    fn many_raw_records(hex: &str, n: usize) -> Vec<RawSbsRecord> {
+        (0..n)
+            .map(|i| {
+                let ms = i * 10;
+                let ts = format!(
+                    "2024/01/15 10:{:02}:{:02}.{:03}",
+                    ms / 60_000,
+                    (ms / 1000) % 60,
+                    ms % 1000
+                );
+                sample_raw_record(hex, "MSG,3", Some(3), &ts)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn test_query_raw_messages_returns_every_line_of_a_long_flight() {
+        // The details panel lists every message of a flight: no row cap.
+        let handle = StorageHandle::open(test_config()).unwrap();
+        handle
+            .insert_raw_batch_sync(&many_raw_records("A1B2C3", 12_000), "UTC")
+            .unwrap();
+
+        let results = handle
+            .query_raw_messages_sync(RawMessageQuery {
+                hex_ident: "A1B2C3".to_string(),
+                start_ms: 0,
+                end_ms: i64::MAX,
+            })
+            .unwrap();
+        assert_eq!(results.len(), 12_000);
+        assert!(
+            results
+                .windows(2)
+                .all(|w| w[0].timestamp_ms <= w[1].timestamp_ms)
+        );
+    }
+
+    #[test]
+    fn test_query_raw_messages_arrow_returns_every_line_of_a_long_flight() {
+        let handle = StorageHandle::open(test_config()).unwrap();
+        handle
+            .insert_raw_batch_sync(&many_raw_records("A1B2C3", 12_000), "UTC")
+            .unwrap();
+
+        let bytes = handle
+            .query_raw_messages_arrow_sync(RawMessageQuery {
+                hex_ident: "A1B2C3".to_string(),
+                start_ms: 0,
+                end_ms: i64::MAX,
+            })
+            .unwrap();
+        use arrow::ipc::reader::StreamReader;
+        let reader = StreamReader::try_new(std::io::Cursor::new(&bytes), None).unwrap();
+        let total: usize = reader.map(|b| b.unwrap().num_rows()).sum();
+        assert_eq!(total, 12_000);
     }
 
     #[test]
